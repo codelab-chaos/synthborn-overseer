@@ -2,7 +2,7 @@ plugins {
     java
 }
 
-group = "com.ccnef"
+group = "com.codelabchaos"
 version = "0.1.0"
 
 repositories {
@@ -56,7 +56,7 @@ tasks.build {
 
 // Destination Hytale "mods" folder for the save under test.
 // Override per-invocation: ./gradlew deploy -PmodsDir="C:/path/to/other/save/mods"
-// SynthOverseer runs on its own save so the other crew's SynthNPCs work on synthtest-02 is undisturbed.
+// SynthOverseer runs on its own save so the other crew's SynthUnits work on synthtest-02 is undisturbed.
 // Override with -PmodsDir=... to deploy elsewhere.
 val modsDir = (findProperty("modsDir") as String?)
     ?: "C:/Users/ccnef/AppData/Roaming/Hytale/UserData/Saves/overseer-test/mods"

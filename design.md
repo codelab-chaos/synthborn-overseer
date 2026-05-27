@@ -4,7 +4,7 @@ Status: design draft, not committed to sprint. Created 2026-05-26.
 
 An in-game "overseer" / gamemaster plugin that lets a player ask an LLM about world state and (eventually) request world-changing actions, via a `/os <prompt>` chat command. Targets any OpenAI-compatible API endpoint (LM Studio local, OpenRouter, OpenCode Go, llama.cpp servers, etc.) configured at runtime.
 
-Plugin id: `com.ccnef:SynthOverseer`. Lives at `mods/SynthOverseer/` alongside `SynthNPCs` and `SynthRCON`. Java package `com.ccnef.synthoverseer`; main class `SynthOverseerPlugin`. Chat command is `/os` (kept short).
+Plugin id: `com.codelabchaos:SynthOverseer`. Lives at `mods/SynthOverseer/` alongside `SynthUnits` and `SynthRCON`. Java package `com.codelabchaos.synthoverseer`; main class `SynthOverseerPlugin`. Chat command is `/os` (kept short).
 
 ## Why a Java plugin, not a sidecar
 
@@ -76,7 +76,7 @@ mods/SynthOverseer/
 
 ## Threading model
 
-The world thread cannot block on a remote HTTP call. Pattern matches `SynthNPCsPlugin`'s scheduled executor:
+The world thread cannot block on a remote HTTP call. Pattern matches `SynthUnitsPlugin`'s scheduled executor:
 
 ```java
 @Override
@@ -149,9 +149,9 @@ If `base-url` or `model` is unset, the plugin loads `StubLlmClient` and `OsComma
 - **Conversation memory.** Per-player short history is cheap; per-world long-term memory of "the overseer knows things about this world" is the interesting hard problem. Keep it out of v0.
 - **Ambient mode and village management.** Same plugin, but the ambient watchers are a different code path (no `PlayerRef`, runs on a tick schedule, posts to broadcast or to specific players via lookup). Don't graft onto `OsCommand`; introduce a `Watcher` interface alongside `ContextProvider` when the time comes.
 
-## Why not lift this into SynthNPCs
+## Why not lift this into SynthUnits
 
-Could fold Overseer into the SynthNPCs jar. Reasons not to:
-- Different concern: Overseer is a *player-tooling/admin* layer, SynthNPCs is an *NPC simulation* layer. The plugin manifest's identity matters when reasoning about dependencies and toggles.
-- Shipping SynthNPCs to a server that doesn't want LLM integration would force them to disable a chunk of code they didn't ask for.
-- The two plugins will likely want to *depend on* each other (Overseer queries SynthNPCs state via the optional-dependency pattern from `02-server-plugins.md`), not be one jar.
+Could fold Overseer into the SynthUnits jar. Reasons not to:
+- Different concern: Overseer is a *player-tooling/admin* layer, SynthUnits is an *NPC simulation* layer. The plugin manifest's identity matters when reasoning about dependencies and toggles.
+- Shipping SynthUnits to a server that doesn't want LLM integration would force them to disable a chunk of code they didn't ask for.
+- The two plugins will likely want to *depend on* each other (Overseer queries SynthUnits state via the optional-dependency pattern from `02-server-plugins.md`), not be one jar.

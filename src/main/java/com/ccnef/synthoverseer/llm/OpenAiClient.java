@@ -10,6 +10,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * OpenAI-compatible chat completions client. Works with LM Studio, OpenRouter, Ollama,
@@ -24,6 +27,11 @@ import java.util.Optional;
  * exception type to translate into a chat reply.
  */
 public final class OpenAiClient implements LlmClient {
+
+    private static final Logger LOG = Logger.getLogger(OpenAiClient.class.getName());
+    private static final AtomicLong CALL_COUNTER = new AtomicLong();
+    /** Maximum body length to log in full. Bodies longer than this get a head+length summary. */
+    private static final int LOG_BODY_LIMIT = 4096;
 
     private final HttpClient http;
     private final URI endpoint;
@@ -56,25 +64,71 @@ public final class OpenAiClient implements LlmClient {
     @Override
     @Nonnull
     public ChatResponse chat(@Nonnull ChatRequest request) {
+        long callId = CALL_COUNTER.incrementAndGet();
         String body = encodeRequest(request);
+
+        LOG.info("[llm #" + callId + "] -> POST " + endpoint
+                + " model=" + request.model()
+                + " messages=" + request.messages().size()
+                + " body-bytes=" + body.length()
+                + " timeout=" + timeout.toMillis() + "ms"
+                + " auth=" + (apiKey.isBlank() ? "none" : "Bearer(" + apiKey.length() + " chars)"));
+        if (LOG.isLoggable(Level.FINE)) {
+            LOG.fine("[llm #" + callId + "] request body: " + summarize(body));
+        } else {
+            LOG.info("[llm #" + callId + "] request body: " + summarize(body));
+        }
+
+        HttpResponse<String> response;
+        long t0 = System.currentTimeMillis();
+        try {
+            response = http.send(b(body), HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            long elapsed = System.currentTimeMillis() - t0;
+            LOG.log(Level.WARNING, "[llm #" + callId + "] <- I/O failure after " + elapsed + "ms calling " + endpoint, e);
+            throw new LlmClientException("HTTP I/O failure calling " + endpoint + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            long elapsed = System.currentTimeMillis() - t0;
+            Thread.currentThread().interrupt();
+            LOG.log(Level.WARNING, "[llm #" + callId + "] <- interrupted after " + elapsed + "ms", e);
+            throw new LlmClientException("LLM call interrupted", e);
+        }
+
+        long elapsed = System.currentTimeMillis() - t0;
+        String respBody = response.body();
+        LOG.info("[llm #" + callId + "] <- HTTP " + response.statusCode()
+                + " in " + elapsed + "ms"
+                + " resp-bytes=" + (respBody == null ? 0 : respBody.length()));
+        LOG.info("[llm #" + callId + "] response body: " + summarize(respBody));
+
+        try {
+            ChatResponse decoded = decodeResponse(response);
+            LOG.info("[llm #" + callId + "] decoded ok"
+                    + " model=" + decoded.model()
+                    + " finish=" + decoded.finishReason()
+                    + " content-len=" + decoded.content().length());
+            return decoded;
+        } catch (LlmClientException e) {
+            LOG.log(Level.WARNING, "[llm #" + callId + "] decode failure: " + e.getMessage());
+            throw e;
+        }
+    }
+
+    @Nonnull
+    private HttpRequest b(@Nonnull String body) {
         HttpRequest.Builder b = HttpRequest.newBuilder(endpoint)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (!apiKey.isBlank()) b.header("Authorization", "Bearer " + apiKey);
+        return b.build();
+    }
 
-        HttpResponse<String> response;
-        try {
-            response = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new LlmClientException("HTTP I/O failure calling " + endpoint + ": " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new LlmClientException("LLM call interrupted", e);
-        }
-
-        return decodeResponse(response);
+    private static String summarize(String body) {
+        if (body == null) return "<null>";
+        if (body.length() <= LOG_BODY_LIMIT) return body;
+        return body.substring(0, LOG_BODY_LIMIT) + "… [+" + (body.length() - LOG_BODY_LIMIT) + " more]";
     }
 
     @Nonnull

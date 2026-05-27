@@ -6,6 +6,8 @@ Update this file in place as capabilities are added, changed, started, blocked, 
 
 Read `design.md` before working on a story. It is authoritative for architecture, threading, config shape, and what is intentionally deferred to v1+. Sprint stories must align with that scope.
 
+Use `overseer-discoveries.md` only for reusable Hytale SDK/modding lessons: SDK gotchas, auth/persistence surprises, server lifecycle findings, plugin-loading behavior, port/transport pitfalls. Do not use it for product notes, command vocabulary, or routine feature progress.
+
 **Independence rule:** SynthOverseer does NOT depend on SynthNPCs in v0. No synth-aware stories until v1+. Cross-plugin integration is explicitly out of current scope.
 
 ## Status Legend
@@ -13,47 +15,559 @@ Read `design.md` before working on a story. It is authoritative for architecture
 - `Open` — not started
 - `In Progress` — implementation started
 - `Blocked` — waiting on API research, design choice, or dependency
+- `Parked` — intentionally paused because a prerequisite discovery/design pass must happen first
 - `Closed` — shipped or intentionally dropped
 
 ## Current Focus
 
-Current sprint focus: **Milestone 0: Plugin Foundation**
+Current sprint focus: **Milestone 2: Context-Aware /os**
 
-The plugin doesn't exist yet — no jar, no command, no LLM wire. M0 ships a compiling plugin that loads into the test save and can register a placeholder `/os`. M1 then layers in the real LLM client and the four user-facing capabilities listed in `capabilites.md`.
+M0 (Plugin Foundation) and M1 (v0 /os In-Game) are closed — `/os <prompt>` and `/os status` are live-verified, talking to OpenRouter's `deepseek/deepseek-v4-flash`, replying in chat. But the LLM has no idea who the player is or what the world looks like, so its answers are generic.
 
-Build/deploy uses **`overseer-test/mods/`** as the SynthOverseer dev save (`gradlew build` then `gradlew deploy`). This is intentionally separate from the team's `synthtest-02` save (which hosts the other crew's SynthNPCs work) so the two streams can advance in parallel. Server-version pin in `build.gradle.kts` is `com.hypixel.hytale:Server:0.5.1`.
+M2 adds two pieces in order:
+
+1. **Context providers** — small, modular, toggleable readers that inject `[player-location]`, `[player-inventory]`, `[world-time]` etc. into every prompt. Bakes situational awareness into the LLM's input with zero round-trips.
+2. **Tool calls** — the LLM can request a query or world action mid-response (OpenAI tool-call schema). Read-only first (`tool:query-surroundings`), then a single write tool (`tool:place-block`) to prove the safety/allowlist pattern.
+
+Acceptance for M2 exit: a player connected to the overseer-test server can ask `"where am I?"`, `"what monsters are nearby?"`, and `"place a torch in front of me"` and get correct, world-aware responses. Tool-call execution gated behind a default-deny allowlist; only the two named tools wired up.
+
+Build/deploy uses **`overseer-test/mods/`** as the SynthOverseer dev save. Server runs on **port 5550** (game) and **25577** (SynthRCON, set via JVM property from `<save>/dev-server.json`).
 
 ## Work Queue
 
 | Lane | Story | Status | Notes |
 |---|---|---:|---|
-| Done | 0.1 Plugin Skeleton | Closed | Manifest `com.ccnef:SynthOverseer`, Java pkg `com.ccnef.synthoverseer`, main `SynthOverseerPlugin`, command `/os` (registered in story 1.3). `design.md` reconciled. Root `settings.gradle.kts` includes the project. Live-verified: server log shows `Enabled plugin com.ccnef:SynthOverseer`, no version-mismatch warnings. |
-| Done | 0.2 OverseerConfig | Closed | Immutable `OverseerConfig` with system-property → env-var → default resolution. `PropertyReader` interface + `SystemPropertyReader` + `MapPropertyReader` test seam. 9 JUnit tests cover precedence, blank-handling, stub-mode detection, timeout parsing, context-override parsing, and result immutability. Context overrides accept system properties only in v0 (env-var → property-name mapping for dashed names left to v1+). |
-| Done | 0.3 LlmClient Interface + StubLlmClient | Closed | `LlmClient` interface, `ChatRequest`/`ChatResponse`/`ChatMessage` records with compact-ctor validation (matches SynthNPCs record style), `LlmClientException`, `StubLlmClient` returning the advisory message naming the env vars to set. `SynthOverseerPlugin.setup()` now loads config and instantiates stub (real `OpenAiClient.fromConfig(...)` selection lands with 1.1). 7 JUnit tests pass: deterministic stub reply, env-var hints in message, ChatRequest factory, ChatRequest validation (blank model, empty messages, temperature range, non-positive maxTokens), defensive copy of messages, stub response factory. |
-| Done | 0.4 Threading Scaffold | Closed | Folded into 1.1 (executor only earns its keep once there's a real HTTP call to put on it). |
-| Done | 1.1 OpenAiClient HTTP + Executor | Closed | Java built-in `HttpClient`, tiny no-deps JSON parser (`Json.java`), `OpenAiClient.fromConfig(...) → Optional<LlmClient>` factory, `Overseer-LLM` daemon scheduled executor in setup/shutdown. Plugin auto-selects real-vs-stub. 8 unit tests via in-process `HttpServer.create(...)` (no network). Opt-in integration test `OpenAiClientIntegrationTest` gated by `-Poverseer.it=true` + `OVERSEER_LLM_*` env vars. Node smoke script still pending — moved to a follow-up. |
-| Now | 0.5 JSON config file alongside jar | Closed | `ConfigFileSource` interface + `JsonConfigFileSource` (no-deps JSON reader). Resolution order: system prop → env → file → default. Plugin reads `<save>/mods/overseer-config.json` (opt-in) via `getFile().getParent()`. Deploy task drops `overseer-config.example.json` alongside the jar; never overwrites the real config. 11 tests cover file parsing, missing-file fallback, malformed JSON fallback, and source precedence. Known limitation: numeric `timeout-ms` in JSON isn't read yet (`getString` route only); use a quoted string or env var. Tracked. |
-| Next | T Node smoke script under tools/overseer/ | Open | `tools/overseer/smoke-test.js` — Node CLI that hits the configured OpenAI-compatible endpoint with a one-shot prompt and prints the response. Mirrors the synth-rcon.js pattern. Reads `OVERSEER_LLM_*` env vars. Pre-flight tool for fast iteration without gradle. |
-| Next | 1.2 PromptBuilder + Baseline Context Providers | Open | `ContextProvider` interface (`name()`, `enabled(config)`, `gather(player, world) → ContextSegment`), `ContextRegistry` ordered list honouring `overseer.context.<name>.enabled`. Ship `PlayerLocationProvider` and `WorldTimeProvider` enabled by default. `PromptBuilder` walks the registry and formats segments as labelled blocks (see `design.md` lines 119–122). Unit tests for both providers and the builder output. |
-| Next | 1.3 `/os <prompt>` Command — capability: prompt → LLM → inline reply | Open | `OsCommand` registered via `getCommandRegistry()`. World-thread step: capture `PlayerRef`, send immediate "thinking…" reply, submit LLM call to executor. Executor step: build prompt, call `llmClient.chat(...)`, on completion schedule `world.execute(...)` to post the reply (or a clear failure message) to the same player. Stub-mode replies must be obviously distinguishable from real replies. Acceptance: `/os hello` from in-game chat returns a reply in chat within `timeout-ms`. |
-| Next | 1.4 Startup Health Check — capability: log LLM connection at boot | Open | In `start()` (not `setup()` — runs after all plugins are up), if not in stub mode, call `GET ${base-url}/models` with the configured API key. Log INFO on 2xx, WARN with the status and a hint on failure. Do not fail plugin start on health-check failure. Acceptance: log shows either `Overseer health check OK (model=…)` or `Overseer health check FAILED: …` at boot. |
-| Next | 1.5 `/os status` — capability: show LLM system status in chat | Open | Subcommand parsed by `OsCommand` (so `/os status` doesn't go to the LLM). Reply lines: mode (stub/live), base-url, model, last health-check result + timestamp, list of enabled context providers. Plain text, one chat message. Acceptance: a player runs `/os status` and sees current configuration. |
-| Next | 1.6 Config Surface Documented — capability: configurable | Open | `mods/SynthOverseer/README.md` explains the config surface (system properties vs env vars), an example LM Studio setup, an example OpenRouter setup, the stub-mode default, and how to verify with `/os status`. Acceptance: a fresh reader can configure the plugin against either provider in under 5 minutes from the README alone. |
-| Later | 2.1 Tool-call Dispatch | Open | Allowlist-driven `ToolRegistry`. Default empty — ops explicitly registers each callable. Re-read `design.md` v1+ scope and "Open questions" before scoping this story. Depends on 1.3 stabilizing first. |
-| Later | 2.2 Conversation Memory | Open | Per-player short history keyed by UUID. `Map<UUID, Deque<ChatMessage>>` capped by message count. Append to prompt as a `[history]` context segment. |
-| Later | 2.3 Additional Context Providers | Open | `NearbyEntitiesProvider`, `InventoryProvider`, `RecentChatProvider`. Each ships off-by-default and is toggled by `overseer.context.<name>.enabled`. Build one at a time as real prompts demand more grounding. |
-| Later | 2.4 Ambient Watchers | Open | `Watcher` interface alongside `ContextProvider`. Tick-driven, no `PlayerRef` sender. Broadcast or lookup-targeted output. v1+. |
-| Later | 2.5 Privacy: `overseer.transport.allow-remote=false` | Open | Hard-fail any non-localhost `base-url` when this switch is set. Cheap to add now; valuable before any deployment that mixes local LLMs and remote providers. Ship before v2.1 unblocks tool calls. |
-| Later | 2.6 Per-player Rate Limiting | Open | Token-budget per player per hour, configurable per role (player vs operator). Reject `/os` calls over budget with a clear chat message. |
-| Later | 2.7 Streaming Responses | Open | LLM tokens streamed and rendered as chat message edits. Requires `LlmClient` to expose a streaming variant. SDK support for editing-in-place messages needs verification before scoping. |
+| Done | 0.1 Plugin Skeleton | Closed | Manifest, build, jar, gradlew deploy → overseer-test. Live-verified plugin enables on boot. |
+| Done | 0.2 OverseerConfig | Closed | System property → env → file → default chain. 9 JUnit tests. |
+| Done | 0.3 LlmClient + StubLlmClient | Closed | Interface, request/response/message records (compact-ctor validated), stub fallback wired in `setup()`. 7 JUnit tests. |
+| Done | 0.4 Threading Scaffold | Closed | Folded into 1.1. |
+| Done | 0.5 JSON config file alongside jar | Closed | `<save>/mods/synthoverseer/overseer-config.json` (opt-in). `dev-server.json` introduced for cross-tool config. |
+| Done | 1.1 OpenAiClient + Executor | Closed | Java built-in `HttpClient`, no-deps JSON parser, real-vs-stub auto-select, daemon executor. 8 unit + 1 integration test. Live OpenRouter round-trip verified. |
+| Done | 1.2 PromptBuilder + Baseline Context | Partial | Static system prompt inline in `OsCommand`. Reopen as Story 2.1 with proper interface when adding a second provider. |
+| Done | 1.3 `/os <prompt>` Command | Closed | World-thread capture → executor → world.execute reply. Live in-game with deepseek/deepseek-v4-flash. |
+| Open | 1.4 Startup Health Check | Open | Log `Overseer health check OK/FAILED` at `start()`. Not gating anything; cosmetic confirmation. |
+| Done | 1.5 `/os status` | Closed | Subcommand. Shows mode/base-url/model/api-key-set/timeout/context-overrides. Live-verified. |
+| Open | 1.6 README config surface | Open | `mods/SynthOverseer/README.md` walkthrough for LM Studio / OpenRouter setup. |
+| Open | T Node smoke script | Open | `tools/overseer/smoke-test.js` for fast CLI iteration without gradle. |
+| **Spike** | **2.0 Hytale UI Capabilities Spike** | **Open** | Research what HyUI, `com.hypixel.hytale.gui.builders`, nameplates, custom HUD, modal dialogs, item/block icons, and HyCitizens'-style UIs can do. Output: write-up in `overseer-discoveries.md` + a recommendation: stay chat-only, augment with UI, or rebuild `/os` as a UI prompt. May redirect 2.1–2.8. |
+| Done | 2.1 ContextProvider Interface + Registry | Closed | `context/ContextProvider`, `ContextRegistry`, `ContextSegment`, `PromptTemplate`, `PromptBuilder` shipped. `OsCommand` and `OverseerPromptPage` both route prompts through `PromptBuilder`. Toggle via `overseer.context.<name>.enabled`. New providers = drop a class + a JSON template under `resources/synthoverseer/prompts/`. |
+| Partial | 2.2 PlayerInfoProvider (with field filter) | In Progress | First real provider shipped — emits identity (name), world, position via JSON template at `resources/synthoverseer/prompts/player-info.json`. **Open follow-ups**: field-filter via `overseer.context.player-info.fields=identity,location,inventory`; inventory summary; `{yaw}` placeholder once Rotation3f→heading is confirmed. |
+| Now | 2.X UI prompt page (`/os ui`) | In Progress | `OverseerPromptPage` (InteractiveCustomUIPage). Chat-bubble layout (You right, Overseer left, System banner), live LLM via shared `PromptBuilder`. Wired to context registry as of 2.1. Open polish: Enter-to-clear-input, scroll-to-bottom on append, `Common.ui` styling import. |
+| Now | 2.Y LLM pipeline decoupling + documentation | Open | Tighten boundaries: `LlmClient` interface stays minimal; introduce a `PromptPipeline` that owns (system prompt → context registry → user prompt → request → response → post-processing) so both `OsCommand` and `OverseerPromptPage` share the full flow, not just request construction. Goal: adding streaming, tool calls, or memory in M3+ touches only the pipeline. Documentation: package-level Javadoc + a sequence diagram in `design.md`. |
+| Next | 2.6 ToolRegistry + Tool-Call Schema | Open | Allowlist-driven registry. `LlmClient` learns to round-trip tool calls. Default allowlist is empty. |
+| Next | 2.7 Tool: `query-surroundings` | Open | First read-only tool. Returns nearby entities, block under foot / in front, time of day, weather. (Replaces a hypothetical world-time provider — dynamic data goes through tools, not into every prompt.) |
+| Next | 2.8 Tool: `place-block` | Open | First write tool. `(x, y, z, blockId)` → places block; OP-gated, validates known blockId + range. |
+| Later | 3.1 Conversation Memory | Open | Per-player short history keyed by UUID. v1+. |
+| Later | 3.2 Per-Player Memory File | Open | `<save>/mods/synthoverseer/memories/<uuid>.json`. LLM guided to write/read across sessions. (`capabilites.md` line 25) |
+| Later | 3.3 Ambient Watchers | Open | Tick-driven, no `PlayerRef`. |
+| Later | 3.4 Privacy: `overseer.transport.allow-remote=false` | Open | Hard-fail any non-localhost `base-url`. Cheap; add before any real deployment. |
+| Later | 3.5 Per-player Rate Limiting | Open | Token budget per player per hour. |
+| Later | 3.6 Streaming Responses | Open | LLM tokens as chat-message edits. |
 
 ## Capability Board
 
-One row per capability in `capabilites.md`. Add rows when capabilites grows.
+One table owns both capability status and story traceability. Add rows when `capabilites.md` grows.
 
-| Capability | Owning story | Status |
-|---|---|---|
-| OpenAI interface configurable | 0.2 OverseerConfig + 1.6 Config Surface Documented | Open |
-| Startup health-check connection logged | 1.4 Startup Health Check | Open |
-| `/os status` shows LLM system status in chat | 1.5 `/os status` | Open |
-| `/os {prompt}` → LLM → inline chat reply | 1.3 `/os <prompt>` Command | Open |
+| Capability | Status | Owning Stories | Done When |
+|---|---:|---|---|
+| OpenAI interface configurable | Closed | 0.2, 0.5 | System property + env var + `overseer-config.json` + `dev-server.json` all resolved per documented precedence. |
+| Startup health-check connection logged | Open | 1.4 | Boot log shows `Overseer health check OK (model=…)` or `Overseer health check FAILED: …`. |
+| `/os status` shows LLM system status in chat | Closed | 1.5 | A player runs `/os status` and sees current mode/url/model/etc. Live-verified. |
+| `/os {prompt}` → LLM → inline chat reply | Closed | 1.3 | A player types `/os <text>` and gets an LLM reply in chat. Live-verified against OpenRouter. |
+| LLM has player + world context in prompts | Open | 2.1, 2.2 | A player asks "where am I?" or "what's in my inventory?" and gets a correct answer without the LLM having to ask. |
+| LLM can call tools mid-response | Open | 2.6–2.8 | A player asks "what monsters are around?" and the LLM calls `query-surroundings`, then answers. |
+| LLM can place blocks (gated) | Open | 2.8 | `/os place a torch in front of me` → an OP player gets a confirmation prompt → torch appears. |
+| LLM writes memories per player | Open | 3.2 | A player tells the LLM something today; tomorrow it remembers across server restart. |
+
+---
+
+## Milestone 0: Plugin Foundation
+
+Goal: A compiling, deployable plugin scaffold that loads cleanly into the test save and is ready to accept feature work.
+
+Milestone exit criteria:
+
+- `gradlew build` produces a jar; `gradlew deploy` drops it into the configured save.
+- Server boots without errors and logs `Enabled plugin com.ccnef:SynthOverseer`.
+- Config is loadable from system properties, env vars, and a JSON file.
+- A stub LLM client returns a recognizable placeholder so plumbing is testable without keys.
+- A daemon-thread executor exists for off-world-thread work.
+
+### Story 0.1: Plugin Skeleton
+
+Status: Closed
+
+As the SynthOverseer plugin, I need a build/manifest/main-class skeleton that compiles and loads against the running Hytale server.
+
+Acceptance:
+
+- `manifest.json` declares `com.ccnef:SynthOverseer` with the `ServerVersion` range matching the running server (`>=0.5.0 <0.6.0`).
+- `build.gradle.kts` mirrors SynthRCON: fat-jar task + `deploy` task that copies into `<save>/mods/`.
+- `SynthOverseerPlugin extends JavaPlugin` with `setup/start/shutdown` no-op hooks (just `getLogger()` entries for now).
+- Root `settings.gradle.kts` includes the project.
+
+Delivered:
+
+- `mods/SynthOverseer/{build.gradle.kts, settings.gradle.kts, manifest.json}` plus gradle wrapper copied from SynthRCON.
+- `SynthOverseerPlugin` class with `setup/start/shutdown` hooks logging at `INFO`.
+- Live-verified: boot log shows `Enabled plugin com.ccnef:SynthOverseer`, no version-mismatch warnings.
+
+### Story 0.2: OverseerConfig
+
+Status: Closed
+
+As the plugin, I need an immutable runtime configuration that resolves values in a documented precedence order so tests can stub each layer.
+
+Acceptance:
+
+- `OverseerConfig` is a record-like immutable value object with `baseUrl`, `apiKey`, `model`, `timeoutMs`, plus a `contextOverrides` map.
+- Resolution order: system property → env var → default. (`<save>/mods/.../overseer-config.json` layered in by Story 0.5.)
+- `PropertyReader` interface + `SystemPropertyReader` + `MapPropertyReader` for test stubbing.
+- Unit-test coverage for: precedence, blank-handling, stub-mode detection, timeout parsing, context-override parsing, immutability.
+
+Delivered:
+
+- All of the above. 9 JUnit tests pass.
+
+### Story 0.3: LlmClient Interface + StubLlmClient
+
+Status: Closed
+
+As the plugin, I need a substitutable LLM client interface so the wiring is testable without network or an API key.
+
+Acceptance:
+
+- `LlmClient.chat(ChatRequest) -> ChatResponse` interface.
+- `ChatRequest`, `ChatResponse`, `ChatMessage` are records with compact-constructor validation (matches SynthNPCs record style).
+- `LlmClientException` runtime exception for transport/protocol errors.
+- `StubLlmClient` returns a deterministic advisory message naming `OVERSEER_LLM_BASE_URL` and `OVERSEER_LLM_MODEL` so operators see what to set.
+- `SynthOverseerPlugin.setup()` loads config and instantiates the stub when in stub mode.
+
+Delivered:
+
+- `llm/{LlmClient, StubLlmClient, ChatRequest, ChatMessage, ChatResponse, LlmClientException}.java` shipped. 7 JUnit tests pass.
+
+### Story 0.4: Threading Scaffold
+
+Status: Closed (folded into 1.1)
+
+As the plugin, I need a daemon executor named `Overseer-LLM` so LLM calls run off the world thread.
+
+Notes:
+
+- Folded into 1.1 — the executor only earns its keep once there is a real HTTP call to put on it.
+
+### Story 0.5: JSON Config File Alongside Jar
+
+Status: Closed
+
+As an operator, I want to deploy configuration as a JSON file the plugin reads at startup, so I don't have to set environment variables on a hosted server.
+
+Acceptance:
+
+- `<save>/mods/synthoverseer/overseer-config.json` (opt-in). Plugin reads it on `setup()`.
+- Schema mirrors property names with `overseer.` prefix stripped: `llm.{base-url,model,api-key,timeout-ms}`, `context.<name>.enabled`.
+- Resolution order: system property → env var → file → default.
+- Deploy task drops `overseer-config.example.json` alongside the jar; never overwrites the real config.
+- Malformed file produces a warning, not a crash.
+- 11 unit tests cover file parsing, missing-file fallback, malformed JSON fallback, source precedence.
+
+Delivered:
+
+- `config/{ConfigFileSource, JsonConfigFileSource}.java` + `overseer-config.example.json` in repo + gradle deploy task ships both example and real file.
+- Per-save `<save>/dev-server.json` introduced for cross-tool config (`tools/server/start-server.js`, `stop-server.js`, `tools/rcon/synth-rcon.js`).
+
+Known limitation: numeric `timeout-ms` in JSON isn't read yet (`getString` route only); use a quoted string or env var until tracked fix lands.
+
+---
+
+## Milestone 1: v0 /os In-Game
+
+Goal: A player connected via Direct Connect can type `/os <prompt>` in chat and receive an LLM reply, against either a real configured endpoint or the stub.
+
+Milestone exit criteria:
+
+- `/os <prompt>` registered as a player command, returns LLM reply in chat.
+- `/os status` returns current configuration without making an LLM call.
+- World thread never blocks on the HTTP call.
+- Real `OpenAiClient` and stub interchange cleanly based on configuration.
+- End-to-end verified against OpenRouter in chat.
+
+### Story 1.1: OpenAiClient HTTP + Executor
+
+Status: Closed
+
+As the plugin, I need a real OpenAI-compatible HTTP client and a daemon executor to run it on, so LLM calls work without freezing the world thread.
+
+Acceptance:
+
+- `OpenAiClient` implements `LlmClient` using Java built-in `java.net.http.HttpClient`. No external deps.
+- Tiny no-deps JSON parser/encoder for request/response.
+- `OpenAiClient.fromConfig(config) -> Optional<LlmClient>` factory; `Optional.empty()` if in stub mode.
+- Plugin chooses real-vs-stub via `OpenAiClient.fromConfig(config).orElseGet(StubLlmClient::new)`.
+- Single-threaded daemon `ScheduledExecutorService` named `Overseer-LLM` created in `setup()`, shut down in `shutdown()`.
+- Unit tests via in-process `HttpServer.create(...)` (no network).
+- Opt-in integration test gated by `-Poverseer.it=true`, reads `OVERSEER_LLM_*` env vars, actually hits the configured endpoint.
+
+Delivered:
+
+- 8 unit tests (in-process HTTP) + 1 integration test (live OpenRouter, opt-in).
+- Live round-trip verified.
+
+### Story 1.2: PromptBuilder + Baseline Context
+
+Status: Partial (closed for v0; reopened as Story 2.1 with proper interface)
+
+As the plugin, I need a static system prompt prepended to the user's prompt so the LLM behaves like an overseer.
+
+Acceptance for v0 (this story):
+
+- Static system prompt baked into `OsCommand.SYSTEM_PROMPT` describing the LLM's role.
+- No context-provider interface yet — that's deferred until a second provider exists.
+
+Delivered:
+
+- Inline static system prompt. Sufficient for chat-only v0. Story 2.1 extracts the interface properly.
+
+### Story 1.3: `/os <prompt>` Command
+
+Status: Closed
+
+As a player, I want to type `/os <prompt>` in chat and get an LLM-generated reply.
+
+Acceptance:
+
+- `OsCommand extends AbstractWorldCommand`, name `"os"`, allows extra args.
+- World-thread step: captures `CommandContext`, sends "[overseer] thinking…" immediately, submits LLM call to executor.
+- Executor step: builds prompt via `ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt)`, calls `llmClient.chat(...)`, hops back to world thread via `world.execute(...)`.
+- Stub replies prefixed `[overseer stub]` and gray; real replies `[overseer]` and cyan.
+- Errors prefixed `[overseer error]` and red.
+- Acceptance: a player types `/os <anything>` and gets a reply in chat within `timeout-ms`.
+
+Delivered:
+
+- `commands/OsCommand.java`. Live-verified in-game against OpenRouter with deepseek/deepseek-v4-flash.
+
+### Story 1.4: Startup Health Check
+
+Status: Open
+
+As an operator, I want to see in the boot log whether the configured LLM endpoint is reachable, so I don't first discover it's broken when a player tries `/os`.
+
+Acceptance:
+
+- In `start()` (after `setup()` so config is loaded), if not in stub mode, perform a lightweight call against the configured endpoint (probably `GET ${base-url}/models` or a small chat completion).
+- Log INFO `Overseer health check OK (model=…)` on 2xx.
+- Log WARN with the status code and a one-line hint on failure (`401 — check OVERSEER_LLM_API_KEY`, `connection refused — is LM Studio running?`).
+- Do not fail plugin start on health-check failure (cosmetic only).
+
+Implementation notes:
+
+- Call from the `Overseer-LLM` executor so a slow endpoint doesn't delay `start()` returning.
+- Track the last result and surface it through `/os status`.
+
+### Story 1.5: `/os status`
+
+Status: Closed
+
+As an operator, I want a subcommand that shows current configuration in chat without making an LLM call.
+
+Acceptance:
+
+- `/os status` short-circuits before any LLM call.
+- Reply lists: mode (stub|live), base-url, model, api-key (set|<unset>), timeout, context overrides.
+- Acceptance: a player runs `/os status` and sees the current state. Live-verified via RCON.
+
+Delivered:
+
+- Inline subcommand in `OsCommand.sendStatus(...)`.
+
+### Story 1.6: README Config Surface
+
+Status: Open
+
+As a fresh developer, I want a README that explains how to configure the plugin against LM Studio and OpenRouter so I can be running in under 5 minutes.
+
+Acceptance:
+
+- `mods/SynthOverseer/README.md` covers: file location, schema, env-var equivalents, example LM Studio config, example OpenRouter config, how to verify with `/os status`.
+- Cross-links to `tools/server/README.md` for the server-startup side.
+
+---
+
+## Milestone 2: Context-Aware /os
+
+Goal: The LLM has basic, situational awareness of the player by default (one prompt-attached provider), and can request additional information or take small, allowlisted world actions via tool calls for everything dynamic.
+
+Design intuition (V1):
+
+- **Player info** is the only thing baked into every prompt. Identity + location + a compact inventory summary, behind a single configurable field filter so we can dial it in without proliferating providers.
+- **Everything else** — time of day, nearby entities, biome, weather, etc. — goes through tool calls. The LLM asks when it needs the data; we don't bloat every prompt's input.
+
+Milestone exit criteria:
+
+- A player can ask `"where am I?"` and `"what's in my inventory?"` and get correct, ungeneric answers without the LLM having to ask.
+- A `ContextProvider` interface exists; the prompt builder walks a registry.
+- A single `PlayerInfoProvider` ships, with a field filter (`identity` / `location` / `inventory`) and a `defaultEnabled=true` posture.
+- `LlmClient` supports OpenAI tool-call schema (request + response round-trip).
+- A `ToolRegistry` exists; the default allowlist is empty; tools are registered explicitly.
+- Two tools shipped: `query-surroundings` (read-only) and `place-block` (write, OP-gated).
+- A player can ask `"what's around me?"` and `"place a torch in front of me"` and the LLM executes the right tool.
+
+### Story 2.0: Hytale UI Capabilities Spike
+
+Status: Open
+
+Question: What UI primitives does the Hytale SDK expose for a richer `/os` experience than chat — can we render item icons, block icons, modal prompts, multi-line styled output, click-to-confirm dialogs, input fields, or scrollable lists? And what's the cheapest path from where we are today to a "prompt UI" that feels like a real GM tool?
+
+Why this matters now: every story 2.1–2.8 assumes the LLM reply is chat text. A UI surface could change all of them — context providers might render structured data instead of text, tool-call confirmations could be modal dialogs instead of chat preambles, `/os` could be opened by a key or a menu instead of typed. The spike output is a clear decision before we commit to the chat-only shape.
+
+Acceptance:
+
+- Inventory the SDK's UI surface. Sources to read:
+  - `docs/sdk-reference/llms.txt` — grep for `gui`, `ui`, `hud`, `dialog`, `widget`, `prompt`.
+  - `_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/` — official builder docs.
+  - `_references/hytale-api-handbooks/hytale-modding-handbook/docs/ui-api.md`, `ui-styling.md`.
+  - `_references/sample-mods/HyCitizens/.../ui/CitizensUI.java` — working example of a server-driven UI.
+  - `_references/hytale-mod-quickref/02-server-plugins.md` — mentions of `HyUI` bundled jar.
+  - Hytale's protocol-side updates we've already noted (`NameplateUpdate`, `CombatTextUpdate`, custom-HUD entries) for what the client can render server-side.
+- Build a one-page summary in `overseer-discoveries.md` under a new heading "Hytale UI surface (what's possible 2026-05)":
+  - For each capability, name: API class, what it shows, server- or client-driven, and the gotcha (font size limits, asset bundling, etc.).
+  - Specifically answer: can we display **item icons** and **block icons** inline? (Hytale ships these for the inventory UI; the question is whether a plugin can reuse them.)
+  - Specifically answer: can we display a **modal dialog with input field** the server triggers and reads back, or only one-way HUD updates?
+  - Specifically answer: do plugin UIs need the player's client to have a companion mod, or is the server able to push a UI definition the stock client renders?
+- Optional but encouraged: a small smoke jar that renders one icon-bearing modal on `/os ui-spike`, to verify the path end-to-end before we commit. Allowed to fail and be documented as "needs companion-client" if that's the truth.
+- Recommendation in the write-up, picking one of three:
+  - **(a) Stay chat-only** — UI primitives are too thin / cost / risk too high right now. Continue 2.1–2.8 as-is.
+  - **(b) Augment chat with UI side-effects** — `/os` still types in chat, but tool calls can pop modal confirmations or show item-icon menus. Most stories carry through; 2.6 (tool registry) absorbs a UI hook.
+  - **(c) Rebuild `/os` as a UI prompt** — open a dialog via key/menu, type prompt there, render the LLM response with icons/structure. Larger UX shift; 2.1–2.8 are reshaped before code lands.
+- The chosen direction lands as an updated `## Current Focus` paragraph in this sprint board.
+
+Implementation notes:
+
+- The smoke jar (if built) can be a throwaway under `mods/SynthOverseer/spike/` that we delete after the writeup. Don't pollute the main plugin.
+- HyCitizens' UI work is the most useful prior art in our refs — read first.
+- Time-box: this is research. If the smoke jar starts swallowing days, write up what we learned and pick the cheapest path forward.
+
+Done when:
+
+- `overseer-discoveries.md` has the "Hytale UI surface" section.
+- This sprint board's `## Current Focus` reflects the decision.
+- Stories 2.1–2.8 are either confirmed unchanged, edited to match the new direction, or replaced with UI-tier equivalents.
+
+### Story 2.1: ContextProvider Interface + Registry
+
+Status: Open
+
+As the plugin, I need a small, testable abstraction over "things to attach to the LLM prompt" so adding the next provider is a one-class change.
+
+Acceptance:
+
+- `ContextProvider` interface with:
+  - `String name()` — stable lower-kebab-case id, e.g. `"player-location"`.
+  - `boolean defaultEnabled()` — provider's opinion on whether to ship enabled.
+  - `boolean enabled(OverseerConfig config)` — final answer; honors `overseer.context.<name>.enabled` override.
+  - `ContextSegment gather(PlayerRef player, World world)` — returns the formatted block, or `null` if no signal (e.g. inventory provider with empty inventory).
+- `ContextSegment` is a record: `{ String providerName, String content, int approxTokens }`. `approxTokens` is a heuristic (chars / 4) so the prompt builder can budget later.
+- `ContextRegistry` holds providers in a deterministic order, exposes `gatherAll(player, world) -> List<ContextSegment>` honoring the enabled flag.
+- `PromptBuilder` walks the registry and formats segments as labelled blocks:
+  ```
+  [player-location] world="default", x=12.4, y=64, z=-87.2, facing=N
+  [world-time] day=3, time-of-day=18:42, phase=evening
+  ```
+- `OsCommand` builds the prompt via the builder, not via the inline static prompt.
+- Unit tests: `PromptBuilder` formats segments correctly; registry skips disabled providers; registry calls providers in declared order; absent-segment is dropped not formatted as empty.
+
+Implementation notes:
+
+- No real providers yet — this story is structural. Use a fake `TestContextProvider` in unit tests.
+- The static system prompt currently in `OsCommand` becomes a separate "prelude" string passed alongside the context segments to the builder.
+
+### Story 2.2: PlayerInfoProvider (with Field Filter)
+
+Status: Open
+
+As the LLM, I need a single block of basic player context in every prompt — who they are, where they are, what they're carrying — so the common questions answer correctly with zero tool-call round trips.
+
+Acceptance:
+
+- One `ContextProvider` named `player-info`, default-on.
+- Emits a single `[player-info]` segment built from up to three sub-fields:
+  - **identity**: `name="Gigantomancer", uuid=1b4d1f6d-...`
+  - **location**: `world="default", x=12.4, y=64, z=-87.2, facing=N`
+  - **inventory**: compact summary — `held=<id>, hotbar=[Nx <id>, ...], backpack=N/M slots`. Truncates over 8 distinct items with a `… and N more` tail. Skipped entirely when the inventory is empty.
+- Field filter via config — `overseer.context.player-info.fields` (comma-separated list). Default: all three (`identity,location,inventory`). Honored by both system properties and `overseer-config.json`.
+- Output format example with all fields enabled:
+  ```
+  [player-info]
+    name="Gigantomancer", uuid=1b4d1f6d-378b-40d8-bacb-349d35a4ee35
+    world="default", x=12.4, y=64, z=-87.2, facing=N
+    held=Tool_Hatchet_Crude, hotbar=[2× Plant_Petals_Blue, 1× Ingredient_Stick], backpack=18/24 slots
+  ```
+- If only a subset of fields is enabled, the unused lines are dropped (no empty lines).
+- If every field is disabled, the provider returns `null` (segment skipped).
+- Lives at `context/providers/PlayerInfoProvider.java`.
+- Unit tests:
+  - Each field renders correctly in isolation.
+  - The filter excludes unwanted fields.
+  - Rotation-to-facing conversion at cardinal + intercardinal angles.
+  - Inventory truncation at the threshold.
+  - Empty-inventory drops the line.
+  - All-fields-disabled returns `null`.
+- Live-verify: connect to overseer-test, run `/os where am I and what am I holding?`, confirm response references real player state.
+
+Implementation notes:
+
+- The inventory side can use `SynthInventoryContainers` / `SynthItemContainers` helpers if we can pull them in without depending on the whole SynthNPCs jar. Otherwise duplicate the small read-only helpers here.
+- Field filter parsing is shared with `OverseerConfig` — add a helper `OverseerConfig.contextFieldFilter(providerName)` so future bundled providers can use the same pattern.
+
+### Story 2.6: ToolRegistry + Tool-Call Schema
+
+Status: Open
+
+As the LLM, I need to be able to request a tool call mid-response (OpenAI tool-calling format) so I can fetch information on demand or perform a small action, instead of having every possible context baked into the system prompt.
+
+Acceptance:
+
+- `Tool` interface:
+  - `String name()` — stable id like `"query-surroundings"`.
+  - `String description()` — human-readable, included in the LLM-facing tool list.
+  - `JsonObject parameterSchema()` — JSON schema for tool input.
+  - `ToolResult invoke(ToolContext ctx, JsonObject args)` — executes; returns text to feed back to the LLM.
+- `ToolRegistry` holds registered tools; default allowlist is empty.
+- `LlmClient.chat(ChatRequest)` extended to:
+  - Include `tools: [...]` in the request when the registry is non-empty.
+  - Parse `choices[0].message.tool_calls[]` from the response.
+  - Return a `ChatResponse` that carries either content or `toolCalls` (mutually compatible).
+- New `OsCommandFlow` orchestrates the round-trip: prompt → response → if tool calls, execute each → feed tool results back as `tool` messages → ask LLM again → return final assistant message.
+- Configurable max-tool-iterations to prevent loops (default: 4).
+- No tools registered in this story. A test-only `EchoTool` registered in unit tests verifies the round-trip.
+
+Implementation notes:
+
+- Hytale's chat-message API doesn't support showing the player tool calls in flight, but the chat handler can interject `[overseer using tool: query-surroundings]` updates for visibility.
+- Tool execution runs on the `Overseer-LLM` executor, not the world thread. Tools that touch world state hop to the world thread internally via `world.execute(...)`.
+
+### Story 2.7: Tool — `query-surroundings`
+
+Status: Open
+
+As the LLM, I need a single read-only tool that returns a snapshot of what's around the player so I can answer "what's nearby?" with grounding.
+
+Acceptance:
+
+- Tool name `query-surroundings`.
+- Parameters: `{ radius: number (default 16, max 64) }`.
+- Returns a text block with:
+  - Time of day, weather.
+  - Player position, facing, biome.
+  - Block under foot, block in front (1 step forward).
+  - List of nearby entities within the radius: name, distance, kind (player/NPC/animal/monster).
+  - Up to 8 nearby notable blocks (chests, doors, crafting benches, signs); skip generic terrain.
+- Registered with the allowlist on plugin `setup()`.
+- Acceptance: `/os what's around me?` → LLM calls `query-surroundings` → answer references specific entities/blocks.
+
+Implementation notes:
+
+- Read-only, no `world.execute()` needed if we capture position once on the world thread before invoking.
+
+### Story 2.8: Tool — `place-block`
+
+Status: Open
+
+As the LLM, I need to be able to place a block in the world so I can fulfill requests like "put a torch here".
+
+Acceptance:
+
+- Tool name `place-block`.
+- Parameters: `{ x: int, y: int, z: int, blockId: string }`.
+- Requires the player who issued `/os` to be OP (read from `permissions.json` via `PlayerRef.hasPermission(...)`).
+- Validates `blockId` against `BlockTypeModule` (only known block ids accepted).
+- Validates the target position is within a configurable distance of the player (default 32 blocks) to prevent random-coord placements.
+- Executes on the world thread via `world.execute(() -> blockModule.setBlock(...))`.
+- Returns `{ ok: true, placedAt: [x,y,z], blockId: "..." }` on success; `{ ok: false, reason: "..." }` on failure.
+- Acceptance: `/os place a torch in front of me` → LLM resolves "in front" using context (player facing) → calls `place-block` → torch appears.
+
+Implementation notes:
+
+- "In front of me" requires the LLM to combine `query-surroundings` (or auto-attached `player-location`) with arithmetic. This is the simplest end-to-end demo of tool composition.
+- A wrong tool call shouldn't crash — invalid blockId should return a structured error the LLM can recover from.
+- Future safety hooks: dry-run preview, undo log, rate-limit per player. Out of scope for v0 of this tool but design the response to leave room.
+
+---
+
+## Milestone 3: GM-Tier Features (placeholder)
+
+Not actively planned; placeholder for the "ultimate game master" brainstorm direction. Stories will be carved out as scope concretizes.
+
+- 3.1 Conversation Memory (per player UUID, short history)
+- 3.2 Per-Player Memory File (long-term, persisted across restarts)
+- 3.3 Ambient Watchers (tick-driven, no player sender)
+- 3.4 Privacy: `overseer.transport.allow-remote=false`
+- 3.5 Per-player Rate Limiting
+- 3.6 Streaming Responses
+- 3.7 Tool: warp-to-player
+- 3.8 Tool: give-item (admin-gated)
+- 3.9 Tool: spawn-prefab (village house, etc.)
+
+---
+
+## Design Decisions
+
+### Context Providers V1
+
+For the first M2 wave, basic **player** context is **always-on, baked into the prompt**, via a single `PlayerInfoProvider` with a built-in field filter. Reasoning:
+
+- LLM grounding for the most common questions ("where am I", "what am I holding") should be zero-round-trip. Tool calls add 1–3 seconds.
+- One bundled provider keeps the surface area small — adding another sub-field is editing one class, not adding a new one.
+- Dynamic, less-frequently-needed data (time of day, nearby entities, weather, biome) goes through tool calls (Story 2.7) instead of bloating every prompt.
+
+Filter mechanism for bundled providers: `overseer.context.<name>.fields=field1,field2`. Default = all fields. Honored by system properties, env vars, and `overseer-config.json`. Per-provider `enabled` flag still works as an on/off master switch.
+
+The interface is designed so a provider can flip to lazy-loading if any individual one becomes expensive.
+
+### Tool Calls V1
+
+Tool allowlist is **default-deny**. New tools are registered explicitly in `SynthOverseerPlugin.setup()`. The registry has no concept of "all tools enabled" — even bulk registration is per-name.
+
+Tool calls are **OP-gated by default for any write tool**. Read-only tools accept any sender.
+
+Tool-call iteration is **bounded** (default 4) to prevent the LLM from looping. After the cap, the final response is taken as-is even if it requested more tools.
+
+The LLM is told about available tools via the OpenAI `tools: [...]` schema. We don't enumerate them in the system prompt — that's noisy and the SDK already handles it.
+
+### Per-save Dev Config
+
+Each save can ship a `<save>/dev-server.json` consumed by `tools/server/start-server.js`, `tools/server/stop-server.js`, and `tools/rcon/synth-rcon.js`. Fields are `bind`, `rconHost`, `rconPort`. Resolution order: CLI flag → file → env var → hardcoded Hytale default (`0.0.0.0:5520` / `127.0.0.1:25576`). `start-server.js` also passes `rconHost`/`rconPort` through as JVM system properties (`-Dsynthrcon.host`, `-Dsynthrcon.port`) so the SynthRCON plugin binds where the dev tools expect.
+
+This is the single source of truth for multi-save development — overseer-test on 5550/25577, synthtest-02 on 5520/25576, no collisions.
+
+### Permission Model V1
+
+Read-only commands and read-only tools are open to all players. Write tools default to OP-gated. Per-tool overrides are accepted via a `requiredPermission(...)` annotation on the tool registration call.
+
+Until we have richer auth-aware UX, "OP" means: player UUID appears in `<save>/permissions.json` under a group with `*` permission, **or** the launch arg `--allow-op` is set and the player ran `/op` (Hytale's built-in).
+
+### Prompt Budget
+
+No hard token limit in v0. Each `ContextSegment` reports an `approxTokens` heuristic so the future budget enforcer has something to work with. The PromptBuilder will eventually drop low-priority segments when an overall budget is exceeded, but for now we ship everything.
+
+---
+
+## Open Questions
+
+| Question | Current Lean | Owning Story | Notes |
+|---|---|---|---|
+| Should the LLM know the player's UUID, or just name? | Both, in the `identity` field of player-info | 2.2 | UUID is needed for future memory keying; players can ignore it. |
+| Truncate inventory at N items, or include everything? | Top 8 by quantity, then `… N more`, in the `inventory` field of player-info | 2.2 | Most use cases don't need the full list; oversized prompts cost real money. |
+| Per-tool permission overrides, or single global "tool" permission? | Per-tool string (`overseer.tool.place-block`) | 2.6, 2.8 | Lets ops grant individual tools without unlocking everything. |
+| How do we surface "LLM is using a tool" to the player? | Inline chat update prefixed `[overseer]` | 2.6 | Streaming responses (3.6) might replace this with mid-message edits later. |
+| Should `query-surroundings` include other players' inventories? | No | 2.7 | Privacy boundary; if added later it's behind a separate permission. |
+| Hytale's day-cycle constants for the morning/noon/evening/night phases? | Will surface in the `query-surroundings` tool output, not in every prompt | 2.7 | Dynamic data goes through tools; no static world-time provider. |
+| What's the failure UX when a tool returns `ok: false`? | LLM gets the error, decides whether to retry or apologize | 2.6, 2.8 | We don't intercept; the LLM is the failure-recovery layer. |
+
+---
+
+## Bugs
+
+(None tracked yet for SynthOverseer specifically. SDK gotchas live in `overseer-discoveries.md`.)

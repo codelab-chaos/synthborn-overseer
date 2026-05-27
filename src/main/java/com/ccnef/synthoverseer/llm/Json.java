@@ -19,7 +19,7 @@ import java.util.Map;
  * <p>Not a general-purpose library. If a future feature wants tool-call schemas or function
  * arguments we may swap this for a real JSON library; until then this stays small.
  */
-final class Json {
+public final class Json {
     private Json() {}
 
     // ----- encoding -----
@@ -49,7 +49,7 @@ final class Json {
     // ----- parsing -----
 
     @Nullable
-    static Object parse(@Nonnull String text) {
+    public static Object parse(@Nonnull String text) {
         Parser p = new Parser(text);
         p.skipWhitespace();
         Object value = p.readValue();
@@ -84,7 +84,7 @@ final class Json {
     }
 
     @Nullable
-    static String getString(@Nullable Object root, @Nonnull String path) {
+    public static String getString(@Nullable Object root, @Nonnull String path) {
         Object v = get(root, path);
         return v instanceof String s ? s : null;
     }

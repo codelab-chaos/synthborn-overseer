@@ -5,6 +5,10 @@ import com.ccnef.synthoverseer.config.ConfigFileSource;
 import com.ccnef.synthoverseer.config.JsonConfigFileSource;
 import com.ccnef.synthoverseer.config.OverseerConfig;
 import com.ccnef.synthoverseer.config.SystemPropertyReader;
+import com.ccnef.synthoverseer.context.ContextProvider;
+import com.ccnef.synthoverseer.context.ContextRegistry;
+import com.ccnef.synthoverseer.context.PromptBuilder;
+import com.ccnef.synthoverseer.context.providers.PlayerInfoProvider;
 import com.ccnef.synthoverseer.llm.LlmClient;
 import com.ccnef.synthoverseer.llm.OpenAiClient;
 import com.ccnef.synthoverseer.llm.StubLlmClient;
@@ -14,6 +18,7 @@ import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 import javax.annotation.Nonnull;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +48,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private OverseerConfig config;
     private LlmClient llmClient;
     private ScheduledExecutorService executor;
+    private ContextRegistry contextRegistry;
+    private PromptBuilder promptBuilder;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -67,6 +74,16 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return executor;
     }
 
+    @Nonnull
+    public ContextRegistry contextRegistry() {
+        return contextRegistry;
+    }
+
+    @Nonnull
+    public PromptBuilder promptBuilder() {
+        return promptBuilder;
+    }
+
     @Override
     protected void setup() {
         instance = this;
@@ -83,14 +100,27 @@ public class SynthOverseerPlugin extends JavaPlugin {
             return t;
         });
 
+        // Context plugin harness — register every provider here. Order = order they land in
+        // the system prompt. New providers: implement ContextProvider, add to this list.
+        List<ContextProvider> providers = List.of(
+                new PlayerInfoProvider()
+        );
+        contextRegistry = new ContextRegistry(providers);
+        promptBuilder = new PromptBuilder(contextRegistry);
+
         getCommandRegistry().registerCommand(new OsCommand(this));
 
         String mode = config.isStubMode() ? "stub" : "live";
         String model = config.model() == null ? "<unset>" : config.model();
         String fileNote = fileLoaded ? "config-file=" + configPath.getFileName() : "config-file=<absent>";
+        String providerNames = contextRegistry.providers().stream()
+                .map(ContextProvider::name)
+                .reduce((a, b) -> a + "," + b)
+                .orElse("<none>");
         getLogger().at(Level.INFO).log(
                 "SynthOverseer setup complete (mode=" + mode + ", model=" + model
-                        + ", " + fileNote + "). /os command registered.");
+                        + ", " + fileNote + ", context-providers=[" + providerNames
+                        + "]). /os command registered.");
     }
 
     @Override
@@ -112,6 +142,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         executor = null;
         llmClient = null;
         config = null;
+        contextRegistry = null;
+        promptBuilder = null;
         instance = null;
     }
 }

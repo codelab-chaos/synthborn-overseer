@@ -1,0 +1,79 @@
+Group {
+    LayoutMode: Center;
+
+    Group #OverseerPanel {
+        Anchor: (Width: 760, Height: 540);
+        Background: (Color: #1a1a2e(0.97));
+        LayoutMode: Top;
+        Padding: (Full: 24);
+
+        Label #Title {
+            Anchor: (Height: 28);
+            Style: (FontSize: 22, TextColor: #4dd0e1, HorizontalAlignment: Center);
+            Text: "Overseer";
+        }
+
+        Label #Subtitle {
+            Anchor: (Top: 2, Height: 14, Bottom: 14);
+            Style: (FontSize: 11, TextColor: #888888, HorizontalAlignment: Center);
+            Text: "Press ESC to close";
+        }
+
+        // Scrolling message history. Rows are appended at build() time via UICommandBuilder.
+        // Subtle background so the list reads as a distinct surface from the panel without
+        // shouting; padding matches the composer's left/right edges below.
+        //
+        // AutoScrollDown: true — auto-scrolls to the latest message on each rebuild() so new
+        //   chat bubbles are always visible. Per the docs it respects manual scroll-up: if the
+        //   player has scrolled back through history, new messages don't yank them to the
+        //   bottom. (Group.AutoScrollDown.)
+        Group #MessageList {
+            FlexWeight: 1;
+            LayoutMode: BottomScrolling;
+            Background: (Color: #0d0d1c);
+            Padding: (Horizontal: 12, Vertical: 12);
+            AutoScrollDown: true;
+        }
+
+        Label #Status {
+            Anchor: (Top: 8, Height: 14);
+            Style: (FontSize: 11, TextColor: #ffb74d);
+            Text: "";
+        }
+
+        Group #Composer {
+            Anchor: (Top: 6, Height: 40);
+            LayoutMode: Left;
+
+            TextField #PromptField {
+                FlexWeight: 1;
+                Anchor: (Right: 10, Height: 40);
+                Background: (Color: #2a2a3e);
+                Style: (FontSize: 14, TextColor: #ffffff);
+                PlaceholderStyle: (FontSize: 14, TextColor: #888888);
+                PlaceholderText: "Ask the Overseer... (Enter to send)";
+                AutoFocus: true;
+                MaxLength: 500;
+            }
+
+            TextButton #SendButton {
+                Anchor: (Width: 100, Height: 40);
+                Style: (
+                    Default: (
+                        Background: (Color: #0f3460),
+                        LabelStyle: (FontSize: 14, TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)
+                    ),
+                    Hovered: (
+                        Background: (Color: #1a5a90),
+                        LabelStyle: (FontSize: 14, TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)
+                    ),
+                    Disabled: (
+                        Background: (Color: #1a1a2e),
+                        LabelStyle: (FontSize: 14, TextColor: #555555, HorizontalAlignment: Center, VerticalAlignment: Center)
+                    )
+                );
+                Text: "Send";
+            }
+        }
+    }
+}

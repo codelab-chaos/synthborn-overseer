@@ -1,0 +1,164 @@
+# SynthOverseer Mod Development Discoveries
+
+This file records important resolutions and gotchas hit while building SynthOverseer — things that weren't obvious from the design docs, required a spike to confirm, or cost an unreasonable amount of debugging time.
+
+Use this for *reusable, lasting* lessons about Hytale modding, the SDK, the toolchain, plugin interop, or our own conventions. Not for sprint progress (that lives in `overseer-sprint-board.md`) and not for product specs (that's `design.md` + `capabilites.md`).
+
+Mirrors `mods/SynthNPCs/mod-dev-discoveries.md` in spirit — see that file for SDK-level findings from the synth side.
+
+---
+
+## SynthRCON's `BufferedCommandSender` must override `getUsername()` (server 0.5.1+)
+
+**Symptom**: every command sent via SynthRCON throws `java.lang.AbstractMethodError: SynthRCONPlugin$BufferedCommandSender does not define or inherit an implementation of the resolved method 'abstract java.lang.String getUsername()' of interface CommandSender`. The HTTP response is `500 {"ok":false,"messages":[]}` with no diagnostic.
+
+**Root cause**: Hytale 0.5.x added an abstract `getUsername()` to `com.hypixel.hytale.server.core.command.system.CommandSender`. Any custom `CommandSender` implementation (such as our `BufferedCommandSender`) must implement it. Stale `.jar` files compiled before this method was added load fine — but crash the moment `CommandManager.handleCommand(sender, ...)` is invoked.
+
+**Resolution**: rebuild SynthRCON from current source (the source already has `getUsername()` returning `"SynthRCON"`). The bug was always a stale-jar issue, not a missing fix. **When you see this error, do a fresh `gradlew :SynthRCON:deploy` before debugging further.**
+
+**Prevention**: when bumping the server SDK version pinned by `compileOnly`, redeploy every dependent plugin jar — old jars compiled against earlier SDKs can survive class loading but break at first call.
+
+---
+
+## AssetModule scans every entry under `mods/`, including subdirectories
+
+**Symptom**: log spam at every boot:
+```
+[AssetModule|P] Skipping pack at <name>: missing or invalid manifest.json
+```
+
+**Root cause**: `AssetModule` walks `<save>/mods/` and probes every entry (file *or* directory) as a potential asset pack. Anything without a valid `manifest.json` at its root produces a `WARN`. We initially moved SynthOverseer's config files into a `synthoverseer/` subdir hoping that would hide them — it didn't. The scanner sees the subdir, opens it, finds no `manifest.json`, and warns.
+
+**Resolution**: functionally harmless — config still loads, plugin still works. The warning is cosmetic. Two real options to silence it:
+- Stop putting config files in `<save>/mods/` entirely; pick a sibling location like `<save>/synthoverseer/` (outside the mods tree). The plugin can resolve `getFile().getParent().getParent().resolve("synthoverseer/...")`.
+- Drop a minimal `manifest.json` stub into our config subdir so the scanner stops warning. Feels hacky.
+
+For now we live with the warning. Tracked.
+
+**Prevention**: don't park non-jar deployment artifacts under `mods/` — choose a sibling save-level directory.
+
+---
+
+## SynthRCON can trigger commands but cannot see async replies
+
+**Symptom**: `node tools/rcon/synth-rcon.js os ping` returns immediately with only `[overseer] thinking…` in `messages` — never the LLM reply. The reply does eventually post (visible in chat for connected players), but RCON is gone by then.
+
+**Root cause**: `BufferedCommandSender` buffers `sendMessage` calls during the *synchronous* execution of `CommandManager.handleCommand`. SynthRCON's HTTP handler waits up to `COMMAND_TIMEOUT` (5 seconds in the current code) and returns the buffered messages. Our `OsCommand.execute()` runs on the world thread, captures the context, posts `"thinking…"`, then *submits the LLM call to a separate executor*. The synchronous window ends immediately. The LLM call's eventual `context.sendMessage(...)` writes to a buffer no HTTP request is reading anymore.
+
+**Resolution**: this is a real limitation of the SynthRCON-driven validation path for async commands. Workarounds:
+- **In-game test** — connect via client, run `/os ping` in chat; the player sees both messages naturally.
+- **Pure-Java integration test** — `OpenAiClientIntegrationTest` already exercises the LLM round-trip without going through the command pipeline. Use it for "does the LLM work" checks; don't try to validate that via SynthRCON.
+- **Future SynthRCON enhancement** — `/command` could accept an `?await=<ms>` parameter and re-poll the buffered sender for new messages until either the buffer settles or the timeout fires. Not in scope for v0.
+
+**Prevention**: design synchronous commands for RCON-driven validation. Async commands need a different validation surface.
+
+---
+
+## Distinct saves are the cleanest way to run parallel servers on one box
+
+**Symptom**: two crews stepped on each other when SynthOverseer's gradle deploy targeted `synth-test-01` while SynthNPCs/SynthRCON targeted `synthtest-02` — neither side saw the latest of the other's jar. Worse, the same machine ran two `java.exe` HytaleServer processes both trying to bind `5520` / `25576`.
+
+**Root cause**: a Hytale save dir is the unit of "server instance" — config, world, mod jars, logs all live inside one save. A plugin's gradle `modsDir` default determines which save receives that plugin. Without coordination, two plugin authors silently target two saves.
+
+**Resolution**: pick a single canonical save per crew/stream and document it. For us:
+- `overseer-test` → SynthOverseer dev (this stream)
+- `synthtest-02` → SynthNPCs dev (other crew)
+
+`tools/server/start-server.js` defaults to `overseer-test`. SynthOverseer's gradle defaults to `overseer-test/mods`. SynthRCON's default still points at `synthtest-02` (it's shared infrastructure); we deploy it to `overseer-test` via `-PmodsDir=...` override.
+
+**Prevention**: any new plugin should add `<plugin-name>-discoveries.md` and an explicit "canonical save" call-out so the deploy target isn't surprising.
+
+---
+
+## Running two HytaleServers on one machine requires non-default ports for BOTH game and SynthRCON
+
+**Symptom**: starting a second server fails with `EADDRINUSE` on `5520` (game / QUIC) or `25576` (SynthRCON HTTP).
+
+**Resolution**: pass `--bind 0.0.0.0:5550` for the second server's game port, **and** set `SYNTH_RCON_PORT=25577` (env var) or `-Dsynthrcon.port=25577` (system property) for the second SynthRCON. Our CLI tools (`synth-rcon.js`, `stop-server.js`) read `SYNTH_RCON_PORT` so they automatically follow.
+
+For SynthOverseer's overseer-test, `tools/server/start-server.js` defaults to bind `0.0.0.0:5550` so the team's synthtest-02 (on default 5520) can keep running. SynthRCON stays on default 25576 because we kill synth-test-01 first and synthtest-02's RCON binds to a different machine (or isn't running locally).
+
+**Prevention**: document the port plan in the sprint board's "Current Focus" section so it doesn't drift.
+
+---
+
+## "Play" in the Hytale launcher starts a second server on the same save
+
+**Symptom**: massive disk thrashing right after connecting; chunks generating twice; sometimes one of the two server processes shuts down a minute later for no obvious reason.
+
+**Root cause**: clicking **Play** on a save in the Hytale launcher does *not* connect to a running dedicated server — it starts the launcher's own embedded server in `Singleplayer` mode (auth mode SINGLEPLAYER, plugin `Hytale:SingleplayerModule`, with a `Client PID:` line in the log), pointed at the same save directory. If you already have a dedicated server running on that save, two JVMs now own the universe files. Both load/generate chunks, both write. The launcher's server eventually gives up or the user closes the client; in the meantime the disk is melted.
+
+**How to spot it**: `grep "Auth mode: SINGLEPLAYER\|Client PID:" <save>/logs/*.log` — any hit means a launcher-embedded server ran against that save. Compare PIDs in `Get-Process java` against the one our `tools/server/start-server.js` reported; an extra mid-sized java.exe with `SingleplayerModule` loaded is the smoking gun.
+
+**Resolution**: don't use the launcher's Play button for dev. Always connect to the dedicated server via the Hytale client's **Multiplayer → Direct Connect → `localhost:<port>`**. For overseer-test that's `localhost:5550`.
+
+**Prevention**: a save's `client_metadata.json` likely controls how the launcher treats the save — if it ever becomes a problem, marking the save as "dedicated-only" (if Hytale supports such a flag) would prevent the launcher from offering Play on it. For now, discipline + this note.
+
+---
+
+## OAuth device credentials are per-save, not per-machine
+
+**Symptom**: bringing up a fresh save and booting a dedicated server against it works, plugins load, port binds — but every client connection is rejected for auth. The boot log shows `No server tokens configured. Use /auth login to authenticate.` even though you ran the device flow yesterday on a different save.
+
+**Root cause**: the `auth persistence Encrypted` credential store lives inside the *save directory* — it is bound to that one save, not the user account or the machine. The walkthrough in `tools/server/README.md` previously labelled it "one OAuth dance, then never again," which is wrong. It is "one dance per save."
+
+**Resolution**: redo the device flow for the new save:
+
+```bash
+node tools/rcon/synth-rcon.js -- auth login device
+# grab URL + user_code from the server log
+grep -E "Visit|user_code" "$APPDATA/Hytale/UserData/Saves/<this-save>/logs/"$(ls ...)
+# open URL, enter code, approve
+node tools/rcon/synth-rcon.js -- auth persistence Encrypted
+node tools/rcon/synth-rcon.js -- auth status   # verify
+```
+
+The credentials get encrypted into the new save's data directory and persist across reboots of that save. Tokens auto-refresh on the hour, so you do this once per save and forget about it (until the refresh chain breaks).
+
+**Prevention**: whenever we add a new dev save (or onboarding doc someone else into this project), call out that they have to do the OAuth dance for *that* save before /os will work.
+
+---
+
+## Fresh save's `config.json` disables third-party mods by default
+
+**Symptom**: brand-new save (created via the Hytale launcher), deploy SynthOverseer + SynthRCON to `mods/`, boot the server, both jars appear in the boot listing, then immediately:
+
+```
+[PluginManager] - com.ccnef:SynthOverseer from path SynthOverseer-0.1.0.jar
+[PluginManager] Skipping mod com.ccnef:SynthOverseer (Disabled by server config)
+[PluginManager] - com.ccnef:SynthRCON from path SynthRCON-0.1.0.jar
+[PluginManager] Skipping mod com.ccnef:SynthRCON (Disabled by server config)
+```
+
+`/os` returns "command not found" in chat because the plugin never registered.
+
+**Root cause**: the Hytale launcher seeds a save's `config.json` with a `Mods` map that lists every known third-party mod with `"Enabled": false`. SynthOverseer and SynthRCON are in that list. Until you explicitly flip them to `"Enabled": true`, the plugin manager skips them at boot even though the jar is present.
+
+**Resolution**: edit `<save>/config.json`:
+
+```json
+"Mods": {
+  "com.ccnef:SynthOverseer": { "Enabled": true },
+  "com.ccnef:SynthRCON":     { "Enabled": true }
+}
+```
+
+**Prevention**: when bootstrapping a new dev save, sanity-check `<save>/config.json` `Mods.*.Enabled` before assuming a boot failure is something else.
+
+---
+
+## SynthRCON port is a JVM system property — the plugin doesn't read `dev-server.json`
+
+**Symptom**: two HytaleServer instances on the same machine, each with SynthRCON installed. The first to boot binds `127.0.0.1:25576`; the second silently fails to bind. The CLI `tools/rcon/synth-rcon.js --save second-save --health` always answers — but from the *first* server's SynthRCON, not the one we expected. `/os` queries return data from the wrong save.
+
+**Root cause**: SynthRCON's `start()` reads `synthrcon.host` / `synthrcon.port` from JVM system properties (or `SYNTH_RCON_HOST` / `SYNTH_RCON_PORT` env vars), defaulting to `127.0.0.1:25576`. Our `dev-server.json` was steering only the CLI tools, not the plugin itself. Both servers were JVM-defaulting to 25576 and racing for the bind.
+
+**Resolution**: `tools/server/start-server.js` now reads `dev-server.json`'s `rconHost` / `rconPort` and passes them through as JVM args:
+
+```
+-Dsynthrcon.host=127.0.0.1 -Dsynthrcon.port=25577
+```
+
+So the plugin binds where the file says, and our CLI tools (which also read `dev-server.json`) target the same place. Single source of truth per save.
+
+**Prevention**: any new plugin that binds a network port from its own configuration needs the same pattern — read from the save's `dev-server.json` if we want one config to drive both the plugin and the dev tooling. Document the property name (`synthrcon.port`, etc.) in `dev-server.json` schema.

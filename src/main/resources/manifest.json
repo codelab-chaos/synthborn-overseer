@@ -1,0 +1,15 @@
+{
+  "Group": "com.ccnef",
+  "Name": "SynthOverseer",
+  "Version": "0.1.0",
+  "Description": "In-game LLM overseer — /os <prompt> chat command backed by an OpenAI-compatible endpoint",
+  "Authors": [
+    {
+      "Name": "ccnef"
+    }
+  ],
+  "Main": "com.ccnef.synthoverseer.SynthOverseerPlugin",
+  "IncludesAssetPack": false,
+  "ServerVersion": ">=0.5.0 <0.6.0",
+  "DisabledByDefault": false
+}

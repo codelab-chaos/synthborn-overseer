@@ -1,0 +1,5 @@
+{
+  "_doc": "Player-info context segment. Loaded by PlayerInfoProvider at plugin setup. Placeholders: {name}, {world}, {x}, {y}, {z}. Edit the template string to change the wording the LLM sees; no Java change needed. (TODO: add {yaw} once Rotation3f→heading extraction is confirmed.)",
+  "name": "player-info",
+  "template": "[player-info] You are speaking to player \"{name}\" in world \"{world}\". They are at position (x={x}, y={y}, z={z}). When the player asks about \"me\", \"my position\", or \"where am I\", refer to these values."
+}

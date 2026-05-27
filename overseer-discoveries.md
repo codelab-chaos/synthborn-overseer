@@ -8,6 +8,57 @@ Mirrors `mods/SynthNPCs/mod-dev-discoveries.md` in spirit — see that file for 
 
 ---
 
+## Dev server port map (parallel saves)
+
+- **overseer-test → game 5550, RCON 25577** (this mod's stream)
+- **synthtest-02 → game 5520, RCON 25576** (SynthNPCs crew)
+
+Authoritative source is each save's `dev-server.json`. Repo CLI tools read it automatically; direct `curl` / `Get-NetUDPEndpoint` calls during debugging must target the right port for the save you mean.
+
+---
+
+## `stop-server.js` only signals SynthRCON — orphan JVMs survive
+
+**Symptom**: `node tools/server/stop-server.js` reports `Stop dispatched.` but the JVM does not actually exit. `start-server.js --background` then either refuses (port-busy guard) or starts a second JVM that fails to bind `0.0.0.0:5550` and silently falls back to `::1:5550` only. Client connects to `localhost:5550` and routes via IPv4 to the **old** JVM — which is still running the **previous** jar. Result: any "I redeployed and restarted" change appears not to take effect; the same crash recurs against a server you think is gone.
+
+**Diagnostic** (PowerShell):
+```powershell
+Get-NetUDPEndpoint -LocalPort 5550 | Format-Table LocalAddress,OwningProcess
+```
+Two rows with different `OwningProcess` values = two JVMs sharing the port. The one bound to `0.0.0.0` is the one clients reach.
+
+**Root cause**: `stop-server.js` POSTs `/stop` to SynthRCON's HTTP endpoint and returns as soon as the request is acknowledged. SynthRCON dispatches the shutdown command into the world queue, but the JVM's overall shutdown is not awaited; if anything in the shutdown sequence stalls (or if SynthRCON itself shut down before triggering full JVM exit), the QUIC transport and other modules can keep running with no RCON to receive a follow-up stop.
+
+**Resolution** (when this happens):
+1. `powershell.exe -NoProfile -Command "Get-NetUDPEndpoint -LocalPort 5550 | Format-Table LocalAddress,OwningProcess"` — find the orphan PID(s).
+2. **Confirm the PID belongs to overseer-test** by checking the `<save>/logs/` directory it writes to (newest log open by that PID). Do **not** kill blindly: parallel work on `synthtest-02` runs a *separate* dedicated server JVM whose PID may also appear in `Get-Process java` listings.
+3. `powershell.exe -NoProfile -Command "Stop-Process -Id <pid> -Force"`.
+4. Re-run `start-server.js --background` cleanly.
+
+**Prevention**:
+- After `stop-server.js`, verify with `Get-NetUDPEndpoint -LocalPort 5550` that the port is fully released before assuming the JVM died. If a row remains, the JVM is still up regardless of what RCON reported.
+- A future enhancement to `stop-server.js`: after dispatching the stop, poll `Get-NetUDPEndpoint`/the SynthRCON health endpoint until the JVM is gone, with a fallback `Stop-Process -Force` if it overruns a deadline. Track separately.
+- **Never kill all `java.exe` PIDs at once.** Two concurrent dev streams (overseer-test on 5550/25577, synthtest-02 on 5520/25576) regularly coexist; killing the wrong PID destroys the other crew's session.
+
+---
+
+## `UIEventBuilder.addEventBinding` selectors must be `#`-prefixed
+
+**Symptom**: opening a custom page disconnects the client with `Disconnecting with error during stage InGame: Failed to apply CustomUI event bindings` followed by `System.Exception: Target element in CustomUI event binding was not found. Selector: SendButton`. The server log shows no exception — the failure is entirely client-side, and the player gets a `Crash - Crash` disconnect reason. The `.ui` file parses fine; the element exists with `TextButton #SendButton { ... }`. Only the binding lookup fails.
+
+**Root cause**: selectors passed to `events.addEventBinding(type, selector, ...)` use the same `#Id` CSS-style syntax as `UICommandBuilder.set` / `.append` / `.clear`. Earlier scaffolding in `OverseerPromptPage` claimed (via javadoc) that addEventBinding takes *bare* IDs without `#`. That comment is wrong. The rpgmobs sample (`_references/sample-mods/hytale-rpgmobs/.../RPGMobsAdminPage.java`) and the official docs example (`_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/pages.md`) both use `#`-prefixed selectors everywhere — `"#WpnCatTreeFilter"`, `"#BuyBtn" + i`, `"#CloseBtn"`, etc.
+
+**Resolution**: prefix every `addEventBinding` selector with `#`:
+```java
+events.addEventBinding(CustomUIEventBindingType.Activating, "#SendButton", payload, false);
+events.addEventBinding(CustomUIEventBindingType.Validating, "#PromptField", payload, false);
+```
+Element-value references *inside* `EventData` (e.g. `"PromptField.Value"`) still use bare IDs — the `.Value` suffix triggers framework value resolution, not selector matching. Don't change those.
+
+**Prevention**: when copying selector strings between `UICommandBuilder` calls (`cmd.set("#X.Y", ...)`) and event-binding calls (`events.addEventBinding(..., "#X", ...)`), keep the `#` on both. The framework's error message is helpful — it quotes the exact selector it failed to find, so grep your bindings for that literal.
+
+---
+
 ## SynthRCON's `BufferedCommandSender` must override `getUsername()` (server 0.5.1+)
 
 **Symptom**: every command sent via SynthRCON throws `java.lang.AbstractMethodError: SynthRCONPlugin$BufferedCommandSender does not define or inherit an implementation of the resolved method 'abstract java.lang.String getUsername()' of interface CommandSender`. The HTTP response is `500 {"ok":false,"messages":[]}` with no diagnostic.

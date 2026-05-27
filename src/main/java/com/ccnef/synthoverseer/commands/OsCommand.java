@@ -5,10 +5,15 @@ import com.ccnef.synthoverseer.config.OverseerConfig;
 import com.ccnef.synthoverseer.llm.ChatRequest;
 import com.ccnef.synthoverseer.llm.ChatResponse;
 import com.ccnef.synthoverseer.llm.LlmClient;
+import com.ccnef.synthoverseer.ui.OverseerPromptPage;
+import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandContext;
 import com.hypixel.hytale.server.core.command.system.basecommands.AbstractWorldCommand;
+import com.hypixel.hytale.server.core.entity.entities.Player;
+import com.hypixel.hytale.server.core.entity.entities.player.pages.PageManager;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
@@ -75,15 +80,33 @@ public class OsCommand extends AbstractWorldCommand {
             return;
         }
 
+        if (userPrompt.equalsIgnoreCase("ui")) {
+            openPromptUi(context, world, store);
+            return;
+        }
+
         OverseerConfig config = plugin.config();
         LlmClient client = plugin.llmClient();
         String model = config.model() != null ? config.model() : "stub";
+
+        // Build the request on the world thread so context providers can safely read components.
+        ChatRequest request;
+        if (context.isPlayer()) {
+            Ref<EntityStore> senderRef = context.senderAsPlayerRef();
+            if (senderRef != null && senderRef.isValid()) {
+                request = plugin.promptBuilder().build(model, SYSTEM_PROMPT, userPrompt, config, senderRef, store);
+            } else {
+                request = ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt);
+            }
+        } else {
+            // Non-player sender (RCON, console): no player context to attach.
+            request = ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt);
+        }
 
         context.sendMessage(Message.raw("[overseer] thinking…").color(Color.GRAY));
 
         plugin.executor().submit(() -> {
             try {
-                ChatRequest request = ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt);
                 ChatResponse response = client.chat(request);
                 world.execute(() -> deliverResponse(context, response));
             } catch (RuntimeException e) {
@@ -99,6 +122,37 @@ public class OsCommand extends AbstractWorldCommand {
         Color color = response.stub() ? Color.GRAY : Color.CYAN;
         String content = response.content().isBlank() ? "(empty reply)" : response.content();
         context.sendMessage(Message.raw(prefix + content).color(color));
+    }
+
+    private void openPromptUi(@Nonnull CommandContext context, @Nonnull World world, @Nonnull Store<EntityStore> store) {
+        if (!context.isPlayer()) {
+            context.sendMessage(Message.raw("/os ui requires a player context (run it from in-game chat).").color(Color.YELLOW));
+            return;
+        }
+        Ref<EntityStore> senderRef = context.senderAsPlayerRef();
+        if (senderRef == null || !senderRef.isValid()) {
+            context.sendMessage(Message.raw("Could not resolve player reference.").color(Color.RED));
+            return;
+        }
+        Player player = store.getComponent(senderRef, Player.getComponentType());
+        if (player == null) {
+            context.sendMessage(Message.raw("Player component missing on sender.").color(Color.RED));
+            return;
+        }
+        PageManager pages = player.getPageManager();
+        if (pages == null) {
+            context.sendMessage(Message.raw("PageManager unavailable on this player.").color(Color.RED));
+            return;
+        }
+
+        PlayerRef playerRefComponent = store.getComponent(senderRef, PlayerRef.getComponentType());
+        if (playerRefComponent == null) {
+            context.sendMessage(Message.raw("PlayerRef component missing on sender.").color(Color.RED));
+            return;
+        }
+        OverseerPromptPage page = new OverseerPromptPage(playerRefComponent, plugin);
+        pages.openCustomPage(senderRef, store, page);
+        context.sendMessage(Message.raw("[overseer] opening UI…").color(Color.GRAY));
     }
 
     private void sendStatus(@Nonnull CommandContext context) {

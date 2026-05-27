@@ -1,0 +1,14 @@
+{
+  "_note": "Copy this file to overseer-config.json in the same directory (drop the .example) and edit. The real config file is gitignored. `gradlew deploy` ships both files to <save>/mods/synthoverseer/ alongside the jar at <save>/mods/. The plugin only reads overseer-config.json — system properties and environment variables still override these values, so anything you set in the shell wins.",
+  "_security": "Prefer setting api-key via the OVERSEER_LLM_API_KEY environment variable. Anyone with disk access to the save can read this file.",
+  "llm": {
+    "base-url": "http://localhost:1234/v1",
+    "model": "your-model-id",
+    "api-key": "",
+    "timeout-ms": 30000
+  },
+  "context": {
+    "player-location": { "enabled": true },
+    "world-time":      { "enabled": true }
+  }
+}

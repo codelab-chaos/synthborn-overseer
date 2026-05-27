@@ -22,5 +22,13 @@ Unfinished capabilities stay above the divider. When a capability is complete an
 
 ### [ ] /os {prompt} [enter] should send a chat message to the llm interface and OS should respond inline in console. 
 
+### [ ] overseer llm is given guidance to add memeories to a file unique to the player
+So for SynthOverseer, if you want conversation memory or prompt/response logs:
+
+<save>/mods/synthoverseer/
+  conversations/<player-uuid>.json     # per-player chat history
+  prompts.log                          # append-only debug log
+
+
 
 ---

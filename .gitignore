@@ -43,3 +43,6 @@ bin/
 ### OS ###
 .DS_Store
 ._*
+
+### Synth Overseer ###
+overseer-config.json

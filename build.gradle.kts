@@ -34,6 +34,10 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.test {
     useJUnitPlatform()
     systemProperty("java.util.logging.manager", "com.hypixel.hytale.logger.backend.HytaleLogManager")
+
+    // Opt-in integration tests:  ./gradlew :SynthOverseer:test -Poverseer.it=true
+    // Requires OVERSEER_LLM_BASE_URL, OVERSEER_LLM_API_KEY, OVERSEER_LLM_MODEL in env.
+    findProperty("overseer.it")?.let { systemProperty("overseer.it", it as String) }
 }
 
 tasks.register<Jar>("fatJar") {
@@ -52,22 +56,50 @@ tasks.build {
 
 // Destination Hytale "mods" folder for the save under test.
 // Override per-invocation: ./gradlew deploy -PmodsDir="C:/path/to/other/save/mods"
+// SynthOverseer runs on its own save so the other crew's SynthNPCs work on synthtest-02 is undisturbed.
+// Override with -PmodsDir=... to deploy elsewhere.
 val modsDir = (findProperty("modsDir") as String?)
-    ?: "C:/Users/ccnef/AppData/Roaming/Hytale/UserData/Saves/synth-test-01/mods"
+    ?: "C:/Users/ccnef/AppData/Roaming/Hytale/UserData/Saves/overseer-test/mods"
 
-// Builds the fat jar, then copies it into the save's mods folder.
+// Builds the fat jar, then copies it, the example config, and (if present locally) the
+// real overseer-config.json into the save's mods folder.
 //   ./gradlew deploy
+//
+// The example config is always refreshed so the canonical schema is visible on the server.
+// The real overseer-config.json is gitignored — it's the developer's locally-edited copy
+// and includes credentials. Deploy ships it to the server alongside the jar. If you haven't
+// created one locally, deploy quietly skips it and the plugin falls back to env vars /
+// system properties / defaults.
 tasks.register<Copy>("deploy") {
     group = "distribution"
-    description = "Builds the plugin jar and copies it into the Hytale save's mods folder."
+    description = "Builds the plugin jar and copies it (plus configs) into the Hytale save's mods folder."
 
     val fatJar = tasks.named<Jar>("fatJar")
     dependsOn(fatJar)
 
+    val realConfig = file("overseer-config.json")
+
+    // Jar at the top of mods/ — Hytale's PluginManager scans for it there.
     from(fatJar.flatMap { it.archiveFile })
+
+    // Configs and any future plugin state live in mods/synthoverseer/ so Hytale's
+    // AssetModule doesn't try to load them as asset packs and pollute the logs.
+    into("synthoverseer") {
+        from("overseer-config.example.json")
+        if (realConfig.exists()) {
+            from(realConfig)
+        }
+    }
+
     into(modsDir)
 
     doLast {
         logger.lifecycle("Deployed ${fatJar.get().archiveFileName.get()} -> $modsDir")
+        logger.lifecycle("Deployed overseer-config.example.json -> $modsDir/synthoverseer/")
+        if (realConfig.exists()) {
+            logger.lifecycle("Deployed overseer-config.json -> $modsDir/synthoverseer/ (real config; gitignored locally)")
+        } else {
+            logger.lifecycle("No overseer-config.json in repo — server will use env vars / system properties / defaults.")
+        }
     }
 }

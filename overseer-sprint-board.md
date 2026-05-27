@@ -8,7 +8,7 @@ Read `design.md` before working on a story. It is authoritative for architecture
 
 Use `overseer-discoveries.md` only for reusable Hytale SDK/modding lessons: SDK gotchas, auth/persistence surprises, server lifecycle findings, plugin-loading behavior, port/transport pitfalls. Do not use it for product notes, command vocabulary, or routine feature progress.
 
-**Independence rule:** SynthOverseer does NOT depend on SynthNPCs in v0. No synth-aware stories until v1+. Cross-plugin integration is explicitly out of current scope.
+**Independence rule:** SynthOverseer does NOT depend on SynthUnits in v0. No synth-aware stories until v1+. Cross-plugin integration is explicitly out of current scope.
 
 ## Status Legend
 
@@ -88,7 +88,7 @@ Goal: A compiling, deployable plugin scaffold that loads cleanly into the test s
 Milestone exit criteria:
 
 - `gradlew build` produces a jar; `gradlew deploy` drops it into the configured save.
-- Server boots without errors and logs `Enabled plugin com.ccnef:SynthOverseer`.
+- Server boots without errors and logs `Enabled plugin com.codelabchaos:SynthOverseer`.
 - Config is loadable from system properties, env vars, and a JSON file.
 - A stub LLM client returns a recognizable placeholder so plumbing is testable without keys.
 - A daemon-thread executor exists for off-world-thread work.
@@ -101,7 +101,7 @@ As the SynthOverseer plugin, I need a build/manifest/main-class skeleton that co
 
 Acceptance:
 
-- `manifest.json` declares `com.ccnef:SynthOverseer` with the `ServerVersion` range matching the running server (`>=0.5.0 <0.6.0`).
+- `manifest.json` declares `com.codelabchaos:SynthOverseer` with the `ServerVersion` range matching the running server (`>=0.5.0 <0.6.0`).
 - `build.gradle.kts` mirrors SynthRCON: fat-jar task + `deploy` task that copies into `<save>/mods/`.
 - `SynthOverseerPlugin extends JavaPlugin` with `setup/start/shutdown` no-op hooks (just `getLogger()` entries for now).
 - Root `settings.gradle.kts` includes the project.
@@ -110,7 +110,7 @@ Delivered:
 
 - `mods/SynthOverseer/{build.gradle.kts, settings.gradle.kts, manifest.json}` plus gradle wrapper copied from SynthRCON.
 - `SynthOverseerPlugin` class with `setup/start/shutdown` hooks logging at `INFO`.
-- Live-verified: boot log shows `Enabled plugin com.ccnef:SynthOverseer`, no version-mismatch warnings.
+- Live-verified: boot log shows `Enabled plugin com.codelabchaos:SynthOverseer`, no version-mismatch warnings.
 
 ### Story 0.2: OverseerConfig
 
@@ -138,7 +138,7 @@ As the plugin, I need a substitutable LLM client interface so the wiring is test
 Acceptance:
 
 - `LlmClient.chat(ChatRequest) -> ChatResponse` interface.
-- `ChatRequest`, `ChatResponse`, `ChatMessage` are records with compact-constructor validation (matches SynthNPCs record style).
+- `ChatRequest`, `ChatResponse`, `ChatMessage` are records with compact-constructor validation (matches SynthUnits record style).
 - `LlmClientException` runtime exception for transport/protocol errors.
 - `StubLlmClient` returns a deterministic advisory message naming `OVERSEER_LLM_BASE_URL` and `OVERSEER_LLM_MODEL` so operators see what to set.
 - `SynthOverseerPlugin.setup()` loads config and instantiates the stub when in stub mode.
@@ -418,7 +418,7 @@ Acceptance:
 
 Implementation notes:
 
-- The inventory side can use `SynthInventoryContainers` / `SynthItemContainers` helpers if we can pull them in without depending on the whole SynthNPCs jar. Otherwise duplicate the small read-only helpers here.
+- The inventory side can use `SynthInventoryContainers` / `SynthItemContainers` helpers if we can pull them in without depending on the whole SynthUnits jar. Otherwise duplicate the small read-only helpers here.
 - Field filter parsing is shared with `OverseerConfig` — add a helper `OverseerConfig.contextFieldFilter(providerName)` so future bundled providers can use the same pattern.
 
 ### Story 2.6: ToolRegistry + Tool-Call Schema

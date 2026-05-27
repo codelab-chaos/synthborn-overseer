@@ -4,14 +4,14 @@ This file records important resolutions and gotchas hit while building SynthOver
 
 Use this for *reusable, lasting* lessons about Hytale modding, the SDK, the toolchain, plugin interop, or our own conventions. Not for sprint progress (that lives in `overseer-sprint-board.md`) and not for product specs (that's `design.md` + `capabilites.md`).
 
-Mirrors `mods/SynthNPCs/mod-dev-discoveries.md` in spirit — see that file for SDK-level findings from the synth side.
+Mirrors `mods/SynthUnits/mod-dev-discoveries.md` in spirit — see that file for SDK-level findings from the synth side.
 
 ---
 
 ## Dev server port map (parallel saves)
 
 - **overseer-test → game 5550, RCON 25577** (this mod's stream)
-- **synthtest-02 → game 5520, RCON 25576** (SynthNPCs crew)
+- **synthtest-02 → game 5520, RCON 25576** (SynthUnits crew)
 
 Authoritative source is each save's `dev-server.json`. Repo CLI tools read it automatically; direct `curl` / `Get-NetUDPEndpoint` calls during debugging must target the right port for the save you mean.
 
@@ -107,13 +107,13 @@ For now we live with the warning. Tracked.
 
 ## Distinct saves are the cleanest way to run parallel servers on one box
 
-**Symptom**: two crews stepped on each other when SynthOverseer's gradle deploy targeted `synth-test-01` while SynthNPCs/SynthRCON targeted `synthtest-02` — neither side saw the latest of the other's jar. Worse, the same machine ran two `java.exe` HytaleServer processes both trying to bind `5520` / `25576`.
+**Symptom**: two crews stepped on each other when SynthOverseer's gradle deploy targeted `synth-test-01` while SynthUnits/SynthRCON targeted `synthtest-02` — neither side saw the latest of the other's jar. Worse, the same machine ran two `java.exe` HytaleServer processes both trying to bind `5520` / `25576`.
 
 **Root cause**: a Hytale save dir is the unit of "server instance" — config, world, mod jars, logs all live inside one save. A plugin's gradle `modsDir` default determines which save receives that plugin. Without coordination, two plugin authors silently target two saves.
 
 **Resolution**: pick a single canonical save per crew/stream and document it. For us:
 - `overseer-test` → SynthOverseer dev (this stream)
-- `synthtest-02` → SynthNPCs dev (other crew)
+- `synthtest-02` → SynthUnits dev (other crew)
 
 `tools/server/start-server.js` defaults to `overseer-test`. SynthOverseer's gradle defaults to `overseer-test/mods`. SynthRCON's default still points at `synthtest-02` (it's shared infrastructure); we deploy it to `overseer-test` via `-PmodsDir=...` override.
 
@@ -175,10 +175,10 @@ The credentials get encrypted into the new save's data directory and persist acr
 **Symptom**: brand-new save (created via the Hytale launcher), deploy SynthOverseer + SynthRCON to `mods/`, boot the server, both jars appear in the boot listing, then immediately:
 
 ```
-[PluginManager] - com.ccnef:SynthOverseer from path SynthOverseer-0.1.0.jar
-[PluginManager] Skipping mod com.ccnef:SynthOverseer (Disabled by server config)
-[PluginManager] - com.ccnef:SynthRCON from path SynthRCON-0.1.0.jar
-[PluginManager] Skipping mod com.ccnef:SynthRCON (Disabled by server config)
+[PluginManager] - com.codelabchaos:SynthOverseer from path SynthOverseer-0.1.0.jar
+[PluginManager] Skipping mod com.codelabchaos:SynthOverseer (Disabled by server config)
+[PluginManager] - com.codelabchaos:SynthRCON from path SynthRCON-0.1.0.jar
+[PluginManager] Skipping mod com.codelabchaos:SynthRCON (Disabled by server config)
 ```
 
 `/os` returns "command not found" in chat because the plugin never registered.
@@ -189,8 +189,8 @@ The credentials get encrypted into the new save's data directory and persist acr
 
 ```json
 "Mods": {
-  "com.ccnef:SynthOverseer": { "Enabled": true },
-  "com.ccnef:SynthRCON":     { "Enabled": true }
+  "com.codelabchaos:SynthOverseer": { "Enabled": true },
+  "com.codelabchaos:SynthRCON":     { "Enabled": true }
 }
 ```
 

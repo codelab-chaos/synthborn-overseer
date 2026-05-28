@@ -1,665 +1,614 @@
-> **Primary references (local mirrors — read these before changing UI):**
-> - `_references/hytale-modding-site/content/docs/en/official-documentation/custom-ui/` — authoritative `.ui` markup, layout, common styling, and per-element type docs (Label, TextField, TextButton, MultilineTextField, …). Mirror of `hytalemodding.dev`, which is Cloudflare-blocked for us.
-> - `_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/pages.md` — Java side: `CustomUIPage` / `InteractiveCustomUIPage<T>`, `UICommandBuilder`, `UIEventBuilder`, `sendUpdate()` vs `rebuild()`, event codecs.
-> - `_references/sample-mods/hytale-rpgmobs/.../ui/RPGMobsAdminPage.java` — large-scale real-world `InteractiveCustomUIPage` for an admin console.
->
-> Web links inside this file (hytalemodding.dev URLs) are kept for citation only.
+# UI Recipes
 
-> **Working reference implementation**: the chat prompt page we actually ship lives at
+> **What this file is**: a curated cookbook of Custom UI patterns we use in this mod. Each recipe is *capability → minimal-working code → gotchas*. When you reach for a UI feature, look here first.
+>
+> **What this file is NOT**: an introduction to Hytale modding (use [`this-is-hytale.md`](../../this-is-hytale.md)), a tutorial (use the modding handbook in `_references/hytale-api-handbooks/hytale-modding-handbook/docs/`), or an authoritative element catalog (use `_references/hytale-modding-site/content/docs/en/official-documentation/custom-ui/type-documentation/`).
+>
+> **Primary references that back this file**:
+> - `_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/` — five files: `index.md`, `pages.md`, `hud.md`, `builders.md`, `windows.md`. **Read all five**, not just `pages.md`.
+> - `_references/hytale-modding-site/content/docs/en/official-documentation/custom-ui/` — definitive element/property/enum reference.
+> - `_references/sample-mods/` — real working mods we crib patterns from.
+> - [`customui-learnings.md`](customui-learnings.md) — chronological lab notebook of failed experiments + dated discoveries. Cross-referenced from recipes here.
+>
+> **Working reference implementation** (every recipe below is exercised here):
 > - `src/main/resources/Common/UI/Custom/OverseerPromptPage.ui`
-> - `src/main/java/com/ccnef/synthoverseer/ui/OverseerPromptPage.java`
-> - `src/main/java/com/ccnef/synthoverseer/ui/OverseerPromptData.java`
->
-> When in doubt, look at those — they exercise every real API discussed below. The **"Lessons from shipping the Overseer chat page"** section at the bottom collects the gotchas that cost us debugging time.
-
-Hytale UI modding is **server-driven custom UI**, not client-side UI modding. The built-in client UI such as inventory, hotbar, character creation, main menu, and default chat is not directly moddable, but plugins can create **Custom Pages** and **Custom HUDs** using `.ui` asset files plus Java/server-side event handling. Custom Pages are interactive overlays; Custom HUDs are persistent, display-only overlays. Hytale’s current public modding state is still uneven, so treat API examples as design patterns that may need small adaptation against the exact SDK version you are using. ([Hytale Modding][1])
-
-## Mental model
-
-Think of Hytale custom UI like this:
-
-```text
-.ui file = reusable visual layout / templates
-Java plugin = state, events, data binding, commands
-Client = renders the element tree and sends interactions back
-```
-
-The official Custom UI docs describe this as command-based: your Java code builds commands, the client applies them to a `.ui` element tree, the user interacts, and events are sent back to server code. You target elements by selectors like `#Button`, `#List[0]`, or `#Label.TextColor`. ([Hytale Modding][1])
-
-The layout system is familiar if you have used web/game UI: elements have anchors, padding, layout modes, scrollable containers, flex-like weights, visibility, and reusable templates. ([Hytale Modding][2])
+> - `src/main/java/com/codelabchaos/synthoverseer/ui/OverseerPromptPage.java`
+> - `src/main/java/com/codelabchaos/synthoverseer/ui/OverseerPromptData.java`
 
 ---
 
-# Basic UI components worth mastering first
+## The four UI surfaces — decision tree
 
-## 1. Label / text block
+Hytale gives you four distinct surfaces. Picking the wrong one for the use case is the most common architectural mistake. Use this table.
 
-Use this for titles, descriptions, NPC dialog, status text, quest steps, etc.
+| Surface | Interactive? | Blocks gameplay? | Good for |
+|---|---|---|---|
+| **Notification** (`NotificationUtil`) | No (click-capable but not custom-handled) | No | Quick status pings: "Quest accepted", "Recipe unlocked", error toasts. Has `Default`/`Success`/`Warning`/`Danger` styles + optional item icon. |
+| **Event title** (`EventTitleUtil`) | No | No | Cinematic / dramatic announcements: "Wave 5 incoming!", "Zone Discovered". Fades in and out, has duration knobs. |
+| **Custom HUD** (`CustomUIHud`) | **No event handling** | No | Persistent overlays: boss HP bar, minigame scoreboard, status panel. Supports `update(false, builder)` for incremental updates. |
+| **Custom Page** (`CustomUIPage` / `InteractiveCustomUIPage<T>`) | **Yes — full event handling** | **Yes — captures all input** | Forms, shops, dialogs, settings, anything requiring user input. Modal. Dismiss via `CustomPageLifetime`. |
 
-```hytale
-Label #Title {
-  Anchor: (Top: 20, Left: 20, Width: 400, Height: 40);
-  Text: "Village Notice Board";
-  Style: (FontSize: 24, FontName: "Secondary");
-}
-```
-
-Good uses:
-
-```text
-Quest title
-NPC name
-Tooltip text
-Warning message
-Small HUD counter
-```
-
-The markup docs show basic `Label` declarations, named IDs like `#MyLabel`, text, styles, and font names such as `Default`, `Secondary`, and `Mono`. ([Hytale Modding][3])
+**Rule of thumb**: reach for the lightest surface that does the job. A status update is a notification, not a page. A quest objective tracker is a HUD, not a page. Only use a Page when you actually need keyboard/mouse input.
 
 ---
 
-## 2. Button
+# Recipes
 
-Buttons are your first real interaction point. The element name is `TextButton` (there is no plain `Button`). You can hand-style it via its `Style` block, or import the shared `Common.ui` template:
+## A. Player-facing output
 
-```hytale
-// Import path is relative to your .ui file's location within Common/UI/Custom/.
-// If your file sits directly in Common/UI/Custom/ (like OverseerPromptPage.ui), use:
-$Common = "Common.ui";
-// If it lives in a subfolder of Common/UI/Custom/, use "../Common.ui", etc.
-
-$Common.@TextButton #AcceptButton {
-  @Text = "Accept Quest";
-}
-```
-
-Common patterns:
-
-```text
-Accept / Decline
-Buy / Sell
-Next / Back
-Teleport
-Spawn NPC
-Open admin tool
-```
-
-Hytale provides a shared `Common.ui` styling library, and the docs recommend using those shared styles for a cohesive game-like UI. ([Hytale Modding][4])
-
-Server-side handler (typed data class + `UIEventBuilder` / `UICommandBuilder`):
+### A1. Plain chat message
 
 ```java
-public final class AcceptQuestData {
-    public String action;
-    public static final BuilderCodec<AcceptQuestData> CODEC = BuilderCodec
-        .builder(AcceptQuestData.class, AcceptQuestData::new)
-        .append(new KeyedCodec<>("Action", Codec.STRING),
-            (d, v) -> d.action = v, d -> d.action).add()
-        .build();
-}
-
-public final class QuestDialogPage extends InteractiveCustomUIPage<AcceptQuestData> {
-    @Override
-    public void build(Ref<EntityStore> ref, UICommandBuilder cmd,
-                      UIEventBuilder events, Store<EntityStore> store) {
-        cmd.append("QuestDialog.ui");
-        events.addEventBinding(
-            CustomUIEventBindingType.Activating,
-            "#AcceptButton",
-            EventData.of("Action", "accept_quest"),
-            false);
-    }
-
-    @Override
-    public void handleDataEvent(Ref<EntityStore> ref, Store<EntityStore> store,
-                                AcceptQuestData data) {
-        if ("accept_quest".equals(data.action)) {
-            questService.acceptQuest(playerRef, /* questId from a captured field */);
-            UICommandBuilder update = new UICommandBuilder();
-            update.set("#Status.Text", "Quest accepted!");
-            update.set("#AcceptButton.Visible", false);
-            sendUpdate(update);
-        }
-    }
-}
+context.sendMessage(Message.raw("Hello, world").color(Color.CYAN));
 ```
 
----
+For multi-line / formatted output, send several `Message.raw(...)` calls. Hytale chat doesn't support spans — markdown markers leak through if the model emits them, so strip them first (see Recipe G8).
 
-## 3. Panel / container
-
-This is the backbone of most UIs. Use groups/containers to create windows, cards, rows, columns, sidebars, and overlays.
-
-```hytale
-Group #Window {
-  Anchor: (Width: 720, Height: 480);
-  Padding: (Full: 20);
-  LayoutMode: Top;
-
-  Label #Title {
-    Anchor: (Height: 40);
-    Text: "Merchant";
-    Style: (FontSize: 24);
-  }
-
-  Group #Content {
-    FlexWeight: 1;
-    LayoutMode: TopScrolling;
-  }
-}
-```
-
-Important pattern: make your **outer window fixed**, your **content area flexible**, and your **buttons fixed height**. The layout docs describe vertical `Top`, horizontal `Left`, scroll modes like `TopScrolling`, and `FlexWeight` for distributing remaining space. ([Hytale Modding][2])
-
----
-
-## 4. List / scrolling list
-
-Use this for inventories, message history, quest logs, NPC rosters, command results, and shop items.
-
-```hytale
-Group #QuestList {
-  Anchor: (Full: 0);
-  LayoutMode: TopScrolling;
-  ScrollbarStyle: $Common.@DefaultScrollbar;
-}
-```
-
-Dynamic rows: there is no `UICommandBuilder.append(selector, templateName, callback)` method — the templates-with-callback pattern from older tutorials is not implemented. The shipping pattern is to build each row's markup as a string and `appendInline`:
+### A2. Toast notification
 
 ```java
-cmd.clear("#QuestList");
+import com.hypixel.hytale.server.core.util.NotificationUtil;
+import com.hypixel.hytale.protocol.packets.interface_.NotificationStyle;
 
-for (Quest quest : quests) {
-    cmd.appendInline("#QuestList",
-        "Group { Anchor: (Height: 56, Bottom: 8); Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
-        + "Label { Anchor: (Height: 24); Style: (FontSize: 16); Text: \"" + escape(quest.title()) + "\"; }"
-        + "Label { Anchor: (Height: 24); Style: (FontSize: 14, TextColor: #aaaaaa); Text: \"" + escape(quest.statusText()) + "\"; }"
-        + "}");
-}
+PacketHandler conn = player.getPlayerConnection();
+NotificationUtil.sendNotification(conn,
+    Message.raw("Achievement Unlocked"),  // primary
+    Message.raw("First Hatchet"),          // secondary (nullable)
+    "ui/icons/hatchet.png",                // icon (nullable)
+    null,                                  // ItemWithAllMetadata (nullable)
+    NotificationStyle.Success);            // Default | Danger | Warning | Success
 ```
 
-Always escape user-supplied strings (`"` → `\"`, `\` → `\\`, `\n`/`\r` → space) before splicing them into the inline markup, or a player typing a quote will break your UI. See lessons §6 for the helper and lessons §1 for `TextField`/`TextButton` element naming.
+Six overloads exist; simplest is `sendNotification(conn, "Quest completed!")`. World/universe broadcasts: `sendNotificationToWorld(...)`, `sendNotificationToUniverse(...)`.
 
-Per-row event bindings (e.g. a "View" button on each quest row) need stable IDs — `appendInline` row markup with `#Btn0`, `#Btn1`, … plus a matching counter in your loop. The selector you bind must exist after the inline document is appended, so build IDs deterministically.
+**Gotcha**: requires `PacketHandler`. Acquire via `Player.getPlayerConnection()` (Player component from store).
 
-The markup docs do describe reusable named templates (`@QuestRow = Group { ... }`) for use **within a single static document**; what doesn't exist is the runtime "instantiate this template with these field values" callback API. ([Hytale Modding][3])
-
----
-
-# Intermediate components
-
-## 5. Two-pane admin menu
-
-This is a great shape for game-master / overseer tooling.
-
-```text
-┌─────────────────────────────────────────────┐
-│ Admin Console                               │
-├───────────────┬─────────────────────────────┤
-│ NPCs          │ Selected NPC Details         │
-│ Quests        │                             │
-│ Weather       │ Name: Farmer Bram            │
-│ Prefabs       │ State: Planting wheat        │
-│ World Tools   │ [Teleport] [Inspect] [Delete]│
-└───────────────┴─────────────────────────────┘
-```
-
-`.ui` sketch:
-
-```hytale
-Group #AdminPage {
-  Anchor: (Full: 0);
-  Padding: (Full: 24);
-  LayoutMode: CenterMiddle;
-
-  Group #Window {
-    Anchor: (Width: 900, Height: 560);
-    LayoutMode: Top;
-    Padding: (Full: 16);
-
-    Label #Title {
-      Anchor: (Height: 40);
-      Text: "Overseer Console";
-      Style: (FontSize: 26, FontName: "Secondary");
-    }
-
-    Group #Body {
-      FlexWeight: 1;
-      LayoutMode: Left;
-
-      Group #Sidebar {
-        Anchor: (Width: 180, Right: 12);
-        LayoutMode: Top;
-      }
-
-      Group #MainPanel {
-        FlexWeight: 1;
-        LayoutMode: Top;
-      }
-    }
-  }
-}
-```
-
-Good MVP actions:
-
-```text
-Select NPC
-Inspect current behavior state
-Teleport to entity
-Spawn prefab
-Run server command
-Show nearby entities
-Show recent world events
-```
-
----
-
-## 6. Quest dialog page
-
-This is a clean bridge between NPC systems and UI.
-
-```text
-NPC Portrait / Name
-Dialogue text
-Quest objective
-Rewards
-[Accept] [Ask More] [Decline]
-```
-
-```hytale
-Group #QuestDialog {
-  Anchor: (Width: 720, Height: 420);
-  LayoutMode: Top;
-  Padding: (Full: 20);
-
-  Label #NpcName {
-    Anchor: (Height: 36);
-    Text: "Edda the Tanner";
-    Style: (FontSize: 22, FontName: "Secondary");
-  }
-
-  Label #Dialogue {
-    Anchor: (Height: 120, Bottom: 16);
-    Text: "Wolves have been circling the western road again...";
-    Style: (FontSize: 16);
-  }
-
-  Group #Rewards {
-    Anchor: (Height: 80, Bottom: 16);
-    LayoutMode: Top;
-  }
-
-  Group #Actions {
-    Anchor: (Height: 48);
-    LayoutMode: Right;
-
-    $Common.@TextButton #DeclineButton { @Text = "Decline"; }
-    $Common.@TextButton #AskButton { @Text = "Ask More"; }
-    $Common.@TextButton #AcceptButton { @Text = "Accept"; }
-  }
-}
-```
-
-Server side (route on the `action` field of your typed data class; the page calls its own `close()` / `sendUpdate(...)`):
+### A3. Cinematic title (Event Title)
 
 ```java
-@Override
-public void handleDataEvent(Ref<EntityStore> ref, Store<EntityStore> store, QuestDialogData data) {
-    switch (data.action) {
-        case "quest_accept" -> {
-            questService.accept(playerRef, data.questId);
-            close();
-        }
-        case "quest_ask_more" -> {
-            String extra = npcDialogueService.expandQuestPitch(playerRef, data.npcId);
-            UICommandBuilder update = new UICommandBuilder();
-            update.set("#Dialogue.Text", extra);
-            sendUpdate(update);
-        }
-    }
+EventTitleUtil.showEventTitleToPlayer(
+    playerRef,
+    Message.raw("Zone Discovered"),           // primary
+    Message.raw("Welcome to the Dark Forest"), // secondary
+    true,                                      // isMajor (large display)
+    "ui/icons/forest.png",                    // icon (nullable)
+    4.0f,                                      // duration seconds
+    1.5f,                                      // fade in
+    1.5f);                                     // fade out
+```
+
+`hideEventTitleFromPlayer(playerRef, 0.5f)` cancels with fade. `showEventTitleToWorld(...)` and `showEventTitleToUniverse(...)` broadcast.
+
+**Use over notification when**: the announcement is the main thing happening (phase transitions, zone entry, victory). Use notifications for ambient status updates that shouldn't interrupt.
+
+### A4. Kill feed message
+
+```java
+KillFeedMessage msg = new KillFeedMessage(
+    Message.raw("Player1").getFormattedMessage(),  // killer (nullable)
+    Message.raw("Player2").getFormattedMessage(),  // victim (nullable)
+    "ui/icons/sword.png");                          // icon (nullable)
+playerRef.getPacketHandler().writeNoCache(msg);
+```
+
+---
+
+## B. Pages (modal interactive UI)
+
+### B1. Open a Custom UI Page
+
+```java
+// In a command handler with CommandContext on the world thread:
+Ref<EntityStore> senderRef = context.senderAsPlayerRef();
+Player player = store.getComponent(senderRef, Player.getComponentType());
+PageManager pages = player.getPageManager();
+PlayerRef playerRefComponent = store.getComponent(senderRef, PlayerRef.getComponentType());
+
+MyPage page = new MyPage(playerRefComponent, /* deps */);
+pages.openCustomPage(senderRef, store, page);
+```
+
+**Gotcha**: must be on the world thread. `pages.openCustomPage` and `Player.getPageManager` both touch store state.
+
+### B2. Page lifetime
+
+```java
+public MyPage(PlayerRef playerRef) {
+    super(playerRef, CustomPageLifetime.CanDismiss, MyEventData.CODEC);
 }
 ```
 
----
+| Value | Behavior |
+|---|---|
+| `CantClose` | Player cannot close at all. Use for death screens, forced choices. Code must call `close()`. |
+| `CanDismiss` | ESC closes. Standard for menus. |
+| `CanDismissOrCloseThroughInteraction` | ESC + clicking outside the panel closes. Use for docked drawers / panels that don't fill the screen. |
 
-# Chat / messenger / prompt interface example
-
-This is a strong example because it combines:
-
-```text
-scrolling history
-message rows
-input field
-send button
-server-side events
-dynamic appending
-stateful conversation
-```
-
-A few notes: the default built-in chat is part of the client UI and is not directly moddable, but you can create your own custom page that behaves like a messenger/prompt interface. Custom Pages capture input and are good for dialogs, menus, forms, and other interactive screens. ([Hytale Modding][1])
-
-## UI shape
-
-```text
-┌──────────────────────────────────────────────┐
-│ Overseer Messenger                           │
-├──────────────────────────────────────────────┤
-│ Bram: I found wheat near the old mill.       │
-│ You: Plant half, store the rest.             │
-│ Bram: Understood. I’ll mark the field.       │
-│                                              │
-├──────────────────────────────────────────────┤
-│ [Type command or message...]       [Send]    │
-└──────────────────────────────────────────────┘
-```
-
-## Working implementation
-
-This shape is what `OverseerPromptPage` already implements. Rather than reproduce the source here (and let it drift), read the files directly:
-
-- **`src/main/resources/Common/UI/Custom/OverseerPromptPage.ui`** — panel, `#MessageList` (`FlexWeight: 1` + `LayoutMode: BottomScrolling`), composer with `TextField #PromptField` (`AutoFocus`, `MaxLength`) and `TextButton #SendButton` (`Disabled` sub-style), `#Status` label.
-- **`src/main/java/com/ccnef/synthoverseer/ui/OverseerPromptPage.java`** — `InteractiveCustomUIPage<OverseerPromptData>`. `build()` snapshots history under a lock then appends each row via `appendInline`. Binds `#SendButton.Activating` + `#PromptField.Validating` to the same `Action=send / @Prompt=#PromptField.Value` payload (the `@`-prefix is what makes the framework resolve the live input value). `handleDataEvent` echoes the user message via `rebuild()`, then hands the prompt to `plugin.executor().submit(...)` and `rebuild()`s again from the executor thread when the LLM response lands. Spam guard via a `thinking` flag.
-- **`src/main/java/com/ccnef/synthoverseer/ui/OverseerPromptData.java`** — typed POJO + `BuilderCodec`. Note the key conventions: static keys start uppercase (`"Action"`); reference keys start with `@` (`"@Prompt"`) and their codec entry must match.
-
-Key layout decisions inherited from the chat shape above:
-
-```text
-Outer panel uses LayoutMode: Top.
-MessageList uses FlexWeight: 1 so it consumes remaining height.
-MessageList uses BottomScrolling so new messages enter at the bottom.
-Composer uses LayoutMode: Left.
-Input uses FlexWeight: 1; Send button has fixed width.
-Status label sits between MessageList and Composer.
-```
-
-Hytale's layout docs list `BottomScrolling`, `TopScrolling`, `Left`, `Top`, `FlexWeight`, anchors, padding, and visibility as core layout tools. ([Hytale Modding][2])
-
-## What this enables in-game
-
-Now the “chat UI” can become several different systems:
-
-```text
-NPC Messenger
-Talk to a specific NPC or party member.
-
-Town Overseer Console
-Ask the village what it needs, review events, assign jobs.
-
-Admin Prompt
-Type natural-language admin commands that resolve into server actions.
-
-Quest Authoring Assistant
-“Create a goblin cave quest near the old bridge.”
-
-Debug Inspector
-Ask: “Why is Bram idle?” and show memory/FSM state.
-
-Companion Interface
-A familiar IM-style layer for your LLM-backed NPC or robot-like helper.
-```
-
----
-
-# Useful component progression
-
-For your Hytale NPC/Overseer work, I’d build UI components in this order:
-
-| Level        | Component                | Why it matters                         |
-| ------------ | ------------------------ | -------------------------------------- |
-| Basic        | Label, Button, Container | Core building blocks                   |
-| Basic        | Modal page               | Quest dialogs, confirmations           |
-| Basic        | HUD text panel           | Status, objectives, town alerts        |
-| Intermediate | Scroll list              | Messages, quests, NPCs, logs           |
-| Intermediate | Row templates            | Reusable item cards                    |
-| Intermediate | Input + button           | Prompt/command/chat UIs                |
-| Intermediate | Tabs/sidebar             | Admin tools, NPC manager               |
-| Advanced     | Inspector panel          | Entity state, memories, behavior tree  |
-| Advanced     | Command palette          | Natural language admin actions         |
-| Advanced     | Live dashboard HUD       | Town health, threat level, active jobs |
-
----
-
-# Design advice for an MVP
-
-Start with **three UI surfaces**:
-
-**1. NPC Interaction Page**
-A modal page with NPC name, current mood/state, dialog text, and action buttons.
-
-**2. Overseer Messenger**
-The chat/prompt interface above. This becomes your LLM bridge.
-
-**3. World/Town HUD**
-A lightweight display-only HUD showing active objective, town status, threat level, or current selected NPC. HUDs are intended for persistent non-interactive overlays. ([Hytale Modding][1])
-
-A strong first milestone would be:
-
-```text
-/player opens Overseer Messenger
-/player types: "What does the village need?"
-server queries town state
-LLM or rules engine summarizes needs
-UI appends response
-response includes action buttons:
-[Assign Farmers] [Build Storage] [Show Threats]
-```
-
-That gives you the base loop for game-master tools, NPC interaction, and LLM-driven admin controls without needing a huge UI framework first.
-
-[1]: https://hytalemodding.dev/en/docs/official-documentation/custom-ui "Custom UI"
-[2]: https://hytalemodding.dev/en/docs/official-documentation/custom-ui/layout "Layout"
-[3]: https://hytalemodding.dev/en/docs/official-documentation/custom-ui/markup "Markup"
-[4]: https://hytalemodding.dev/en/docs/official-documentation/custom-ui/common-styling "Common Styling"
-
----
-
-# Lessons from shipping the Overseer chat page
-
-Everything below was learned the hard way (each item cost a client-side crash, a player disconnect, a wrong-thread bug, or a "why is my UI showing the literal string `PromptField.Value`?" moment). Treat this as the load-bearing section of this file — the conceptual prose above is just framing.
-
-## 1. Element-tree element names
-
-The official `type-documentation/elements/` directory is canonical. Names we initially guessed wrong:
-
-- It is `TextField`, not `TextInput`. Multi-line variant is `MultilineTextField`.
-- It is `TextButton`, not `Button`. (`Button` does not exist as a markup element on its own; `TextButton` is the standard one.)
-- The placeholder property on `TextField` is `PlaceholderText: "…"` and the placeholder style is `PlaceholderStyle: (…)`. There is no `Placeholder:` property.
-- `LabelAlignment` enum values are **`Start` / `Center` / `End`** — not `Left` / `Right` / `Center`. Using `Right` makes the client throw `Failed to parse or resolve document` at append time. Use `End` for right-aligned text (e.g. user bubbles in a chat), `Start` for left-aligned.
-
-## 2. To grey out a button, set `Disabled: true` — not `Enabled: false`
+### B3. Bind a click event
 
 ```java
-cmd.set("#SendButton.Disabled", true);   // ✓ greys out
-cmd.set("#SendButton.Enabled", false);   // ✗ no such property
+// In build():
+EventData payload = EventData.of("Action", "accept_quest");
+events.addEventBinding(
+    CustomUIEventBindingType.Activating,  // click
+    "#AcceptButton",                       // # prefix REQUIRED
+    payload,
+    false);                                // locksInterface
 ```
 
-The `Style` block on `TextButton` likewise uses a `Disabled` sub-style alongside `Default`/`Hovered`/`Pressed` (see `_references/.../property-types/textbuttonstyle.md`).
+```java
+// In handleDataEvent():
+if ("accept_quest".equals(data.action)) {
+    questService.accept(playerRef, data.questId);
+    close();
+}
+```
 
-## 3. The real event-binding API is `UIEventBuilder.addEventBinding`
+**Gotchas**:
+- `#`-prefixed selector (no `#` → client crashes; see [`customui-learnings.md`](customui-learnings.md) §3).
+- Event type is the enum, never a string. `Activating` for click, not `"Click"`.
+- `locksInterface=true` blocks UI input until server responds. Use `false` for fast-feedback events.
+
+### B4. Submit on Enter (text field)
 
 ```java
 events.addEventBinding(
-    CustomUIEventBindingType.Activating,    // not "Click"
-    "#SendButton",                          // # prefix REQUIRED on the selector
-    EventData.of("Action", "send"),
-    false                                   // locksInterface
-);
+    CustomUIEventBindingType.Validating,    // Enter key while field focused
+    "#PromptField",
+    EventData.of("Action", "send").append("@Prompt", "#PromptField.Value"),
+    false);
 ```
 
-Things to internalize:
+The `Validating` event fires when the player presses Enter while the field has focus. Bind it to the same payload as your Send button for click-OR-Enter behavior.
 
-- Selectors passed here are `#`-prefixed CSS-style IDs. **Drop the `#` and the client raises `Target element in CustomUI event binding was not found. Selector: SendButton` and disconnects the player with `Crash - Crash`.** No server exception is logged — diagnose from the client log at `%APPDATA%/Hytale/UserData/Logs/`.
-- Event type is the enum `CustomUIEventBindingType.Activating` (button click), **not** the string `"Click"`. Other useful ones: `Validating` (Enter key on a focused text input), `ValueChanged`, `MouseEntered`/`MouseExited`, `RightClicking`.
-- For Enter-to-send on a TextField: bind `Validating` on the same field. Bind both `#SendButton.Activating` and `#PromptField.Validating` to the same payload and you get click-OR-Enter for free.
-
-## 4. Reference keys (`@`-prefixed) vs static keys
-
-This was the single most confusing bug. `EventData.of("Action", "send").append("Prompt", "PromptField.Value")` shipped the literal string `"PromptField.Value"` into our chat history instead of the typed text. Reason:
-
-- A key whose name does **not** start with `@` is a **static** key. Its value is sent through as a literal string.
-- A key prefixed with `@` is a **reference** key. The framework resolves the value at event-fire time by reading the element value the selector points at.
-
-Working pattern (matches rpgmobs):
+### B5. Live filter (ValueChanged, non-locking)
 
 ```java
-EventData.of("Action", "send")            // static literal: data.action = "send"
-    .append("@Prompt", "#PromptField.Value")  // reference: framework reads the live text
+// Slider, search input, etc. — fires on every change without blocking UI
+events.addEventBinding(
+    CustomUIEventBindingType.ValueChanged,
+    "#SearchInput",
+    EventData.of("Action", "search").append("@Query", "#SearchInput.Value"),
+    false);  // CRUCIAL: non-locking so UI doesn't freeze per-keystroke
 ```
 
-The codec entry in your data class **must** use the same `@`-prefixed name or the resolved value won't bind to the field:
+The fourth arg `locksInterface=false` is essential here. Default `true` would freeze the UI between every keystroke and the server's reply.
+
+### B6. Read live element value (`@`-prefixed reference keys)
+
+The most-bitten gotcha in this codebase. Two key conventions when defining `EventData`:
+
+| Key prefix | Treatment | Use for |
+|---|---|---|
+| Static (uppercase letter, no `@`) | Literal string value passed through verbatim | `"Action"`, `"Index"`, fixed discriminators |
+| `@`-prefixed (`@Prompt`, `@Value`) | Framework resolves `selector.Value` at event time, populates with live element value | Reading TextField contents, Slider values, etc. |
 
 ```java
-public final class OverseerPromptData {
-    public String action;
-    public String prompt;
+// WRONG: ships the literal string "PromptField.Value" — does not resolve
+EventData.of("Prompt", "PromptField.Value")
 
-    public static final BuilderCodec<OverseerPromptData> CODEC = BuilderCodec
-        .builder(OverseerPromptData.class, OverseerPromptData::new)
-        .append(new KeyedCodec<>("Action", Codec.STRING),
-            (d, v) -> d.action = v, d -> d.action).add()
-        .append(new KeyedCodec<>("@Prompt", Codec.STRING),
-            (d, v) -> d.prompt = v, d -> d.prompt).add()
-        .build();
-}
+// RIGHT: framework reads the live text at event fire
+EventData.of("@Prompt", "#PromptField.Value")
 ```
 
-Static keys must start with an uppercase letter (`KeyedCodec` enforces); `@`-prefixed reference keys are allowed regardless.
-
-For reading text input value: use `Element.Value`, not `Element.Text`. So `"#PromptField.Value"`.
-
-## 5. To refresh a page, call `rebuild()` — never re-open it
-
-`InteractiveCustomUIPage` exposes (protected, accessible from your subclass):
+The matching codec entry in your data class must use the same `@`-prefixed name:
 
 ```java
-protected void rebuild();                                  // re-runs build() and re-renders
-protected void sendUpdate(@Nullable UICommandBuilder cb);  // push specific commands only
-protected void close();
+.append(new KeyedCodec<>("@Prompt", Codec.STRING), (d, v) -> d.prompt = v, d -> d.prompt).add()
 ```
 
-Spike v1 of this page called `PageManager.openCustomPage(...)` from inside `handleDataEvent` to "refresh." That works but resubmits the whole page lifecycle and stutters visibly. `rebuild()` is the right answer — it re-invokes `build()` against the existing page instance.
+The element property is `.Value`, NOT `.Text`. So `#MyField.Value`.
 
-## 6. Template-with-callback (`ui.append("#X", "@Row", row -> …)`) is documentation fiction
+See [`customui-learnings.md`](customui-learnings.md) §4 for the full debugging story.
 
-The hytalemodding.dev tutorial style uses `ui.append("#List", "@MessageRow", row -> row.set("@Author", …))`. That callback form **does not exist** on `UICommandBuilder`. The real `append(selector, documentPath)` only takes a document path — it doesn't accept a setter callback, and per-row IDs in an appended sub-document collide on repeat.
-
-What actually works for dynamic rows: build the row markup as a string and use `appendInline`:
+### B7. Refresh page after state changes
 
 ```java
-cmd.clear("#MessageList");
-for (ChatMsg msg : snapshot) {
-    cmd.appendInline("#MessageList",
-        "Group { Anchor: (Bottom: 6); Padding: (Horizontal: 10, Vertical: 6); LayoutMode: Top;"
-        + "Background: (Color: " + bgColorFor(msg) + ");"
-        + "Label { ... Text: \"" + escape(msg.author()) + "\"; }"
-        + "Label { ... Text: \"" + escape(msg.text()) + "\"; }"
-        + "}");
-}
+// Full re-render: re-runs build()
+rebuild();
+
+// Partial update: push specific commands
+UICommandBuilder update = new UICommandBuilder();
+update.set("#Status.Text", "Done!");
+update.set("#SendButton.Disabled", false);
+sendUpdate(update);
 ```
 
-Comes with one obligation: **escape** user-supplied strings (`"` → `\"`, `\` → `\\`, drop or replace `\n`/`\r`). Otherwise a player can break your UI by typing a quote. We escape in a small `escape(String)` helper next to `buildRow`.
+**Gotcha**: both `rebuild()` and `sendUpdate()` **must run on the world thread**. If you're in an async callback (e.g. after an HTTP call), use `world.execute(() -> rebuild())` to hop back. Direct calls from a non-world thread throw `IllegalStateException: Assert not in thread`. See [`customui-learnings.md`](customui-learnings.md) §7.
 
-## 7. Threading: `handleDataEvent` is on the event/world thread; LLM HTTP must hop off it
-
-`handleDataEvent(ref, store, data)` is invoked synchronously. Don't block it on network IO — the player's client times out and disconnects. The pattern:
+### B8. Async work without freezing (LLM, HTTP, expensive computation)
 
 ```java
 @Override
-public void handleDataEvent(...) {
-    appendUserMessage(...);
-    thinking = true;
-    statusText = "Thinking…";
-    rebuild();                          // immediate echo of user's prompt + greyed button
+public void handleDataEvent(Ref<EntityStore> ref, Store<EntityStore> store, MyData data) {
+    // 1. Snapshot what we need while still on world thread
+    World world = store.getExternalData().getWorld();
+    String prompt = data.prompt;
 
-    plugin.executor().submit(() -> {    // single-thread daemon, NOT the world thread
-        ChatResponse resp = plugin.llmClient().chat(req);
+    // 2. Mutate page state + show "working" indicator + rebuild()
+    synchronized (lock) {
+        thinking = true;
+        statusText = "Thinking…";
+    }
+    rebuild();
+
+    // 3. Submit the heavy work off-thread
+    plugin.executor().submit(() -> {
+        ChatResponse resp = plugin.llmClient().chat(req);  // blocks ~3-10s; OK off-thread
+
+        // 4. Mutate state under lock (state is plain Java fields)
         synchronized (lock) {
-            appendAssistantMessage(resp);
+            history.add(...);
             thinking = false;
             statusText = "";
         }
-        rebuild();                      // called from executor thread — works in practice
+
+        // 5. Hop BACK to the world thread for the UI refresh
+        world.execute(() -> rebuild());
     });
 }
 ```
 
-State mutated from both threads (the `history` list, `thinking`, `statusText`) goes through a `synchronized (lock)` block. `build()` takes a snapshot under the lock before rendering, so it doesn't hold the lock while constructing UI command strings.
+This is the canonical async pattern. See `OverseerPromptPage` for a fully wired example.
 
-**`rebuild()` MUST run on the world thread.** Calling it from the executor throws `IllegalStateException: Assert not in thread!` from `Store.assertThread` (the page silently fails to refresh — your async result is invisible to the player even though state updated correctly). Capture a `World` reference inside `handleDataEvent` (still on the world thread) and hop back:
+### B9. Close the page programmatically
 
 ```java
-World world = store.getExternalData().getWorld();   // EntityStore.getWorld()
-plugin.executor().submit(() -> {
-    ChatResponse resp = plugin.llmClient().chat(req);  // off-thread, free to block
-    synchronized (lock) { /* mutate page state */ }    // safe from any thread
-    world.execute(() -> rebuild());                    // hop back for the UI refresh
-});
+close();
 ```
 
-The same rule applies to `sendUpdate(UICommandBuilder)`. Anything that touches the page or its store needs the world thread.
+Available on the page subclass. Honors the player's lifetime; calls work even on `CantClose`.
 
-Spam guard: gate `handleDataEvent` on the `thinking` flag so repeated Enter while a request is in flight is a no-op (matches the visually-disabled button state).
+---
 
-## 8. `Common.ui` location and import path
+## C. HUDs (persistent overlay, no input)
 
-Per the official common-styling docs: `Common.ui` lives at `Common/UI/Custom/Common.ui` within the Hytale pack. From a custom `.ui` document sitting in `Common/UI/Custom/` (our `OverseerPromptPage.ui` does), the import is:
+### C1. Custom HUD with `build()`
 
-```
-$Common = "Common.ui";
-```
+```java
+public class BossHealthHud extends CustomUIHud {
+    private String bossName;
+    private float healthPercent = 1.0f;
 
-We are not yet importing it. Once we do, prefer `$Common.@TextButton`, `$Common.@DefaultScrollbar`, etc. over hand-rolled styles — keeps the look consistent with the rest of the game.
-
-## 9. Layout: `BottomScrolling` + `FlexWeight: 1` is the chat shape
-
-The Overseer panel uses:
-
-```
-Group #OverseerPanel {
-    Anchor: (Width: 760, Height: 540);
-    LayoutMode: Top;
-    Padding: (Full: 24);
-
-    Label #Title { Anchor: (Height: 28); … }
-    Label #Subtitle { Anchor: (Top: 2, Height: 14, Bottom: 14); … }
-
-    Group #MessageList {
-        FlexWeight: 1;                  // takes all remaining vertical space
-        LayoutMode: BottomScrolling;    // new rows enter at the bottom (chat feel)
-        Background: (Color: #0d0d1c);
-        Padding: (Horizontal: 12, Vertical: 12);
+    public BossHealthHud(PlayerRef playerRef, String bossName) {
+        super(playerRef);
+        this.bossName = bossName;
     }
 
-    Label #Status { Anchor: (Top: 8, Height: 14); … }
+    @Override
+    protected void build(UICommandBuilder builder) {
+        builder.append("ui/custom/boss_health.ui");
+        builder.set("#boss-name", bossName);
+        builder.set("#health-bar-fill", healthPercent);
+    }
+}
 
-    Group #Composer {
-        Anchor: (Top: 6, Height: 40);
-        LayoutMode: Left;
+// Show:
+hudManager.setCustomHud(playerRef, new BossHealthHud(playerRef, "Dragon Lord"));
+// Remove:
+hudManager.setCustomHud(playerRef, null);
+```
 
-        TextField #PromptField {
-            FlexWeight: 1;              // takes all remaining horizontal space
-            Anchor: (Right: 10, Height: 40);
-            AutoFocus: true;            // focus on open — no extra click
-            MaxLength: 500;
-            PlaceholderText: "Ask the Overseer... (Enter to send)";
-        }
-        TextButton #SendButton { Anchor: (Width: 100, Height: 40); … }
+### C2. Incremental HUD updates
+
+```java
+public void updateHealth(float percent) {
+    this.healthPercent = percent;
+    UICommandBuilder builder = new UICommandBuilder();
+    builder.set("#health-bar-fill", healthPercent);
+    update(false, builder);  // false = keep existing HUD, just patch in updates
+}
+```
+
+`update(true, builder)` clears first. Use `false` for cheap per-frame updates without rebuilding the whole tree.
+
+### C3. Hide built-in HUD components (cinematic / focus mode)
+
+```java
+HudManager hudManager = playerComponent.getHudManager();
+
+// Show only the chat (cinematic mode)
+hudManager.setVisibleHudComponents(playerRef, HudComponent.Chat);
+
+// Or selectively hide
+hudManager.hideHudComponents(playerRef,
+    HudComponent.Compass,
+    HudComponent.ObjectivePanel,
+    HudComponent.KillFeed);
+
+// Restore defaults
+hudManager.resetHud(playerRef);
+```
+
+24 built-in components available (`Hotbar`, `Health`, `Reticle`, `Compass`, `ObjectivePanel`, `Notifications`, `KillFeed`, `Stamina`, `Mana`, `Oxygen`, etc.). Full list: `hud.md` lines 99-128.
+
+### C4. Boss-fight setup combining all three output surfaces
+
+```java
+public void startBossFight(PlayerRef playerRef, HudManager hudManager, String bossName) {
+    hudManager.setCustomHud(playerRef, new BossHealthHud(playerRef, bossName));      // HUD
+    EventTitleUtil.showEventTitleToPlayer(playerRef,                                  // Title
+        Message.raw("BOSS FIGHT"), Message.raw(bossName),
+        true, "ui/icons/skull.png", 3.0f, 0.5f, 0.5f);
+    NotificationUtil.sendNotification(playerRef.getPacketHandler(),                   // Toast
+        Message.raw("A powerful enemy approaches!"),
+        NotificationStyle.Danger);
+}
+```
+
+---
+
+## D. Layout patterns
+
+### D1. Centered modal panel
+
+```hytale
+Group {
+    LayoutMode: Center;
+    Group #Panel {
+        Anchor: (Width: 720, Height: 480);
+        Background: (Color: #1a1a2e);
+        LayoutMode: Top;
+        Padding: (Full: 20);
     }
 }
 ```
 
-Useful properties we initially didn't reach for:
+### D2. Right-docked drawer
 
-- `TextField.AutoFocus: true` — auto-focuses the input on page open. UX win.
-- `TextField.MaxLength: 500` — cap input length client-side. Defense against accidental novel-pasting.
-- `LayoutMode: BottomScrolling` on the list (not `TopScrolling`) — messages stack from the bottom upward, which matches every chat UI ever.
+```hytale
+Group {
+    LayoutMode: Full;
+    Group #Drawer {
+        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 420);
+        Background: (Color: #1a1a2e(0.97));
+        LayoutMode: Top;
+        Padding: (Full: 20);
+    }
+}
+```
 
-## 10. Where to look when the page won't render
+Pair with `CustomPageLifetime.CanDismissOrCloseThroughInteraction` so a click on the visible world (outside the drawer) closes it.
 
-Client-side parse and binding failures surface **only in the client log**, never the server log. When `/os ui` immediately disconnects with `Crash - Crash`, read the most recent file in `%APPDATA%/Hytale/UserData/Logs/` and grep for `CustomUI`, `Disconnecting with error`, or your selector names. Typical messages and their cause:
+### D3. Scrollable list with FlexWeight
 
-- `Failed to parse file <X>.ui (line:col) – Could not resolve expression for property <P> to type <T>` — markup syntax/type mismatch at that location.
-- `Failed to apply CustomUI event bindings ... Target element ... was not found. Selector: <X>` — `addEventBinding` got a selector that doesn't match a parsed element. Re-check the `#` prefix and that the element ID in the `.ui` actually exists.
-- A literal value like `PromptField.Value` appearing as user-visible text — reference-key bug, see section 4.
+```hytale
+Group #Panel {
+    LayoutMode: Top;
+
+    Label #Title { Anchor: (Height: 28); ... }
+
+    Group #MessageList {
+        FlexWeight: 1;             // takes all remaining vertical space
+        LayoutMode: BottomScrolling;
+        AutoScrollDown: true;      // new content auto-scrolls; respects manual scroll-up
+        Background: (Color: #0d0d1c);
+        Padding: (Horizontal: 12, Vertical: 12);
+    }
+
+    Group #Composer {
+        Anchor: (Height: 40);
+        LayoutMode: Left;
+        TextField #Input { FlexWeight: 1; Anchor: (Right: 10, Height: 40); }
+        TextButton #Send { Anchor: (Width: 100, Height: 40); }
+    }
+}
+```
+
+`BottomScrolling` stacks rows from the bottom up — chat-natural. `TopScrolling` for traditional lists. `AutoScrollDown: true` follows the latest entry but won't yank the player back if they manually scrolled up.
+
+### D4. Chat-bubble alignment (asymmetric L/R inside a row)
+
+Each row is a full-width container; the bubble inside is anchored to one side with a fixed width:
+
+```java
+String bubbleAnchor = isSystem
+        ? "(Left: 0, Right: 0, Top: 0, Bottom: 0)"
+        : (isUser ? "(Right: 0, Width: 300, Top: 0, Bottom: 0)"
+                  : "(Left: 0, Width: 300, Top: 0, Bottom: 0)");
+
+String row = "Group { Anchor: (Height: 100, Bottom: 16); LayoutMode: Full;"
+        + "Group { Anchor: " + bubbleAnchor + "; Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
+        + "Background: (Color: " + bubbleBg + ");"
+        + "Label { ... }"   // author
+        + "Label { ... }"   // body
+        + "}}";
+cmd.appendInline("#MessageList", row);
+```
+
+Outer row needs `LayoutMode: Full` so the inner bubble's absolute anchor takes effect.
+
+### D5. Multi-line text wrapping
+
+```hytale
+Label {
+    Anchor: (Top: 4, Bottom: 0);
+    Style: (FontSize: 13, TextColor: #e8e8ec, Wrap: true);  // Wrap on LabelStyle
+    Text: "...long text that may wrap...";
+}
+```
+
+`Wrap: true` on `LabelStyle` enables word-wrap inside the label's allotted area.
+
+**Gotcha**: `InputFieldStyle` (used by `TextField` / `MultilineTextField`) does **NOT** have `Wrap`, `HorizontalAlignment`, or `VerticalAlignment`. Putting them in an InputFieldStyle Style block crashes the client. See [`customui-learnings.md`](customui-learnings.md) §1.
+
+### D6. Vertical-center text in a button
+
+```hytale
+TextButton #SendButton {
+    Anchor: (Width: 100, Height: 40);
+    Style: (
+        Default: (
+            Background: (Color: #0f3460),
+            LabelStyle: (FontSize: 14, TextColor: #ffffff,
+                         HorizontalAlignment: Center, VerticalAlignment: Center)
+        ),
+        Hovered: (...),
+        Disabled: (...)
+    );
+    Text: "Send";
+}
+```
+
+`LabelAlignment` enum values are **`Start` / `Center` / `End`** — not `Left` / `Right`. See [`customui-learnings.md`](customui-learnings.md) §1.
+
+### D7. Why Groups don't auto-grow + workarounds
+
+Hytale has **no** `AutoSize` / `FitContent` mode on `Group`. Confirmed by web search across hytalejs.com, hytale.limetta.dev, and the official docs. Container height = explicit `Anchor`, never sum-of-children.
+
+The only auto-grow primitive in the catalog is `MultilineTextField.AutoGrow: true` — and it grows the field's content within its allocated space, doesn't push the parent. Verified in-game; doesn't solve the bubble-fit problem.
+
+Workarounds:
+1. **Over-provision + Wrap** (current SynthOverseer approach): row Height: 100, `Wrap: true` on the body Label. Long messages still clip at the bubble bottom.
+2. **Server-side line estimation** (planned): compute Height per message from `ceil(charCount / charsPerLine) × lineHeight + padding`. Bounded by proportional-font imprecision but eliminates clipping.
+3. **HyUI library** (queued spike 2.X.3): community library that bridges raw protocol; may expose fit-to-content primitives Hytale's documented API hides.
+
+---
+
+## E. Markup specifics
+
+### E1. Inline markup with `appendInline` + escaping
+
+```java
+cmd.clear("#List");
+for (Item item : items) {
+    cmd.appendInline("#List",
+        "Group { Anchor: (Height: 56, Bottom: 8); Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
+        + "Label { Anchor: (Height: 24); Style: (FontSize: 16); Text: \"" + escape(item.name()) + "\"; }"
+        + "}");
+}
+```
+
+Always escape:
+- `"` → `\"`
+- `\` → `\\`
+- `\n` / `\r` → space (or skip)
+
+Without escaping, a player typing a quote in a text input breaks the markup → "Failed to parse or resolve document" → client disconnect.
+
+### E2. `.ui` file in resources (asset pack)
+
+1. `manifest.json` includes `"IncludesAssetPack": true`
+2. File goes in `src/main/resources/Common/UI/Custom/<Name>.ui`
+3. Reference from Java: `cmd.append("MyPanel.ui");` (no `Common/UI/Custom/` prefix needed)
+
+For complex UIs (textures, sub-templates, custom panels), prefer `.ui` files over inline markup. The server doesn't validate inline markup; the client does and disconnects on parse failure.
+
+### E3. Import `Common.ui` shared styles
+
+```hytale
+// At the top of your .ui file
+$Common = "Common.ui";  // if your file lives in Common/UI/Custom/
+// $Common = "../Common.ui";  // if in a subfolder
+
+// Use shared styles
+$Common.@TextButton #AcceptButton { @Text = "Accept"; }
+Group #List {
+    ScrollbarStyle: $Common.@DefaultScrollbar;
+}
+```
+
+Use these for visual consistency with the base game. Run `/ui-gallery` in-game to see the catalog.
+
+### E4. Cross-document value reference
+
+```java
+import com.hypixel.hytale.server.core.ui.Value;
+
+builder.set("#button.Style", Value.ref("Common.ui", "DefaultButtonStyle"));
+builder.set("#panel.Theme",  Value.ref("Themes.ui",  "DarkTheme.Colors"));
+```
+
+Use when you want to apply a style/theme from another `.ui` file at runtime.
+
+### E5. Translation keys via `%` prefix
+
+```hytale
+Label { Text: %customUI.noItems; }   // resolves from the lang file at render time
+```
+
+Lang keys live in `Server/Languages/<locale>/server.lang` as `<key> = <translated text>`.
+
+### E6. Texture / background via `PatchStyle`
+
+```hytale
+$Common = "Common.ui";
+@MyTex = PatchStyle(TexturePath: "MyBackground.png");
+
+Group #Panel {
+    Background: @MyTex;
+    Anchor: (Width: 800, Height: 1000);
+}
+```
+
+Texture path is **relative to the `.ui` file**. Put `.png` files alongside the `.ui` for simplest paths.
+
+---
+
+## F. Diagnostics
+
+### F1. Where errors land
+
+Custom UI parse / event-binding errors land **only in the client log**, never the server log. Path:
+- Windows: `%APPDATA%/Hytale/UserData/Logs/<latest>_client.log`
+- Grep for: `CustomUI`, `Disconnecting with error`, the selector name in question
+
+The server log shows tool/pipeline activity, but a UI crash is silent on the server side.
+
+### F2. Three canonical CustomUI error messages
+
+| Message | Cause |
+|---|---|
+| `Failed to parse file <X>.ui (line:col) – Could not resolve expression for property <P> to type <T>` | Markup syntax / type mismatch at that location in a static `.ui` file. Server log has the line:col. |
+| `Failed to apply CustomUI event bindings ... Target element ... was not found. Selector: <X>` | `addEventBinding` got a selector that doesn't match any parsed element. Re-check the `#` prefix and that the ID exists. |
+| `Failed to parse or resolve document for Custom UI AppendInline command. Selector: <X>` | Runtime `appendInline` string is malformed (bad enum value, missing semicolon, wrong property name). No line:col — bisect by reducing the inline string. |
+
+---
+
+## G. Anti-patterns we've burned hours on
+
+Each links to the entry in [`customui-learnings.md`](customui-learnings.md) where the discovery is documented.
+
+| Wrong | Right | Why |
+|---|---|---|
+| `TextInput` | `TextField` / `MultilineTextField` | No `TextInput` element exists. |
+| `Button` | `TextButton` | Bare `Button` doesn't exist as markup. |
+| `Placeholder: "…"` | `PlaceholderText: "…"` + `PlaceholderStyle: (…)` | Property name. |
+| `#Btn.Enabled = false` | `#Btn.Disabled = true` | Disabled is the property; Enabled doesn't exist. |
+| `HorizontalAlignment: Left` / `Right` | `Start` / `End` | `LabelAlignment` enum is `Start \| Center \| End`. |
+| `"Click"` event string | `CustomUIEventBindingType.Activating` | Event type is an enum. |
+| `"Submit"` event string | `CustomUIEventBindingType.Validating` | Validating fires on Enter inside text fields. |
+| Bare selector `"SendButton"` | `"#SendButton"` | Selectors are `#`-prefixed CSS-style. Client disconnects without the `#`. |
+| Static key `"Prompt"` with `"PromptField.Value"` | `@`-key `"@Prompt"` with `"#PromptField.Value"` | `@` marks the key as a reference the framework resolves at event time. |
+| `Element.Text` for input value | `Element.Value` | Live input value lives in `.Value`. |
+| `Style: (HorizontalAlignment: …)` on `MultilineTextField` | move to the parent Anchor OR use a Label | `InputFieldStyle` ≠ `LabelStyle`. Crashes on append. |
+| `pages.openCustomPage(...)` to refresh | `rebuild()` | Re-running open is heavy and stutters. `rebuild()` re-invokes build() in place. |
+| `rebuild()` from off-world-thread | `world.execute(() -> rebuild())` | Throws `Store.assertThread`. |
+| `ui.append(sel, tmpl, row -> row.set(...))` callback form | `cmd.appendInline(sel, markupString)` | The callback API doesn't exist. Build the markup as a string and inline-append. |
+| Bundling Hytale asset catalogs in our jar | Read live via the asset event (e.g. `AllNPCsLoadedEvent`) | Static bundles drift on patches AND miss modded entries. See `overseer-discoveries.md` "Data-source principle". |
+| Inline markdown markers leaking to player | `MarkdownRenderer.strip(content)` before display | Hytale UI doesn't render `**bold**` / `` `code` `` markers; they show as literal characters. |
+| Inline `\_` escapes from the LLM appearing in output | Unescape `\_` → `_` before label resolution | Some models defensively escape underscores in id-like strings. |
+
+---
+
+## H. Asset-derived helpers we use
+
+These aren't UI proper but are required to render UI correctly:
+
+| Helper | What | Source |
+|---|---|---|
+| `LabelResolver` | Substitutes `Tool_Hatchet_Crude` → "Crude Hatchet" in any text via regex match against the items lang table. | `mods/SynthOverseer/src/main/java/com/codelabchaos/synthoverseer/lang/LabelResolver.java` |
+| `MarkdownRenderer.strip` | Removes `**`, `*`, `` ` ``, `# `, `- ` markers from text destined for plain-text surfaces (chat, Label.Text). | `mods/SynthOverseer/src/main/java/com/codelabchaos/synthoverseer/format/MarkdownRenderer.java` |
+| `PromptPipeline.withResolvedLabels` | Runs `LabelResolver.resolve(...)` on every LLM response before the player sees it. | `mods/SynthOverseer/src/main/java/com/codelabchaos/synthoverseer/llm/PromptPipeline.java` |
+
+---
+
+## Adding to this file
+
+When you discover a new pattern that's worth re-using:
+1. Pick the section it belongs in (A–G).
+2. Write it as **intent → minimal code → gotchas**. Keep code blocks runnable.
+3. Cross-link the failed-experiment entry in `customui-learnings.md` if there's a relevant one.
+4. If it's a brand-new section (e.g. "Inventory windows"), add it with a one-line header and at least one recipe.
+
+Recipes should stay tight. If you find yourself writing prose about *why*, the why belongs in `customui-learnings.md`; the recipe just shows *what works*.

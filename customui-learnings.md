@@ -23,8 +23,9 @@ A handful of names are not what tutorials suggest. These all surface as `Failed 
 | `#Btn.Enabled = false` | `#Btn.Disabled = true` | Both as property set AND as `Style.Disabled` sub-style. |
 | `HorizontalAlignment: Left/Right` | `Start` / `End` (enum `LabelAlignment`) | Hytale's enum is `Start \| Center \| End`. |
 | Event type string `"Click"` / `"Submit"` | `CustomUIEventBindingType.Activating` / `Validating` | Java side; Enter on a focused TextField fires `Validating`. |
+| `MultilineTextField { Style: (HorizontalAlignment: …) }` | put alignment on the parent Anchor, OR use a Label instead | `InputFieldStyle` (what `TextField` / `MultilineTextField` use) only has `FontName`, `FontSize`, `TextColor`, `RenderUppercase`, `RenderBold`, `RenderItalics`. **No `HorizontalAlignment`, `VerticalAlignment`, `Wrap`, `LetterSpacing`, or `Alignment`.** Adding any of those throws `Failed to parse or resolve document for Custom UI AppendInline command`. `InputFieldStyle` ≠ `LabelStyle`. |
 
-**Rule:** when in doubt, the canonical name list is `_references/hytale-modding-site/content/docs/en/official-documentation/custom-ui/type-documentation/`. Trust that over any tutorial.
+**Rule:** when in doubt, the canonical name list is `_references/hytale-modding-site/content/docs/en/official-documentation/custom-ui/type-documentation/`. Trust that over any tutorial. **Specifically: each element's `Style` property points to a specific style class (LabelStyle, InputFieldStyle, TextButtonStyle, etc.) — read THAT style's property doc; don't assume LabelStyle properties carry over.**
 
 ---
 
@@ -176,7 +177,15 @@ There is no `AutoSize` / `FitToContent` mode on Group. A parent's height comes f
 - If you under-provision, content is clipped silently. Errors? None — just visual clipping.
 - If you over-provision, the bubble looks comically tall on short messages. Mitigation: `LabelStyle.VerticalAlignment: Center` so the text floats in the middle rather than hugging the top edge.
 
-Longer-term TODO: measure text width / line-count server-side and compute row height per message before append. Or experiment with `MultilineTextField` (with `IsReadOnly: true`) which the docs say has `AutoGrow`.
+**Verified via web search 2026-05-28** (hytalejs.com and hytale.limetta.dev, independently): no `AutoSize`, `FitContent`, `FitToContent`, `ContentHeight`, or intrinsic-sizing property exists on Group. The ONLY auto-grow primitive in the entire Custom UI catalog is `MultilineTextField.AutoGrow: true`, and it's leaf-level — grows the text field itself, doesn't push the parent container's height.
+
+**Workarounds, ranked**:
+
+1. **Server-side line estimation** (next iteration): set the row's `Height` per message based on `ceil(charCount / charsPerLine) × lineHeight + padding`. Bounded by proportional-font imprecision (`i` vs `W` aren't equal) but eliminates clipping. Sprint story queued.
+2. ~~**MultilineTextField as the bubble body**~~ **— TESTED 2026-05-28, doesn't help.** Replacing the body Label with `MultilineTextField { IsReadOnly: true, AutoGrow: true, MaxLines: 0 }` made it worse: MTF stayed bounded by its parent Anchor (same constraint as the Label), and instead of wrapping cleanly it rendered a vertical scrollbar nub inside the bubble and clipped to a SINGLE visible line. `AutoGrow` apparently only grows the field's *internal* layout up to its Anchor-allocated space, not beyond it — the field's outer height is still pinned by the parent. Not a win. Reverted.
+3. **HyUI** (queued story 2.X.1): the library's HYUIML claims higher-level abstractions over the raw protocol that may include a fit-to-content primitive Hytale's documented API hides.
+
+**Current state**: chat bubble uses fixed-height `Group { Anchor: (Height: 100, ...) }` + body `Label { Wrap: true, Anchor: (Top: 4, Bottom: 0) }`. Best result of the three options on actual screenshots. Long messages still clip at the bubble bottom edge — known limit until option 1 ships.
 
 ---
 
@@ -208,6 +217,96 @@ Group #MessageList {
 ```
 
 Sister property: `KeepScrollPosition: true` preserves scroll position across `unmount`. Useful for tabbed pages where you switch away and back.
+
+---
+
+## 2026-05-28 — RETRACTION: interactive HUDs ARE possible (just not via the documented Java API)
+
+An earlier spike across the local doc mirrors (`_references/hytale-modding-site`, `_references/hytale-api-handbooks`, `docs/sdk-reference`, `_references/sample-mods/*`) concluded that Hytale's UI primitives form a hard binary: `CustomUIPage` (modal, captures all input) vs `CustomUIHud` (non-modal, **zero event handling**). The api-handbook even has an explicit comparison table that says `CustomUIHud` "does NOT support event handling. The `build()` method only receives `UICommandBuilder`, not `UIEventBuilder`."
+
+**That conclusion is wrong.** The official documented Java wrapper is display-only, but the **underlying Hytale UI protocol does carry events from HUD elements** — the documented `CustomUIHud` class just doesn't expose the surface. A community library called **[HyUI](https://hyui.gitbook.io/docs)** ([CurseForge](https://www.curseforge.com/hytale/mods/hyui)) taps the raw protocol to provide interactive HUDs:
+
+```java
+HudBuilder.hudForPlayer(playerRef)
+    .fromHtml(...)
+    .addEventListener("myBtn", CustomUIEventBindingType.Activating, ctx -> { /* clicked */ })
+    .show(store);
+```
+
+HyUI's own docs describe it as "bridging Hytale's raw UI protocol with high-level abstractions." It also includes a "Multi-HUD System" that multiplexes multiple logical HUDs onto Hytale's single HUD protocol slot — meaning you can stack independent HUDs without them stomping each other.
+
+**Practical implications for SynthOverseer:**
+
+- An always-visible clickable "O" drawer-tab IS possible — either depending on HyUI, or by writing the raw-protocol equivalent ourselves (HyUI's `UICommandBuilder` "escape hatch" implies the API exists).
+- The 2.X "modal drawer" we shipped is still a valid first cut, but the *real* drawer is achievable. Queued as a sprint story.
+- The Hytale "official Java API" surface is materially smaller than what the underlying protocol supports. **Treat the documented Java classes as a floor, not a ceiling.**
+
+---
+
+## 2026-05-28 — Custom hotkeys: `PacketWatcher` on `SyncInteractionChains` (packet 290)
+
+The natural pair to the interactive-HUD finding above: how does the player *open* the drawer with a keystroke? Hytale servers don't see raw keyboard — the client interprets keys locally and sends interaction-typed packets. A plugin intercepts those via `PacketListener implements PacketWatcher`, watching `SyncInteractionChains` (packet ID `290`):
+
+```java
+public final class OverseerKeyListener implements PacketWatcher {
+    @Override
+    public void accept(PacketHandler packetHandler, Packet packet) {
+        if (packet.getId() != 290) return;
+        SyncInteractionChains chains = (SyncInteractionChains) packet;
+        for (SyncInteractionChain item : chains.updates) {
+            if (item.interactionType == InteractionType.Ability2) {
+                // open the Overseer drawer (or toggle it)
+            }
+        }
+    }
+}
+```
+
+**Available `InteractionType` values** to hijack: `Primary` (left-click), `Secondary` (right-click), `Use`, `Ability1` (Q), `Ability2`, `Ability3`, `Pick`, `Pickup`, plus collision/projectile/equipment/dodge/game-mode-swap events. **`Ability2` and `Ability3` are particularly attractive** — both exist in the enum but have no default keybind and nothing in the base game references them, so binding one of them is effectively a free seldom-used key.
+
+**Caveat**: hijacking an interaction type that already has a default mapping overrides the default behavior unless you forward the original action. Pick an unused type (`Ability2`/`Ability3`) and you avoid that trap.
+
+**Real-world reference**: the [Okey 2.0 mod on CurseForge](https://www.curseforge.com/hytale/mods/okey) ("`O` or Alt Press → custom command") implements this exact pattern.
+
+(This entry lives here, not in `overseer-discoveries.md`, because in practice keybind work always pairs with the UI flow it opens — keeping them adjacent saves a doc hop.)
+
+---
+
+## 2026-05-28 — Meta: check the community ecosystem before declaring something impossible
+
+The previous entry's wrong conclusion came from searching only the local doc mirrors and sample mods I already had cloned. A 30-second web search for `Hytale mod button on screen` would have surfaced HyUI, MultipleHUD, and the Okey keybind mod immediately. **Rule for future spikes: always run at least one web query before writing a "this is not possible in Hytale" entry.**
+
+Specifically check:
+- **CurseForge** (`curseforge.com/hytale/mods`) — what mods of similar shape have shipped, and what tricks they use
+- **GitHub** topic `hytale` / `hytale-mod` — open-source plugins that show the raw-protocol patterns
+- The community-maintained docs that mirror but extend hytalemodding.dev: `hytale-docs.pages.dev`, `nevesb.github.io/hytale-modding-docs`, `doc.hytaledev.fr`
+- The unofficial `hytale-docs.com` and the `hyui.gitbook.io` library docs
+
+The official `hytalemodding.dev` docs describe the *minimum* API surface; the community has reverse-engineered substantially more.
+
+---
+
+## 2026-05-28 — `Label.TextSpans` dynamic rendering: tried, crashes, deferred
+
+**Attempt**: replace `Label.Text` with `Label.TextSpans` in dynamically-built `appendInline` row markup so LLM-emitted markdown (`**bold**`, `*italic*`, `` `mono` ``) renders via `IsBold` / `IsItalics` / `IsMonospace` flags on `LabelSpan` instead of leaking literal markers.
+
+**Generated markup looked like**:
+```
+Label { Anchor: (Top: 4, Bottom: 0); Style: (FontSize: 13, TextColor: #e8e8ec, HorizontalAlignment: Center, Wrap: true); TextSpans: [(Text: "Connected to Overseer.")]; }
+```
+
+Matches the example in markup.mdx: `TextSpans: [(Text: "Hi", IsBold: true)]`. Still crashed the client with `Failed to parse or resolve document for Custom UI AppendInline command. Selector: #MessageList` on the first row append.
+
+**Status**: deferred. The exact `TextSpans` markup grammar Hytale's parser actually accepts in an `appendInline` context is unclear — could be incompatibility with `Wrap: true`, with `HorizontalAlignment` in the parent Style, with the way `LabelSpan` type inference works inline, or something else. The truncated client-side error gives no line:col.
+
+**Workaround in place**: body Label uses plain `Text: "..."` with markdown markers stripped via `MarkdownRenderer.strip(...)`. Player sees clean text — no `**`, no backticks, no leading `#`/`-` — just plain English. No real bold/italic rendering, but no crashes either.
+
+**Next-time investigation plan**:
+1. Build a static `.ui` test file containing the TextSpans variant. Parse errors in static `.ui` files appear in the **server** log with line:col (unlike runtime `appendInline` errors, which only get the useless client-side "failed to parse" message).
+2. Bisect the failing markup: start with the minimal `TextSpans: [(Text: "hi")]`, add `IsBold`, add `Wrap`, add `HorizontalAlignment` until it breaks. The break-point is the gotcha.
+3. Once we know the syntax, re-attempt dynamic rendering with the working pattern.
+
+Lesson: dynamic `appendInline` markup with unfamiliar property combinations is risky because the failure mode is "client disconnect, no useful diagnostic." Prove syntax via static `.ui` first.
 
 ---
 

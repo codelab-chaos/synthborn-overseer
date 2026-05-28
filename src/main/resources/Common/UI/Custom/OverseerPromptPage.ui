@@ -1,22 +1,50 @@
+// Docked right-side drawer (Story 2.X follow-up). Outer uses LayoutMode: Full so the panel's
+// absolute Anchor is honored; panel hugs the right edge full-height. Clicking the game world
+// to the left of the panel dismisses it (page lifetime: CanDismissOrCloseThroughInteraction).
 Group {
-    LayoutMode: Center;
+    LayoutMode: Full;
 
     Group #OverseerPanel {
-        Anchor: (Width: 760, Height: 540);
+        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 420);
         Background: (Color: #1a1a2e(0.97));
         LayoutMode: Top;
-        Padding: (Full: 24);
+        Padding: (Full: 20);
 
-        Label #Title {
-            Anchor: (Height: 28);
-            Style: (FontSize: 22, TextColor: #4dd0e1, HorizontalAlignment: Center);
-            Text: "Overseer";
-        }
+        // Header — uses LayoutMode: Full so the close X can float absolute-positioned in the
+        // top-right corner while the title + subtitle remain centered in the row. Height
+        // (54) sized to fit title (28) + subtitle (14) + a couple px of padding.
+        Group #Header {
+            Anchor: (Height: 54, Bottom: 10);
+            LayoutMode: Full;
 
-        Label #Subtitle {
-            Anchor: (Top: 2, Height: 14, Bottom: 14);
-            Style: (FontSize: 11, TextColor: #888888, HorizontalAlignment: Center);
-            Text: "Press ESC to close";
+            Label #Title {
+                Anchor: (Top: 0, Left: 0, Right: 36, Height: 28);
+                Style: (FontSize: 22, TextColor: #4dd0e1, HorizontalAlignment: Center);
+                Text: "Overseer";
+            }
+
+            Label #Subtitle {
+                Anchor: (Top: 32, Left: 0, Right: 36, Height: 14);
+                Style: (FontSize: 11, TextColor: #888888, HorizontalAlignment: Center);
+                Text: "Press ESC, click outside, or X to close";
+            }
+
+            // Close X — sits in the top-right corner regardless of header content.
+            // Bound to Action=close in handleDataEvent which invokes page.close().
+            TextButton #CloseButton {
+                Anchor: (Top: 0, Right: 0, Width: 28, Height: 28);
+                Style: (
+                    Default: (
+                        Background: (Color: #2a2a3e(0.6)),
+                        LabelStyle: (FontSize: 16, TextColor: #888888, HorizontalAlignment: Center, VerticalAlignment: Center)
+                    ),
+                    Hovered: (
+                        Background: (Color: #5a2030),
+                        LabelStyle: (FontSize: 16, TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)
+                    )
+                );
+                Text: "X";
+            }
         }
 
         // Scrolling message history. Rows are appended at build() time via UICommandBuilder.

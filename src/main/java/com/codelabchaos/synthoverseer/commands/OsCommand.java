@@ -2,8 +2,10 @@ package com.codelabchaos.synthoverseer.commands;
 
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.format.MarkdownRenderer;
 import com.codelabchaos.synthoverseer.llm.ChatResponse;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
+import com.codelabchaos.synthoverseer.llm.LlmClientException;
 import com.codelabchaos.synthoverseer.ui.OverseerPromptPage;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
@@ -43,7 +45,12 @@ public class OsCommand extends AbstractWorldCommand {
                     + "Be helpful and concise. Replies appear in the player's chat, so keep them "
                     + "short (a sentence or two unless the user explicitly asks for more). Do not "
                     + "claim abilities you do not have — you currently cannot read world state, "
-                    + "look at inventories, or run server commands.";
+                    + "look at inventories, or run server commands.\n\n"
+                    + "Tool use: prefer answering directly from what you know. Use tools only "
+                    + "when the question genuinely requires lookup, and prefer one tool call to "
+                    + "many. Never call the same tool twice with the same arguments. If you've "
+                    + "already gathered enough to answer (even partially), summarise — don't "
+                    + "keep enumerating variants.";
 
     private final SynthOverseerPlugin plugin;
 
@@ -84,9 +91,18 @@ public class OsCommand extends AbstractWorldCommand {
 
         context.sendMessage(Message.raw("[overseer] thinking…").color(Color.GRAY));
 
-        plugin.pipeline().send(SYSTEM_PROMPT, userPrompt, senderRef, store, world, (response, error) -> {
+        // Progress messages double as QUIC keepalives: tool-loop calls take 10-40s, during
+        // which the player is idle (no movement packets). A 30+s silence has been observed
+        // to trigger loopback packet-loss disconnects; a short server→client message every
+        // round keeps the link warm AND tells the player something is still happening.
+        plugin.pipeline().send(SYSTEM_PROMPT, userPrompt, senderRef, store, world,
+                msg -> context.sendMessage(Message.raw("[overseer] " + msg).color(Color.GRAY)),
+                (response, error) -> {
             if (error != null) {
-                context.sendMessage(Message.raw("[overseer error] " + error.getMessage()).color(Color.RED));
+                // Full diagnostic (incl. truncated upstream JSON for decode failures) is
+                // already in the server log via PromptPipeline. Player only sees a clean
+                // one-liner — see LlmClientException.userMessage().
+                context.sendMessage(Message.raw("[overseer error] " + LlmClientException.userMessage(error)).color(Color.RED));
             } else {
                 deliverResponse(context, response);
             }
@@ -96,7 +112,11 @@ public class OsCommand extends AbstractWorldCommand {
     private void deliverResponse(@Nonnull CommandContext context, @Nonnull ChatResponse response) {
         String prefix = response.stub() ? "[overseer stub] " : "[overseer] ";
         Color color = response.stub() ? Color.GRAY : Color.CYAN;
-        String content = response.content().isBlank() ? "(empty reply)" : response.content();
+        String raw = response.content().isBlank() ? "(empty reply)" : response.content();
+        // Hytale chat (Message.raw) is plain text — strip markdown markers so the player
+        // doesn't see literal ** and `. The UI path (/os ui) does real bold/italic via
+        // Label.TextSpans (see OverseerPromptPage.buildRow).
+        String content = MarkdownRenderer.strip(raw);
         context.sendMessage(Message.raw(prefix + content).color(color));
     }
 

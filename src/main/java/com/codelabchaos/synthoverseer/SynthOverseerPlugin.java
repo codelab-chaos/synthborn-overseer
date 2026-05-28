@@ -8,13 +8,20 @@ import com.codelabchaos.synthoverseer.config.SystemPropertyReader;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextRegistry;
 import com.codelabchaos.synthoverseer.context.PromptBuilder;
+import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
+import com.codelabchaos.synthoverseer.lang.LabelResource;
+import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.llm.OpenAiClient;
 import com.codelabchaos.synthoverseer.llm.PromptPipeline;
 import com.codelabchaos.synthoverseer.llm.StubLlmClient;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
+import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
+import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
+import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
+import com.codelabchaos.synthoverseer.tools.npc.SearchNpcTool;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 
@@ -54,6 +61,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private ContextRegistry contextRegistry;
     private PromptBuilder promptBuilder;
     private ToolRegistry toolRegistry;
+    private LabelResolver labelResolver;
     private PromptPipeline pipeline;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
@@ -95,6 +103,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
     }
 
     @Nonnull
+    public LabelResolver labelResolver() {
+        return labelResolver;
+    }
+
+    @Nonnull
     public PromptPipeline pipeline() {
         return pipeline;
     }
@@ -117,7 +130,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
 
         // Context plugin harness — register every provider here. Order = order they land in
         // the system prompt. New providers: implement ContextProvider, add to this list.
+        //
+        // Ordering rationale:
+        //   1. HytaleLoreProvider FIRST — establishes mental model + vocabulary up front so
+        //      the LLM reads subsequent context segments through the right lens.
+        //   2. PlayerInfoProvider second — concrete "who/where am I talking to" facts.
         List<ContextProvider> providers = List.of(
+                new HytaleLoreProvider(),
                 new PlayerInfoProvider()
         );
         contextRegistry = new ContextRegistry(providers);
@@ -125,9 +144,28 @@ public class SynthOverseerPlugin extends JavaPlugin {
 
         // Tool plugin harness — register every tool here. Order doesn't matter (LLM picks by
         // name). Tools are default-deny via config; enable per-tool with
-        // overseer.tool.<name>.enabled=true. Empty list = no tool calls (current state).
-        List<Tool> tools = List.of();
+        // overseer.tool.<name>.enabled=true (or "tool": { "<name>": { "enabled": true } } in
+        // overseer-config.json).
+        //
+        // Two-tool NPC pattern (per user spec — terse index + on-demand details):
+        //   - NpcSearchIndex: in-memory map of `id → source-JSON path`. Populated from
+        //     AllNPCsLoadedEvent. ~40KB. Used by search_npc for fuzzy match.
+        //   - NpcDetailReader: reads + parses one NPC's JSON on demand. No detail cache.
+        //   - Both surfaces are mod-aware (mods that register roles contribute their own
+        //     BuilderInfo entries with paths into the same event).
+        NpcSearchIndex npcIndex = new NpcSearchIndex();
+        npcIndex.subscribe(getEventRegistry());
+        NpcDetailReader npcReader = new NpcDetailReader();
+        List<Tool> tools = List.of(
+                new SearchNpcTool(npcIndex),
+                new NpcDetailsTool(npcIndex, npcReader)
+        );
         toolRegistry = new ToolRegistry(tools);
+
+        // Hytale id → display-name substitution. Loaded from a bundled subset of
+        // Server/Languages/en-US/server.lang; PromptPipeline runs it post-LLM, pre-completion
+        // so both /os and /os ui show "Crude Hatchet" instead of Tool_Hatchet_Crude.
+        labelResolver = new LabelResolver(new LabelResource());
 
         pipeline = new PromptPipeline(this);
 
@@ -172,6 +210,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         contextRegistry = null;
         promptBuilder = null;
         toolRegistry = null;
+        labelResolver = null;
         pipeline = null;
         instance = null;
     }

@@ -42,20 +42,35 @@ Two rows with different `OwningProcess` values = two JVMs sharing the port. The 
 
 ---
 
-## `UIEventBuilder.addEventBinding` selectors must be `#`-prefixed
+## Data-source principle: prefer live runtime reads over bundled snapshots
 
-**Symptom**: opening a custom page disconnects the client with `Disconnecting with error during stage InGame: Failed to apply CustomUI event bindings` followed by `System.Exception: Target element in CustomUI event binding was not found. Selector: SendButton`. The server log shows no exception — the failure is entirely client-side, and the player gets a `Crash - Crash` disconnect reason. The `.ui` file parses fine; the element exists with `TextButton #SendButton { ... }`. Only the binding lookup fails.
+**Rule**: if Hytale already loaded the data at boot, our plugin should reach for the live copy, not ship a static bundle of it. Bundling has two costs we keep paying:
 
-**Root cause**: selectors passed to `events.addEventBinding(type, selector, ...)` use the same `#Id` CSS-style syntax as `UICommandBuilder.set` / `.append` / `.clear`. Earlier scaffolding in `OverseerPromptPage` claimed (via javadoc) that addEventBinding takes *bare* IDs without `#`. That comment is wrong. The rpgmobs sample (`_references/sample-mods/hytale-rpgmobs/.../RPGMobsAdminPage.java`) and the official docs example (`_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/pages.md`) both use `#`-prefixed selectors everywhere — `"#WpnCatTreeFilter"`, `"#BuyBtn" + i`, `"#CloseBtn"`, etc.
+1. **Version drift** — when Hytale ships a patch that changes item/NPC stats or labels, our bundle is stale until we rebuild the jar.
+2. **Mod blindness** — modded items / NPCs / lang strings appear in Hytale's runtime asset store but NEVER in our bundle. We become structurally unable to answer questions about them.
 
-**Resolution**: prefix every `addEventBinding` selector with `#`:
-```java
-events.addEventBinding(CustomUIEventBindingType.Activating, "#SendButton", payload, false);
-events.addEventBinding(CustomUIEventBindingType.Validating, "#PromptField", payload, false);
-```
-Element-value references *inside* `EventData` (e.g. `"PromptField.Value"`) still use bare IDs — the `.Value` suffix triggers framework value resolution, not selector matching. Don't change those.
+**Reach-for-live techniques we've confirmed work**:
 
-**Prevention**: when copying selector strings between `UICommandBuilder` calls (`cmd.set("#X.Y", ...)`) and event-binding calls (`events.addEventBinding(..., "#X", ...)`), keep the `#` on both. The framework's error message is helpful — it quotes the exact selector it failed to find, so grep your bindings for that literal.
+- **NPC catalog**: subscribe to `AllNPCsLoadedEvent`. `event.getLoadedNPCs()` gives an `Int2ObjectMap<BuilderInfo>` of everything Hytale just loaded, including mod-added entries. Each `BuilderInfo.getPath()` points at the source JSON on disk — read on demand. (Shipped 2026-05-28 in `NpcSearchIndex` + `NpcDetailReader`.)
+
+**Reach-for-live techniques worth implementing**:
+
+- **Lang strings (`server.lang`)**: discover the Hytale install path at runtime (env, JVM args, or walk from a known asset's path) and read `Server/Languages/<locale>/server.lang` directly. Mod lang files live in mod packs; same I18nModule loads them — find the union. This replaces the current bundled `en-US-items.properties` used by `LabelResolver`.
+- **Recipes / Items / Blocks**: each has an analogous "loaded" event or asset-store accessor. Map the same pattern when those tools land.
+
+**Known compromises (live as of 2026-05-28)**:
+
+- `en-US-items.properties` is still bundled. Defensible for v0 because items are referenced in nearly every LLM reply and the bundle is small (3696 entries, ~50KB), but it has the drift+mod problem and should be replaced with a runtime-discovered lang read.
+
+**Anti-pattern (don't do this)**: bundling a snapshot of the asset tree just because parsing the live tree is slightly more code. The architectural cost compounds — every new tool that bundles becomes another bundle to maintain.
+
+---
+
+## UI SDK — see `customui-learnings.md`
+
+All UI-specific findings live in [`customui-learnings.md`](customui-learnings.md), including the running-log retractions for things that turned out *not* to be the binary the official Java docs implied. That file is also where input-handling lessons that pair with the UI live (e.g. binding a custom hotkey to open a drawer, since the packet pattern is inseparable from the UI use case in practice).
+
+Touch `customui-learnings.md` for anything Custom UI / HUD / input-event shaped; leave this file for the rest of the SDK and ops surface.
 
 ---
 

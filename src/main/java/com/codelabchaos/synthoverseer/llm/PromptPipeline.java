@@ -13,8 +13,11 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -73,7 +76,9 @@ public final class PromptPipeline {
     private static final Logger LOG = Logger.getLogger(PromptPipeline.class.getName());
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
     /** Bound on tool-call rounds per send to prevent a runaway model from looping forever. */
-    private static final int MAX_TOOL_ROUNDS = 5;
+    private static final int MAX_TOOL_ROUNDS = 7;
+    /** Watchdog log cadence — emits "[pipeline #N] alive: phase=…, elapsed=…ms" while active. */
+    private static final long WATCHDOG_INTERVAL_MS = 5_000L;
 
     /**
      * Callback fired on the world thread when {@link #send} resolves. Exactly one of
@@ -86,6 +91,24 @@ public final class PromptPipeline {
     @FunctionalInterface
     public interface Completion {
         void onComplete(@Nullable ChatResponse response, @Nullable Throwable error);
+    }
+
+    /**
+     * Optional callback for visible progress during a long pipeline call. Fired on the world
+     * thread at meaningful boundaries — start of each LLM round, after tool execution, and
+     * on retries. Used by call sites to keep the player informed AND to generate a steady
+     * server→client packet stream (we've seen 30+s of LLM silence correlate with QUIC
+     * loopback-stall disconnects — periodic packets keep the link warm).
+     *
+     * <p>Implementations should be fast (typically a single chat / UI update). They are not
+     * dispatched if the call resolves on the first round with no tool use.
+     */
+    @FunctionalInterface
+    public interface ProgressListener {
+        void onProgress(@Nonnull String message);
+
+        /** No-op default. */
+        ProgressListener NOOP = msg -> {};
     }
 
     private final SynthOverseerPlugin plugin;
@@ -118,6 +141,17 @@ public final class PromptPipeline {
                      @Nonnull Store<EntityStore> store,
                      @Nonnull World world,
                      @Nonnull Completion completion) {
+        send(systemPrompt, userPrompt, playerEntity, store, world, ProgressListener.NOOP, completion);
+    }
+
+    /** Overload with a progress listener; see {@link ProgressListener} for the contract. */
+    public void send(@Nonnull String systemPrompt,
+                     @Nonnull String userPrompt,
+                     @Nullable Ref<EntityStore> playerEntity,
+                     @Nonnull Store<EntityStore> store,
+                     @Nonnull World world,
+                     @Nonnull ProgressListener progress,
+                     @Nonnull Completion completion) {
         long callId = CALL_COUNTER.incrementAndGet();
 
         ChatRequest request = buildRequest(systemPrompt, userPrompt, playerEntity, store);
@@ -128,20 +162,89 @@ public final class PromptPipeline {
                 + ", ctx-providers=" + plugin.contextRegistry().providers().size()
                 + ", player=" + hasPlayer + ")");
 
+        // Wrap the caller's listener so each fire hops back to the world thread. The
+        // listener body is therefore safe to call CommandContext.sendMessage / page.rebuild
+        // / page.sendUpdate directly without further synchronization.
+        ProgressListener worldThreaded = msg -> world.execute(() -> {
+            try {
+                progress.onProgress(msg);
+            } catch (Throwable t) {
+                LOG.log(Level.WARNING, "[pipeline #" + callId + "] progress listener threw", t);
+            }
+        });
+
+        // Phase tracker shared with the watchdog daemon. Read on every watchdog tick;
+        // written at each meaningful transition in the pipeline. Volatile-via-AtomicReference
+        // for visibility — the watchdog runs on a separate daemon thread, not the executor.
+        AtomicReference<String> phase = new AtomicReference<>("init");
+
         plugin.executor().submit(() -> {
             long t0 = System.currentTimeMillis();
+            Thread watchdog = startWatchdog(callId, t0, phase);
             try {
-                ChatResponse response = runWithToolLoop(callId, request, playerEntity, store, world);
+                phase.set("running-tool-loop");
+                ChatResponse response = runWithToolLoop(callId, request, playerEntity, store, world, worldThreaded, phase);
+                // Substitute Hytale ids → localized display names BEFORE the caller sees the
+                // text. Raw response is still in the [llm #N] response body: log line, so we
+                // retain full auditability of what the model actually emitted.
+                phase.set("resolving-labels");
+                response = withResolvedLabels(response);
                 long elapsed = System.currentTimeMillis() - t0;
                 LOG.info("[pipeline #" + callId + "] resolved in " + elapsed + "ms"
                         + " (stub=" + response.stub() + ", content-len=" + response.content().length() + ")");
-                world.execute(() -> dispatchSafely(callId, completion, response, null));
+                ChatResponse finalResponse = response;
+                phase.set("dispatching-completion");
+                long dispatchedAt = System.currentTimeMillis();
+                world.execute(() -> {
+                    long landedAfterMs = System.currentTimeMillis() - dispatchedAt;
+                    if (landedAfterMs > 50) {
+                        LOG.warning("[pipeline #" + callId + "] world.execute(completion) landed after "
+                                + landedAfterMs + "ms — world thread may be congested.");
+                    }
+                    dispatchSafely(callId, completion, finalResponse, null);
+                });
             } catch (Throwable e) {
                 long elapsed = System.currentTimeMillis() - t0;
-                LOG.log(Level.WARNING, "[pipeline #" + callId + "] failed after " + elapsed + "ms", e);
+                LOG.log(Level.WARNING, "[pipeline #" + callId + "] failed after " + elapsed
+                        + "ms (phase=" + phase.get() + ")", e);
                 world.execute(() -> dispatchSafely(callId, completion, null, e));
+            } finally {
+                watchdog.interrupt();
             }
         });
+    }
+
+    /**
+     * Spawn a short-lived daemon thread that emits "[pipeline #N] alive: phase=…, elapsed=…ms"
+     * every {@link #WATCHDOG_INTERVAL_MS} until interrupted. The pipeline executor is
+     * single-threaded so it can't tick its own watchdog — a dedicated daemon thread is the
+     * cheapest way to prove the call hasn't truly hung (vs just running a slow HTTP).
+     */
+    @Nonnull
+    private static Thread startWatchdog(long callId, long startMs, @Nonnull AtomicReference<String> phase) {
+        Thread t = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(WATCHDOG_INTERVAL_MS);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+                long elapsed = System.currentTimeMillis() - startMs;
+                LOG.info("[pipeline #" + callId + "] alive: phase=" + phase.get() + ", elapsed=" + elapsed + "ms");
+            }
+        }, "Overseer-Pipeline-Watchdog-" + callId);
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    @Nonnull
+    private ChatResponse withResolvedLabels(@Nonnull ChatResponse response) {
+        String original = response.content();
+        String resolved = plugin.labelResolver().resolve(original);
+        if (resolved.equals(original)) return response;   // no substitutions; reuse instance
+        return new ChatResponse(resolved, response.model(), response.finishReason(),
+                response.stub(), response.toolCalls());
     }
 
     /**
@@ -158,15 +261,24 @@ public final class PromptPipeline {
                                          @Nonnull ChatRequest initial,
                                          @Nullable Ref<EntityStore> playerEntity,
                                          @Nonnull Store<EntityStore> store,
-                                         @Nonnull World world) {
+                                         @Nonnull World world,
+                                         @Nonnull ProgressListener progress,
+                                         @Nonnull AtomicReference<String> phase) {
         ToolRegistry tools = plugin.toolRegistry();
         OverseerConfig config = plugin.config();
         ToolCallContext toolCtx = new ToolCallContext(plugin, playerEntity, store, world);
 
         ChatRequest request = initial;
         List<ChatMessage> conversation = new ArrayList<>(request.messages());
+        // Dedup map: tool name + literal args JSON → prior result. Catches the common
+        // thrash pattern (model calls search_npc twice with same query, or re-asks for an
+        // id it already fetched). When a hit fires, we skip execution and feed back the
+        // prior result wrapped in a brief instruction so the model stops repeating.
+        Map<String, String> seenToolResults = new HashMap<>();
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            phase.set("round-" + (round + 1) + "-llm");
+            progress.onProgress("thinking… (round " + (round + 1) + "/" + MAX_TOOL_ROUNDS + ")");
             ChatResponse response = plugin.llmClient().chat(request);
 
             if (!response.hasToolCalls()) {
@@ -176,23 +288,47 @@ public final class PromptPipeline {
                 return response;
             }
 
-            // Model wants tools. Run them and feed results back.
+            // Model wants tools. Run them (or replay dedup'd results) and feed results back.
+            phase.set("round-" + (round + 1) + "-tools");
             LOG.info("[pipeline #" + callId + "] round " + (round + 1) + ": "
                     + response.toolCalls().size() + " tool call(s) requested");
             conversation.add(ChatMessage.assistantToolCalls(response.content(), response.toolCalls()));
+
+            StringBuilder progressDesc = new StringBuilder("looked up: ");
+            int progressIdx = 0;
             for (ToolCall call : response.toolCalls()) {
-                String result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
+                String dedupKey = call.name() + ":" + call.argumentsJson();
+                String prior = seenToolResults.get(dedupKey);
+                String result;
+                if (prior != null) {
+                    LOG.info("[pipeline #" + callId + "] dedup-hit: " + call.name()
+                            + " args=" + call.argumentsJson() + " — replaying prior result ("
+                            + prior.length() + " chars)");
+                    result = "(NOTE: this tool was already called with identical arguments earlier "
+                            + "in this conversation. Do not call it again with the same arguments. "
+                            + "Reusing prior result:) " + prior;
+                } else {
+                    result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
+                    seenToolResults.put(dedupKey, result);
+                }
                 conversation.add(ChatMessage.toolResult(call.id(), result));
+                if (progressIdx++ > 0) progressDesc.append(", ");
+                progressDesc.append(call.name());
             }
+            progress.onProgress(progressDesc.toString());
             request = request.withMessages(List.copyOf(conversation));
         }
 
-        // Hit the round cap — return the last response (still has tool_calls, no final text).
-        // Caller's onComplete handler will render whatever content it carries (typically empty)
-        // and the user sees a stub message. Better than an exception which loses progress.
+        // Hit the round cap — force a final text answer by stripping tools from the bonus
+        // shot. The model can only emit content from there, so the player at least gets a
+        // summary based on what we collected. (Prior behaviour: model would issue yet more
+        // tool_calls and the player saw an empty reply.)
         LOG.warning("[pipeline #" + callId + "] hit MAX_TOOL_ROUNDS=" + MAX_TOOL_ROUNDS
-                + " without a final answer — returning last (tool-call-bearing) response.");
-        return plugin.llmClient().chat(request);  // one more shot for a clean exit
+                + " — forcing final text answer with tools disabled.");
+        progress.onProgress("tool budget reached, finalising answer…");
+        phase.set("final-shot-no-tools");
+        ChatRequest finalShot = request.withoutTools();
+        return plugin.llmClient().chat(finalShot);
     }
 
     @Nonnull
@@ -203,12 +339,13 @@ public final class PromptPipeline {
         OverseerConfig config = plugin.config();
         String model = config.model() != null ? config.model() : "stub";
 
-        ChatRequest base;
-        if (playerEntity != null && playerEntity.isValid()) {
-            base = plugin.promptBuilder().build(model, systemPrompt, userPrompt, config, playerEntity, store);
-        } else {
-            base = ChatRequest.singleTurn(model, systemPrompt, userPrompt);
-        }
+        // Always route through PromptBuilder, even when playerEntity is null. Static providers
+        // (HytaleLoreProvider, future WorldStateProvider) fire regardless; player-specific
+        // providers (PlayerInfoProvider) return null and are skipped. This is the right
+        // contract — earlier code shortcut to singleTurn whenever there was no player, which
+        // dropped lore/world-state segments from RCON-driven calls.
+        Ref<EntityStore> safePlayer = (playerEntity != null && playerEntity.isValid()) ? playerEntity : null;
+        ChatRequest base = plugin.promptBuilder().build(model, systemPrompt, userPrompt, config, safePlayer, store);
 
         // Advertise enabled tools to the model. Empty array → field omitted entirely by
         // ChatRequest encoder, which keeps requests cheap on providers that don't support tools.

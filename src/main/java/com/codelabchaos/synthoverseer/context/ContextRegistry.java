@@ -6,6 +6,7 @@ import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -47,7 +48,7 @@ public final class ContextRegistry {
      */
     @Nonnull
     public List<ContextSegment> gather(@Nonnull OverseerConfig config,
-                                       @Nonnull Ref<EntityStore> playerEntity,
+                                       @Nullable Ref<EntityStore> playerEntity,
                                        @Nonnull Store<EntityStore> store) {
         List<ContextSegment> out = new ArrayList<>(providers.size());
         for (ContextProvider provider : providers) {

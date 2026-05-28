@@ -95,12 +95,43 @@ protected void setup() {
 ```
 
 `OsCommand.execute()`:
-1. Captures `PlayerRef` and world snapshot on the world thread.
+1. Captures the sender's `Ref<EntityStore>` (null for non-player senders).
 2. Sends an immediate "thinking…" message to the player.
-3. Submits the LLM call to `executor`.
-4. The executor task builds the prompt, calls `LlmClient.chat(...)`, and on completion schedules `world.execute(...)` to post the reply back to the player.
+3. Hands off to `plugin.pipeline().send(...)` and returns. The pipeline owns the rest.
 
-Errors (HTTP failure, parsing failure, stub-without-config) post a clear failure message to the same player on the world thread.
+Errors (HTTP failure, parsing failure, stub-without-config) post a clear failure message to the same player on the world thread — guaranteed by `PromptPipeline`'s contract that the completion callback always lands world-thread.
+
+### PromptPipeline (Story 2.Y)
+
+One class — `llm/PromptPipeline.java` — owns the end-to-end LLM round-trip so the two player-facing surfaces (`OsCommand` for `/os <prompt>` and `OverseerPromptPage` for `/os ui`) don't reimplement the threading/error/build dance. Caller just provides system prompt, user prompt, optional player ref, store, world, and a completion callback:
+
+```java
+plugin.pipeline().send(SYSTEM_PROMPT, userPrompt, senderRef, store, world,
+    (response, error) -> {
+        if (error != null) { /* show error */ }
+        else { /* show response.content() */ }
+    });
+```
+
+Sequence (one call):
+
+```
+caller (world thread)         Overseer-LLM thread             OpenRouter / LM-Studio
+─────────────────────────────────────────────────────────────────────────────────────
+plugin.pipeline().send() ─┐
+  PromptBuilder.build()   │  ← gathers live context here (world thread)
+    ContextRegistry.gather()
+    ContextProvider.gather() per provider
+    PromptTemplate.render()
+  executor.submit(task) ──┼──► task.run()
+                          │     LlmClient.chat(req) ──HTTP──► /chat/completions
+                          │                          ◄──HTTP── 200 OK + body
+                          │     world.execute(λ) ──┐
+                          │                        │
+completion.onComplete() ◄─┘ ◄──────────────────────┘  ← world-thread hop
+```
+
+This is the seam Story 2.Y carves out so M3+ work (streaming, tool calls, conversation memory, rate limiting) extends the pipeline alone, never the caller surfaces. See `src/main/java/.../llm/package-info.java` for the full extension-point map.
 
 ## Context providers
 

@@ -23,6 +23,7 @@ class OverseerConfigSourceOrderTest {
             @Override public String getString(String k) { return stringValues.get(k); }
             @Override public Long getLong(String k) { return longValues.get(k); }
             @Override public Map<String, Boolean> contextOverrides() { return Map.copyOf(contextOverrides); }
+            @Override public Map<String, Boolean> toolOverrides() { return Map.of(); }
         };
     }
 

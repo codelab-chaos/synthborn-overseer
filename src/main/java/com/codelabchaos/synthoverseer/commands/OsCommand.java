@@ -2,7 +2,6 @@ package com.codelabchaos.synthoverseer.commands;
 
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
-import com.codelabchaos.synthoverseer.llm.ChatRequest;
 import com.codelabchaos.synthoverseer.llm.ChatResponse;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.ui.OverseerPromptPage;
@@ -19,35 +18,25 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
 import java.awt.Color;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * {@code /os <prompt>} — sends the player's prompt to the configured LLM and replies in
  * chat. Also supports {@code /os status} to inspect current configuration without making
  * any LLM call.
  *
- * <p>Threading model (per {@code design.md}):
- * <ol>
- *   <li>{@link #execute} runs on the world thread. It validates input, sends the user an
- *       immediate "thinking…" message, then submits the LLM call to the plugin's
- *       {@code Overseer-LLM} executor.</li>
- *   <li>The executor thread builds the prompt and calls {@link LlmClient#chat(ChatRequest)}.</li>
- *   <li>On completion (success or failure), the reply is scheduled back onto the world
- *       thread via {@link World#execute(Runnable)} so any future SDK calls touching world
- *       state stay on the right thread.</li>
- * </ol>
+ * <p>Threading is owned by {@code plugin.pipeline()} (see
+ * {@link com.codelabchaos.synthoverseer.llm.PromptPipeline}): {@link #execute} runs on the
+ * world thread, builds nothing of its own, and hands the call off. The completion callback
+ * lands back on the world thread so {@link CommandContext#sendMessage} is safe to call.
  *
- * <p>Same {@link CommandContext} reference is captured by the closure and used to reply —
- * mirrors {@code SynthCommand}'s pattern for async spawn results.
+ * <p>Same {@link CommandContext} reference is captured by the completion closure and used to
+ * reply — mirrors {@code SynthCommand}'s pattern for async spawn results.
  */
 public class OsCommand extends AbstractWorldCommand {
 
-    private static final Logger LOG = Logger.getLogger(OsCommand.class.getName());
-
     /**
-     * Static system prompt for v0. Future {@code PromptBuilder} (Story 1.2) will turn this
-     * into a composable system + context-segment chain.
+     * Static surface-specific system prompt. The pipeline appends context segments from
+     * {@code plugin.contextRegistry()} after this header.
      */
     private static final String SYSTEM_PROMPT =
             "You are the Overseer, an in-game assistant for a Hytale player. "
@@ -85,34 +74,21 @@ public class OsCommand extends AbstractWorldCommand {
             return;
         }
 
-        OverseerConfig config = plugin.config();
-        LlmClient client = plugin.llmClient();
-        String model = config.model() != null ? config.model() : "stub";
-
-        // Build the request on the world thread so context providers can safely read components.
-        ChatRequest request;
+        // Resolve sender's entity ref so context providers can attach player info.
+        // null = non-player sender (RCON, console): pipeline skips context cleanly.
+        Ref<EntityStore> senderRef = null;
         if (context.isPlayer()) {
-            Ref<EntityStore> senderRef = context.senderAsPlayerRef();
-            if (senderRef != null && senderRef.isValid()) {
-                request = plugin.promptBuilder().build(model, SYSTEM_PROMPT, userPrompt, config, senderRef, store);
-            } else {
-                request = ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt);
-            }
-        } else {
-            // Non-player sender (RCON, console): no player context to attach.
-            request = ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt);
+            Ref<EntityStore> ref = context.senderAsPlayerRef();
+            if (ref != null && ref.isValid()) senderRef = ref;
         }
 
         context.sendMessage(Message.raw("[overseer] thinking…").color(Color.GRAY));
 
-        plugin.executor().submit(() -> {
-            try {
-                ChatResponse response = client.chat(request);
-                world.execute(() -> deliverResponse(context, response));
-            } catch (RuntimeException e) {
-                LOG.log(Level.WARNING, "Overseer LLM call failed", e);
-                world.execute(() -> context.sendMessage(
-                        Message.raw("[overseer error] " + e.getMessage()).color(Color.RED)));
+        plugin.pipeline().send(SYSTEM_PROMPT, userPrompt, senderRef, store, world, (response, error) -> {
+            if (error != null) {
+                context.sendMessage(Message.raw("[overseer error] " + error.getMessage()).color(Color.RED));
+            } else {
+                deliverResponse(context, response);
             }
         });
     }

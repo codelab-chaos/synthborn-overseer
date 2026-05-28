@@ -16,6 +16,7 @@ public interface ConfigFileSource {
         @Override public String getString(String dottedKey) { return null; }
         @Override public Long getLong(String dottedKey) { return null; }
         @Override public Map<String, Boolean> contextOverrides() { return Map.of(); }
+        @Override public Map<String, Boolean> toolOverrides() { return Map.of(); }
     };
 
     /**
@@ -33,4 +34,8 @@ public interface ConfigFileSource {
     /** Flat map of all configured {@code context.<name>.enabled} entries, by provider name. */
     @Nonnull
     Map<String, Boolean> contextOverrides();
+
+    /** Flat map of all configured {@code tool.<name>.enabled} entries, by tool name. */
+    @Nonnull
+    Map<String, Boolean> toolOverrides();
 }

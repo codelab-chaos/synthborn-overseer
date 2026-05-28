@@ -25,7 +25,7 @@ public final class Json {
     // ----- encoding -----
 
     @Nonnull
-    static String escape(@Nonnull String s) {
+    public static String escape(@Nonnull String s) {
         StringBuilder out = new StringBuilder(s.length() + 2);
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);

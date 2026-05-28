@@ -11,7 +11,10 @@ import com.codelabchaos.synthoverseer.context.PromptBuilder;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.llm.OpenAiClient;
+import com.codelabchaos.synthoverseer.llm.PromptPipeline;
 import com.codelabchaos.synthoverseer.llm.StubLlmClient;
+import com.codelabchaos.synthoverseer.tools.Tool;
+import com.codelabchaos.synthoverseer.tools.ToolRegistry;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 
@@ -50,6 +53,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private ScheduledExecutorService executor;
     private ContextRegistry contextRegistry;
     private PromptBuilder promptBuilder;
+    private ToolRegistry toolRegistry;
+    private PromptPipeline pipeline;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -84,6 +89,16 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return promptBuilder;
     }
 
+    @Nonnull
+    public ToolRegistry toolRegistry() {
+        return toolRegistry;
+    }
+
+    @Nonnull
+    public PromptPipeline pipeline() {
+        return pipeline;
+    }
+
     @Override
     protected void setup() {
         instance = this;
@@ -108,6 +123,14 @@ public class SynthOverseerPlugin extends JavaPlugin {
         contextRegistry = new ContextRegistry(providers);
         promptBuilder = new PromptBuilder(contextRegistry);
 
+        // Tool plugin harness — register every tool here. Order doesn't matter (LLM picks by
+        // name). Tools are default-deny via config; enable per-tool with
+        // overseer.tool.<name>.enabled=true. Empty list = no tool calls (current state).
+        List<Tool> tools = List.of();
+        toolRegistry = new ToolRegistry(tools);
+
+        pipeline = new PromptPipeline(this);
+
         getCommandRegistry().registerCommand(new OsCommand(this));
 
         String mode = config.isStubMode() ? "stub" : "live";
@@ -117,10 +140,14 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 .map(ContextProvider::name)
                 .reduce((a, b) -> a + "," + b)
                 .orElse("<none>");
+        String toolNames = toolRegistry.all().stream()
+                .map(t -> t.name() + (t.enabled(config) ? "+" : "-"))
+                .reduce((a, b) -> a + "," + b)
+                .orElse("<none>");
         getLogger().at(Level.INFO).log(
                 "SynthOverseer setup complete (mode=" + mode + ", model=" + model
                         + ", " + fileNote + ", context-providers=[" + providerNames
-                        + "]). /os command registered.");
+                        + "], tools=[" + toolNames + "]). /os command registered.");
     }
 
     @Override
@@ -144,6 +171,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         config = null;
         contextRegistry = null;
         promptBuilder = null;
+        toolRegistry = null;
+        pipeline = null;
         instance = null;
     }
 }

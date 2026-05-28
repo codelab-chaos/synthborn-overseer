@@ -1,14 +1,19 @@
 package com.codelabchaos.synthoverseer.llm;
 
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.tools.ToolCall;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
@@ -138,9 +143,7 @@ public final class OpenAiClient implements LlmClient {
         json.append(",\"messages\":[");
         for (int i = 0; i < request.messages().size(); i++) {
             if (i > 0) json.append(',');
-            ChatMessage m = request.messages().get(i);
-            json.append("{\"role\":\"").append(Json.escape(m.role()))
-                    .append("\",\"content\":\"").append(Json.escape(m.content())).append("\"}");
+            encodeMessage(json, request.messages().get(i));
         }
         json.append(']');
         if (request.temperature() != null) {
@@ -149,8 +152,41 @@ public final class OpenAiClient implements LlmClient {
         if (request.maxTokens() != null) {
             json.append(",\"max_tokens\":").append(request.maxTokens());
         }
+        // Advertise tools to the model (and let it choose "auto") only if the registry has any.
+        // Empty array would just waste tokens; omit the field entirely.
+        String toolsJson = request.toolsJson();
+        if (toolsJson != null && !toolsJson.isBlank() && !"[]".equals(toolsJson.trim())) {
+            json.append(",\"tools\":").append(toolsJson);
+            json.append(",\"tool_choice\":\"auto\"");
+        }
         json.append('}');
         return json.toString();
+    }
+
+    private static void encodeMessage(@Nonnull StringBuilder json, @Nonnull ChatMessage m) {
+        json.append("{\"role\":\"").append(Json.escape(m.role())).append('"');
+        // Tool-result messages carry a correlation id back to the assistant's tool_call.
+        if (m.toolCallId() != null) {
+            json.append(",\"tool_call_id\":\"").append(Json.escape(m.toolCallId())).append('"');
+        }
+        // OpenAI requires content even when it's empty (for assistant messages with tool_calls).
+        json.append(",\"content\":\"").append(Json.escape(m.content())).append('"');
+        // Emit tool_calls[] for assistant messages that requested function calls.
+        if (m.toolCalls() != null && !m.toolCalls().isEmpty()) {
+            json.append(",\"tool_calls\":[");
+            for (int i = 0; i < m.toolCalls().size(); i++) {
+                if (i > 0) json.append(',');
+                ToolCall tc = m.toolCalls().get(i);
+                json.append("{\"id\":\"").append(Json.escape(tc.id())).append('"')
+                        .append(",\"type\":\"function\"")
+                        .append(",\"function\":{")
+                        .append("\"name\":\"").append(Json.escape(tc.name())).append('"')
+                        .append(",\"arguments\":\"").append(Json.escape(tc.argumentsJson())).append('"')
+                        .append("}}");
+            }
+            json.append(']');
+        }
+        json.append('}');
     }
 
     @Nonnull
@@ -171,13 +207,48 @@ public final class OpenAiClient implements LlmClient {
             throw new LlmClientException("LLM returned malformed JSON: " + e.getMessage(), e);
         }
 
+        // content may be null when the model emits a tool_calls-only message — that's valid.
         String content = Json.getString(root, "choices/0/message/content");
-        if (content == null) {
-            throw new LlmClientException("LLM response missing choices[0].message.content: " + truncate(body));
-        }
         String model = Json.getString(root, "model");
         String finishReason = Json.getString(root, "choices/0/finish_reason");
-        return new ChatResponse(content, model, finishReason, false);
+        List<ToolCall> toolCalls = extractToolCalls(root);
+
+        if (content == null && toolCalls.isEmpty()) {
+            throw new LlmClientException("LLM response missing choices[0].message content (no text and no tool_calls): "
+                    + truncate(body));
+        }
+        if (content == null) content = "";
+
+        return new ChatResponse(content, model, finishReason, false, toolCalls);
+    }
+
+    /**
+     * Extract OpenAI {@code choices[0].message.tool_calls[]} into our typed records. Empty
+     * list when the field is absent or empty — common case for plain text replies.
+     */
+    @Nonnull
+    @SuppressWarnings("unchecked")
+    private static List<ToolCall> extractToolCalls(@Nullable Object root) {
+        Object node = Json.get(root, "choices/0/message/tool_calls");
+        if (!(node instanceof List<?> list) || list.isEmpty()) return List.of();
+        List<ToolCall> out = new ArrayList<>(list.size());
+        for (Object entry : list) {
+            if (!(entry instanceof Map<?, ?> obj)) continue;
+            String id = strOf(obj.get("id"));
+            Map<String, Object> fn = (Map<String, Object>) obj.get("function");
+            if (fn == null) continue;
+            String name = strOf(fn.get("name"));
+            // Arguments come as a JSON-string on the wire (OpenAI quirk), not a parsed object.
+            String args = strOf(fn.get("arguments"));
+            if (id == null || name == null) continue;
+            out.add(new ToolCall(id, name, args == null ? "{}" : args));
+        }
+        return out;
+    }
+
+    @Nullable
+    private static String strOf(@Nullable Object v) {
+        return v instanceof String s ? s : null;
     }
 
     private static String tryExtractErrorMessage(String body) {

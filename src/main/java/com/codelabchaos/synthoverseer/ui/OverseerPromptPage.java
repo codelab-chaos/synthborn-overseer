@@ -1,8 +1,6 @@
 package com.codelabchaos.synthoverseer.ui;
 
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
-import com.codelabchaos.synthoverseer.llm.ChatRequest;
-import com.codelabchaos.synthoverseer.llm.ChatResponse;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
@@ -32,27 +30,21 @@ import java.util.logging.Logger;
  * reference key {@code @Prompt} pointing at {@code #PromptField.Value} so the framework
  * resolves the live input on event fire.
  *
- * <p><b>Threading.</b> {@link #handleDataEvent} runs on the world thread. The LLM call is HTTP
- * and must not block it. We:
+ * <p><b>Threading.</b> {@link #handleDataEvent} runs on the world thread. We:
  * <ol>
  *   <li>append the USER message + set status text + flip the {@code thinking} flag, then
  *       {@link #rebuild()} so the player sees the prompt land immediately,</li>
- *   <li>capture the {@link World} reference (via {@code store.getExternalData().getWorld()})
- *       while still on the world thread, then submit a task to
- *       {@link SynthOverseerPlugin#executor()} (the {@code Overseer-LLM} single-threaded
- *       daemon — same one {@code OsCommand} uses),</li>
- *   <li>on completion (success or failure), update state under the page monitor (safe from any
- *       thread since the state is plain Java fields under a lock), then
- *       {@code world.execute(this::rebuild)} to push the assistant reply on the world thread.
- *       Calling {@link #rebuild()} from the executor thread itself throws
- *       {@code Store.assertThread} — the framework requires the world thread for UI updates.
- *       Pattern matches {@code OsCommand} which hops back via {@code world.execute(...)}.</li>
+ *   <li>hand the call to {@link com.codelabchaos.synthoverseer.llm.PromptPipeline#send}, which
+ *       owns the off-thread HTTP dispatch and the world-thread hop on completion,</li>
+ *   <li>in the completion callback (already on the world thread): update history under the
+ *       page monitor and {@link #rebuild()} — no manual {@code world.execute} needed.</li>
  * </ol>
  *
  * <p><b>State.</b> {@link #history} and {@link #thinking}/{@link #statusText} are mutated from
- * both the event thread and the executor thread, so all access goes through {@code synchronized
- * (lock)}. The list is copied into a snapshot before rendering to avoid holding the lock
- * across UI command building.
+ * the world thread on entry (when we set "Thinking…") and again on completion (when the LLM
+ * resolves). Both touch the same fields, so all access goes through {@code synchronized (lock)}.
+ * The list is copied into a snapshot before rendering to avoid holding the lock across UI
+ * command building.
  */
 public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPromptData> {
 
@@ -138,33 +130,16 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         }
         rebuild();
 
-        LlmClient client = plugin.llmClient();
-        String model = plugin.config().model() != null ? plugin.config().model() : "stub";
         World world = store.getExternalData().getWorld();
-
-        // Build the request on the world thread so context providers can safely read live
-        // components (player position, etc.). The HTTP call itself stays on the executor.
-        ChatRequest request = plugin.promptBuilder().build(
-                model, SYSTEM_PROMPT, prompt, plugin.config(), ref, store);
-
-        LOG.info("[overseer-ui] submitting LLM call (model=" + model + ", prompt-len=" + prompt.length()
-                + ", context-providers=" + plugin.contextRegistry().providers().size() + ")");
-        plugin.executor().submit(() -> {
-            long t0 = System.currentTimeMillis();
-            LOG.info("[overseer-ui] executor task started");
+        plugin.pipeline().send(SYSTEM_PROMPT, prompt, ref, store, world, (response, error) -> {
             ChatMsg reply;
-            try {
-                ChatResponse response = client.chat(request);
-                LOG.info("[overseer-ui] LLM responded in " + (System.currentTimeMillis() - t0)
-                        + "ms (stub=" + response.stub() + ", content-len=" + response.content().length() + ")");
+            if (error != null) {
+                reply = new ChatMsg(Role.SYSTEM, "Error: " + error.getClass().getSimpleName()
+                        + (error.getMessage() == null ? "" : ": " + error.getMessage()));
+            } else {
                 String content = response.content().isBlank() ? "(empty reply)" : response.content();
                 String prefix = response.stub() ? "[stub] " : "";
                 reply = new ChatMsg(Role.ASSISTANT, prefix + content);
-            } catch (Throwable e) {
-                LOG.log(Level.WARNING, "[overseer-ui] LLM call failed after "
-                        + (System.currentTimeMillis() - t0) + "ms", e);
-                reply = new ChatMsg(Role.SYSTEM, "Error: " + e.getClass().getSimpleName()
-                        + (e.getMessage() == null ? "" : ": " + e.getMessage()));
             }
 
             synchronized (lock) {
@@ -172,14 +147,11 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 thinking = false;
                 statusText = "";
             }
-            world.execute(() -> {
-                try {
-                    rebuild();
-                    LOG.info("[overseer-ui] rebuild() on world thread completed");
-                } catch (Throwable t) {
-                    LOG.log(Level.WARNING, "[overseer-ui] rebuild() on world thread threw", t);
-                }
-            });
+            try {
+                rebuild();
+            } catch (Throwable t) {
+                LOG.log(Level.WARNING, "[overseer-ui] rebuild() on completion threw", t);
+            }
         });
     }
 

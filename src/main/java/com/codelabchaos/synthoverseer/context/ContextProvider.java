@@ -38,8 +38,12 @@ public interface ContextProvider {
      * Called on the world thread. Safe to read components from {@code store}. Must not block on
      * IO; defer that to the executor if the provider ever needs it (none do today).
      *
+     * @param playerEntity nullable — non-player callers (RCON, console, ambient watchers) have
+     *                     no player attached. Player-specific providers should return null when
+     *                     this is null; static providers (lore, world state) should ignore it
+     *                     and produce their segment regardless.
      * @return a segment to add to the system prompt, or {@code null} to skip this turn.
      */
     @Nullable
-    ContextSegment gather(@Nonnull Ref<EntityStore> playerEntity, @Nonnull Store<EntityStore> store);
+    ContextSegment gather(@Nullable Ref<EntityStore> playerEntity, @Nonnull Store<EntityStore> store);
 }

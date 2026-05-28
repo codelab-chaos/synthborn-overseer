@@ -7,6 +7,7 @@ import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.List;
 
 /**
@@ -50,7 +51,7 @@ public final class PromptBuilder {
                              @Nonnull String systemPrompt,
                              @Nonnull String userPrompt,
                              @Nonnull OverseerConfig config,
-                             @Nonnull Ref<EntityStore> playerEntity,
+                             @Nullable Ref<EntityStore> playerEntity,
                              @Nonnull Store<EntityStore> store) {
         List<ContextSegment> segments = registry.gather(config, playerEntity, store);
         String composedSystem = composeSystem(systemPrompt, segments);

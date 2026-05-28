@@ -52,7 +52,9 @@ public final class PlayerInfoProvider implements ContextProvider {
 
     @Override
     @Nullable
-    public ContextSegment gather(@Nonnull Ref<EntityStore> playerEntity, @Nonnull Store<EntityStore> store) {
+    public ContextSegment gather(@Nullable Ref<EntityStore> playerEntity, @Nonnull Store<EntityStore> store) {
+        // Player-specific provider: skip when there's no player (RCON, console, ambient).
+        if (playerEntity == null) return null;
         PlayerRef playerRef = store.getComponent(playerEntity, PlayerRef.getComponentType());
         TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
         if (playerRef == null || transform == null) {

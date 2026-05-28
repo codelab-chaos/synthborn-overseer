@@ -1,7 +1,9 @@
 package com.codelabchaos.synthoverseer.ui;
 
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
+import com.codelabchaos.synthoverseer.format.MarkdownRenderer;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
+import com.codelabchaos.synthoverseer.llm.LlmClientException;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime;
@@ -57,7 +59,12 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                     + "Be helpful and concise. Replies appear in a small chat panel, so keep them "
                     + "short (a sentence or two unless the user explicitly asks for more). Do not "
                     + "claim abilities you do not have — you currently cannot read world state, "
-                    + "look at inventories, or run server commands.";
+                    + "look at inventories, or run server commands.\n\n"
+                    + "Tool use: prefer answering directly from what you know. Use tools only "
+                    + "when the question genuinely requires lookup, and prefer one tool call to "
+                    + "many. Never call the same tool twice with the same arguments. If you've "
+                    + "already gathered enough to answer (even partially), summarise — don't "
+                    + "keep enumerating variants.";
 
     private enum Role { USER, ASSISTANT, SYSTEM }
 
@@ -70,7 +77,11 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     private String statusText = "";
 
     public OverseerPromptPage(@Nonnull PlayerRef playerRef, @Nonnull SynthOverseerPlugin plugin) {
-        super(playerRef, CustomPageLifetime.CanDismiss, OverseerPromptData.CODEC);
+        // CanDismissOrCloseThroughInteraction: ESC dismisses AND a click outside the panel
+        // (i.e. on the visible game world to the left of the docked drawer) closes the page.
+        // Closest thing Hytale exposes to "drawer closed when not in focus" — the binary
+        // modal/HUD split means we can't get true non-modal-interactive (see customui-learnings).
+        super(playerRef, CustomPageLifetime.CanDismissOrCloseThroughInteraction, OverseerPromptData.CODEC);
         this.plugin = plugin;
         synchronized (lock) {
             String mode = plugin.config().isStubMode() ? " (stub mode — set OVERSEER_LLM_BASE_URL/MODEL for real replies)" : "";
@@ -103,11 +114,17 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         EventData sendPayload = EventData.of("Action", "send").append("@Prompt", "#PromptField.Value");
         events.addEventBinding(CustomUIEventBindingType.Activating, "#SendButton", sendPayload, false);
         events.addEventBinding(CustomUIEventBindingType.Validating, "#PromptField", sendPayload, false);
+        events.addEventBinding(CustomUIEventBindingType.Activating, "#CloseButton",
+                EventData.of("Action", "close"), false);
     }
 
     @Override
     public void handleDataEvent(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store,
                                 @Nonnull OverseerPromptData data) {
+        if ("close".equals(data.action)) {
+            close();
+            return;
+        }
         if (!"send".equals(data.action)) return;
 
         String prompt = data.prompt == null ? "" : data.prompt.trim();
@@ -131,11 +148,27 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         rebuild();
 
         World world = store.getExternalData().getWorld();
-        plugin.pipeline().send(SYSTEM_PROMPT, prompt, ref, store, world, (response, error) -> {
+        // Progress listener updates #Status.Text in place (cheaper than full rebuild) on each
+        // pipeline round. Doubles as a server→client packet that keeps QUIC warm during long
+        // tool-call loops — see customui-learnings / discoveries on the loopback-stall pattern.
+        plugin.pipeline().send(SYSTEM_PROMPT, prompt, ref, store, world,
+                msg -> {
+                    synchronized (lock) {
+                        statusText = msg;
+                    }
+                    try {
+                        rebuild();
+                    } catch (Throwable t) {
+                        LOG.log(Level.WARNING, "[overseer-ui] progress rebuild threw", t);
+                    }
+                },
+                (response, error) -> {
             ChatMsg reply;
             if (error != null) {
-                reply = new ChatMsg(Role.SYSTEM, "Error: " + error.getClass().getSimpleName()
-                        + (error.getMessage() == null ? "" : ": " + error.getMessage()));
+                // Full diagnostic is in the server log (PromptPipeline + OpenAiClient
+                // both log the stack/body). Bubble shows a clean one-liner — see
+                // LlmClientException.userMessage().
+                reply = new ChatMsg(Role.SYSTEM, "Error: " + LlmClientException.userMessage(error));
             } else {
                 String content = response.content().isBlank() ? "(empty reply)" : response.content();
                 String prefix = response.stub() ? "[stub] " : "";
@@ -201,27 +234,35 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // - USER: anchored to the right edge with fixed width
         // - ASSISTANT: anchored to the left edge with fixed width
         // - SYSTEM: stretched edge-to-edge for a banner feel
+        // Width 300 fits inside the docked 420-px drawer's inner MessageList area
+        // (420 panel - 40 panel padding - 24 list padding = 356 inner width) while leaving
+        // a visible asymmetric margin on the opposite side.
         String bubbleAnchor = isSystem
                 ? "(Left: 0, Right: 0, Top: 0, Bottom: 0)"
                 : (isUser
-                    ? "(Right: 0, Width: 400, Top: 0, Bottom: 0)"
-                    : "(Left: 0, Width: 400, Top: 0, Bottom: 0)");
+                    ? "(Right: 0, Width: 300, Top: 0, Bottom: 0)"
+                    : "(Left: 0, Width: 300, Top: 0, Bottom: 0)");
 
-        // Row sizing: tall enough to fit ~4 wrapped lines of body text without clipping.
-        // Hytale layout doesn't auto-grow Groups from child content — heights are explicit, so
-        // we generously over-provision and let the bubble's vertical-center alignment handle
-        // shorter messages cleanly. Longer messages get clipped (TODO: dynamic height by
-        // measuring text or by switching to a vertically-stacked MultilineTextField-as-display).
-        // 16px gap below each row keeps the conversation breathing.
-        // Outer row uses LayoutMode: Full so the inner bubble's absolute anchor takes effect.
-        // Body Label uses `Wrap: true` so long text wraps to multiple lines inside the bubble.
+        // Body uses Label + Wrap: true (NOT MultilineTextField). The MTF experiment
+        // (customui-learnings.md, 2026-05-28) confirmed that MTF.AutoGrow does not push the
+        // parent Group's height — it just adds a scrollbar inside the allocated bubble space
+        // and clips worse than a Label. Real fix is server-side per-message height estimation
+        // (sprint story 2.X), tracked separately.
+        // Markdown handling: strip-only. Earlier attempt to render via Label.TextSpans
+        // produced a "Failed to parse or resolve document" crash on first append — the exact
+        // TextSpans markup syntax that Hytale accepts is unclear and adding it dynamically
+        // proved fragile (see customui-learnings.md 2026-05-28). Revert to plain Label.Text;
+        // strip markers via MarkdownRenderer so the player at least doesn't see literal ** and
+        // backticks. Real bold/italic rendering is queued as a follow-up — needs a static .ui
+        // test bed to nail down the markup syntax before going back to dynamic.
+        String body = MarkdownRenderer.strip(msg.text());
         return "Group { Anchor: (Height: 100, Bottom: 16); LayoutMode: Full;"
                 + "Group { Anchor: " + bubbleAnchor + "; Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
                 + "Background: (Color: " + bubbleBg + ");"
                 + "Label { Anchor: (Height: 14); Style: (FontSize: 11, TextColor: " + authorColor
                 + ", FontName: \"Secondary\", HorizontalAlignment: " + textAlign + "); Text: \"" + escape(author) + "\"; }"
                 + "Label { Anchor: (Top: 4, Bottom: 0); Style: (FontSize: 13, TextColor: #e8e8ec, HorizontalAlignment: " + textAlign + ", Wrap: true);"
-                + " Text: \"" + escape(msg.text()) + "\"; }"
+                + " Text: \"" + escape(body) + "\"; }"
                 + "}"
                 + "}";
     }

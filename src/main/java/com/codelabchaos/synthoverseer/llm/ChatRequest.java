@@ -63,4 +63,14 @@ public record ChatRequest(
     public ChatRequest withMessages(@Nonnull List<ChatMessage> newMessages) {
         return new ChatRequest(model, newMessages, temperature, maxTokens, toolsJson);
     }
+
+    /**
+     * Return a copy of this request with tool advertisement stripped. Used by the pipeline's
+     * tool-cap fallback to force the model to emit a text answer: without {@code tools[]} or
+     * {@code tool_choice} in the request, the model can only respond with content.
+     */
+    @Nonnull
+    public ChatRequest withoutTools() {
+        return new ChatRequest(model, messages, temperature, maxTokens, null);
+    }
 }

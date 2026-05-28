@@ -37,6 +37,8 @@ public final class OpenAiClient implements LlmClient {
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
     /** Maximum body length to log in full. Bodies longer than this get a head+length summary. */
     private static final int LOG_BODY_LIMIT = 4096;
+    /** Backoff before a single retry when the provider returns an empty 200 envelope. */
+    private static final long EMPTY_RETRY_BACKOFF_MS = 400L;
 
     private final HttpClient http;
     private final URI endpoint;
@@ -70,18 +72,37 @@ public final class OpenAiClient implements LlmClient {
     @Nonnull
     public ChatResponse chat(@Nonnull ChatRequest request) {
         long callId = CALL_COUNTER.incrementAndGet();
+        try {
+            return attemptChat(callId, request, /*attempt*/ 1);
+        } catch (EmptyResponseException first) {
+            // Single retry on the empty-envelope failure mode (observed from
+            // OpenRouter/GMICloud upstream). Same callId so the [llm #N] log lines stay
+            // grouped; the attempt= field disambiguates the two POSTs.
+            LOG.warning("[llm #" + callId + "] empty-response retry triggered: " + first.getMessage());
+            try {
+                Thread.sleep(EMPTY_RETRY_BACKOFF_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new LlmClientException("LLM retry interrupted", ie);
+            }
+            return attemptChat(callId, request, /*attempt*/ 2);
+        }
+    }
+
+    @Nonnull
+    private ChatResponse attemptChat(long callId, @Nonnull ChatRequest request, int attempt) {
         String body = encodeRequest(request);
 
-        LOG.info("[llm #" + callId + "] -> POST " + endpoint
+        LOG.info("[llm #" + callId + "/" + attempt + "] -> POST " + endpoint
                 + " model=" + request.model()
                 + " messages=" + request.messages().size()
                 + " body-bytes=" + body.length()
                 + " timeout=" + timeout.toMillis() + "ms"
                 + " auth=" + (apiKey.isBlank() ? "none" : "Bearer(" + apiKey.length() + " chars)"));
         if (LOG.isLoggable(Level.FINE)) {
-            LOG.fine("[llm #" + callId + "] request body: " + summarize(body));
+            LOG.fine("[llm #" + callId + "/" + attempt + "] request body: " + summarize(body));
         } else {
-            LOG.info("[llm #" + callId + "] request body: " + summarize(body));
+            LOG.info("[llm #" + callId + "/" + attempt + "] request body: " + summarize(body));
         }
 
         HttpResponse<String> response;
@@ -90,31 +111,31 @@ public final class OpenAiClient implements LlmClient {
             response = http.send(b(body), HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
             long elapsed = System.currentTimeMillis() - t0;
-            LOG.log(Level.WARNING, "[llm #" + callId + "] <- I/O failure after " + elapsed + "ms calling " + endpoint, e);
+            LOG.log(Level.WARNING, "[llm #" + callId + "/" + attempt + "] <- I/O failure after " + elapsed + "ms calling " + endpoint, e);
             throw new LlmClientException("HTTP I/O failure calling " + endpoint + ": " + e.getMessage(), e);
         } catch (InterruptedException e) {
             long elapsed = System.currentTimeMillis() - t0;
             Thread.currentThread().interrupt();
-            LOG.log(Level.WARNING, "[llm #" + callId + "] <- interrupted after " + elapsed + "ms", e);
+            LOG.log(Level.WARNING, "[llm #" + callId + "/" + attempt + "] <- interrupted after " + elapsed + "ms", e);
             throw new LlmClientException("LLM call interrupted", e);
         }
 
         long elapsed = System.currentTimeMillis() - t0;
         String respBody = response.body();
-        LOG.info("[llm #" + callId + "] <- HTTP " + response.statusCode()
+        LOG.info("[llm #" + callId + "/" + attempt + "] <- HTTP " + response.statusCode()
                 + " in " + elapsed + "ms"
                 + " resp-bytes=" + (respBody == null ? 0 : respBody.length()));
-        LOG.info("[llm #" + callId + "] response body: " + summarize(respBody));
+        LOG.info("[llm #" + callId + "/" + attempt + "] response body: " + summarize(respBody));
 
         try {
             ChatResponse decoded = decodeResponse(response);
-            LOG.info("[llm #" + callId + "] decoded ok"
+            LOG.info("[llm #" + callId + "/" + attempt + "] decoded ok"
                     + " model=" + decoded.model()
                     + " finish=" + decoded.finishReason()
                     + " content-len=" + decoded.content().length());
             return decoded;
         } catch (LlmClientException e) {
-            LOG.log(Level.WARNING, "[llm #" + callId + "] decode failure: " + e.getMessage());
+            LOG.log(Level.WARNING, "[llm #" + callId + "/" + attempt + "] decode failure: " + e.getMessage());
             throw e;
         }
     }
@@ -214,7 +235,7 @@ public final class OpenAiClient implements LlmClient {
         List<ToolCall> toolCalls = extractToolCalls(root);
 
         if (content == null && toolCalls.isEmpty()) {
-            throw new LlmClientException("LLM response missing choices[0].message content (no text and no tool_calls): "
+            throw new EmptyResponseException("LLM response missing choices[0].message content (no text and no tool_calls): "
                     + truncate(body));
         }
         if (content == null) content = "";

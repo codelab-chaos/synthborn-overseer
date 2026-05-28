@@ -42,10 +42,12 @@ public class OsCommand extends AbstractWorldCommand {
      */
     private static final String SYSTEM_PROMPT =
             "You are the Overseer, an in-game assistant for a Hytale player. "
-                    + "Be helpful and concise. Replies appear in the player's chat, so keep them "
-                    + "short (a sentence or two unless the user explicitly asks for more). Do not "
-                    + "claim abilities you do not have — you currently cannot read world state, "
-                    + "look at inventories, or run server commands.\n\n"
+                    + "Be helpful and terse. Replies appear in the player's chat, so keep them "
+                    + "short (a sentence or two unless the player explicitly asks for more). "
+                    + "Answer the question and stop — no filler greetings, no signing off with "
+                    + "the player's name, no echoing back their coordinates / world / inventory / "
+                    + "stats unless they directly asked. The context you receive each turn is "
+                    + "grounding for YOU, not material for the reply.\n\n"
                     + "Tool use: prefer answering directly from what you know. Use tools only "
                     + "when the question genuinely requires lookup, and prefer one tool call to "
                     + "many. Never call the same tool twice with the same arguments. If you've "
@@ -67,7 +69,7 @@ public class OsCommand extends AbstractWorldCommand {
         String userPrompt = split.length >= 2 ? split[1].trim() : "";
 
         if (userPrompt.isEmpty()) {
-            context.sendMessage(Message.raw("Usage: /os <prompt>  |  /os status").color(Color.YELLOW));
+            context.sendMessage(Message.raw("Usage: /os <prompt>  |  /os status  |  /os ui  |  /os commands").color(Color.YELLOW));
             return;
         }
 
@@ -78,6 +80,11 @@ public class OsCommand extends AbstractWorldCommand {
 
         if (userPrompt.equalsIgnoreCase("ui")) {
             openPromptUi(context, world, store);
+            return;
+        }
+
+        if (userPrompt.equalsIgnoreCase("commands")) {
+            dumpCommandSheet(context, store);
             return;
         }
 
@@ -149,6 +156,47 @@ public class OsCommand extends AbstractWorldCommand {
         OverseerPromptPage page = new OverseerPromptPage(playerRefComponent, plugin);
         pages.openCustomPage(senderRef, store, page);
         context.sendMessage(Message.raw("[overseer] opening UI…").color(Color.GRAY));
+    }
+
+    /**
+     * Dump a markdown cheat sheet of every registered console command to
+     * {@code <save>/mods/synthoverseer/console-commands.md}. Sender-keyed usage strings use
+     * the caller's sender so the rendered output matches what they'd see if they typed each
+     * command themselves. The sheet is comprehensive — it lists every command in the
+     * registry regardless of caller permissions; the "Permission groups" line carries the
+     * gate so a reader can see what they need to actually run any given entry.
+     */
+    private void dumpCommandSheet(@Nonnull CommandContext context, @Nonnull Store<EntityStore> store) {
+        com.hypixel.hytale.server.core.command.system.CommandSender sender;
+        Ref<EntityStore> senderRef = context.isPlayer() ? context.senderAsPlayerRef() : null;
+        if (senderRef != null && senderRef.isValid()) {
+            sender = store.getComponent(senderRef, PlayerRef.getComponentType());
+        } else {
+            // RCON / console fallback: use the CommandContext's own sender adapter so usage
+            // rendering still works headlessly.
+            sender = context.sender();
+        }
+        if (sender == null) {
+            context.sendMessage(Message.raw("Could not resolve command sender for cheat-sheet generation.").color(Color.RED));
+            return;
+        }
+
+        java.nio.file.Path out;
+        try {
+            out = plugin.synthoverseerDir().resolve("console-commands.md");
+        } catch (Throwable t) {
+            context.sendMessage(Message.raw("Could not resolve output path: " + t.getMessage()).color(Color.RED));
+            return;
+        }
+
+        String result;
+        try {
+            result = com.codelabchaos.synthoverseer.tools.exec.CommandSheetGenerator.generate(out, sender);
+        } catch (java.io.IOException e) {
+            context.sendMessage(Message.raw("[overseer] cheat-sheet generation failed: " + e.getMessage()).color(Color.RED));
+            return;
+        }
+        context.sendMessage(Message.raw("[overseer] " + result).color(Color.CYAN));
     }
 
     private void sendStatus(@Nonnull CommandContext context) {

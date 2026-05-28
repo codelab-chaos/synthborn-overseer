@@ -669,6 +669,150 @@ If audit step (5) reveals a chat-message icon field we missed: that becomes the 
 
 ---
 
+### Spike 3.11: Sonar Surroundings — Structural Scan (research, 2026-05-28)
+
+Status: **Resolved — merged into Story 2.7's implementation, 2026-05-28.** What was originally a "complement" became the primary representation. Final mental model: **sonar — the scan bounces off the first hard object in every direction and returns a 3D "image" of the visible blocks.** Implementation is BFS flood-fill through air voxels, recording every solid voxel adjacent to explored air as a boundary; notable categories (ore, wood-trunk, chest, bench, door, plant, fluid) carry their full id. The histogram/octant shape Story 2.7 originally proposed was dropped during implementation. See `SurroundingsTool.scanOnWorldThread` + `SonarResults` for the running code. The notes below are kept for design provenance.
+
+Question: Can we give the LLM a *structural* view of the player's surroundings — a sparse positional grid showing where solid blocks are vs air — so it can reason about shapes, paths, caves, walls, ceilings, gaps? The current `query_surroundings` is great for "what types of blocks?" but poor for "what does the space *look like*?"
+
+The promise: pack much more spatial information into the prompt by encoding **occupancy** (binary solid/air) for most voxels and only emitting full block ids for **notable** blocks. The LLM gets an "image" of the environment.
+
+#### Why this shape pays off
+
+A r=4 sphere = 268 voxels. Sending each as `"Wood_Trunk_Oak"` × 245 air × 23 misc would be ~5KB. Sending each as `1` or `0` is 268 chars, or ~67 chars bit-packed.
+
+That's a ~70× compression vs the naïve list. The LLM can:
+- Recognize a wall (vertical plane of `1`s)
+- Spot a cave opening (a tunnel of `0`s inside `1`s)
+- Find a ceiling (horizontal `1`s above the player)
+- Identify a cliff edge (a vertical drop pattern)
+
+…all from the binary occupancy pattern alone. Block-type information stays in {@code query_surroundings}; this tool is *complementary*, optimised for "what's the shape of the space?"
+
+#### Output shape candidates
+
+| Encoding | Example (r=2 sample slice) | Pros | Cons |
+|---|---|---|---|
+| **A. Coordinate list** | `[[1,0,2],[1,1,2],[1,2,2],...]` | Trivial to author/parse | Verbose for dense regions |
+| **B. Per-y-slice ASCII** | `y=0: ".....\n..#..\n.###."` | LLM-readable, visual | Encoding ambiguity (which char = air?) |
+| **C. Per-y-slice bitmask** | `y=0: "0b0010001110"` | Compact, exact | LLM has to decode mentally |
+| **D. RLE per row** | `y=0: "5.,2.1#,2.,3#,1.."` | Compact, scannable | Format quirks |
+| **E. Sparse "ones + notable"** | `{"solid_count": 36, "solid_coords": [[1,0,2],[1,1,2],...], "notable": [{"id":"Ore_Copper","at":[2,-1,1]}]}` | Sparse, names where they matter | Drops "is this contiguous?" hints |
+
+**Most LLM-friendly first cut: B (per-y-slice ASCII art) with E-style notable annotations.** ASCII layers are visually parseable, and the LLM can correlate symbols (`#` = solid, `.` = air, `O` = ore, `T` = wood-trunk, etc.) without learning a custom encoding.
+
+Sample output sketch (r=3, center is player at `[c]`):
+
+```
+y=+2: .......
+      .......
+      ...^...
+y=+1: .......     (canopy hints from notable_chars)
+      ...|...
+      ...|...
+y=0:  .#.....
+      .##.[c]..    (player at center; #=solid)
+      .###...
+y=-1: ###....
+      #######
+      #######
+y=-2: #######
+      #######
+      ##O####     (O = Ore_Copper, mapped in legend)
+```
+
+Plus a legend block:
+```
+{
+  "legend": {"#":"solid (mixed)", "T":"Wood_Trunk_*", "O":"Ore_*", "|":"vertical_obstacle"},
+  "notable_at": {"O":[[2,-2,1]]}
+}
+```
+
+#### Recommended first slice — Tool `scan_surroundings`
+
+Default-deny, paired with `query_surroundings`. Same chunk-read inner loop as that tool — different output projection.
+
+Parameters:
+```
+scan_surroundings({
+  radius: 1..8 = 5,
+  emit_notable_ids: bool = true   // pull names for ore/wood/etc; turn off for pure shape
+})
+```
+
+Behaviour:
+1. Same world-thread hop + chunk scan as `query_surroundings`.
+2. For each voxel: classify into one of `air | solid_generic | notable`. "Notable" = blocks whose id matches a configurable prefix list (`Ore_*`, `Wood_Trunk_*`, `Furniture_Chest_*`, `Bench_*`, doors, signs).
+3. For each y-layer touched, render an ASCII grid with `#` for generic solid, `.` for air, and a per-notable single-char glyph (`O`, `T`, `C`, `B`, …).
+4. Emit a `legend` mapping glyph → category and `notable_at` listing the exact positions + full ids of each notable block.
+
+Output ceiling: r=5 → 11 y-layers × 11×11 grid = 1331 chars worst case, plus legend + notable list. Still well within prompt budget.
+
+#### Open questions
+
+- **What counts as "solid"?** Use Hytale's `BlockMaterial` (we saw it in BlockType earlier — Solid / Empty / etc.) or just `id != EMPTY_ID`? Empty water vs empty air vs leaves (semi-solid) all matter for navigation.
+- **Notable categorisation** — should we hard-code the prefix list, or pull from a config-driven allowlist? Latter is more flexible but more config surface.
+- **Coordinate frame** — is `+x = east`, `+z = south`? Same convention as `query_surroundings` uses (octant labels assume this). Should verify.
+- **Player facing** — should we rotate the grid so "up" on the ASCII is "in front of the player"? Makes navigation phrasing natural ("there's a wall ahead 3 blocks") but adds rotation math.
+- **Should this replace `query_surroundings` for general use?** Probably not — histograms answer "what materials are nearby?" cheaper. Two tools, different purposes.
+
+#### Done-when
+
+- Decision on encoding (B+E hybrid is the lean, but worth a prototype test).
+- Decision on solid/air classification rule (BlockMaterial vs sentinel-id comparison).
+- Decision on rotation (player-facing vs world-aligned).
+- Story graduates to Milestone 2/3 with acceptance criteria.
+- Any insight on prompt-token cost vs structural fidelity logged in `overseer-discoveries.md`.
+
+---
+
+### Spike 3.12: Decouple Surroundings Scanner from Player Dependency (refactor, 2026-05-28)
+
+Status: Backlog. Captured during the camera-view build.
+
+Context: the current `SurroundingsTool` (BFS paint-fill + camera-view raycast) reads the caller's position and rotation from `playerEntity → TransformComponent`. That hardwires "player" into a tool whose underlying capability (sense the voxels around a point in space) is useful for many other entities — NPCs perceiving their environment, animals deciding where to flee, in-world cameras or telescopes broadcasting a view, scripted "satellite passes" with no actor at all.
+
+Goal: extract the scanner so the LLM tool wraps it for player-context callers, but the same engine is reusable from NPC AI, scripted systems, or future tools.
+
+#### Proposed shape
+
+```java
+public final class SurroundingsScanner {
+    public Result scan(@Nonnull World world,
+                       @Nonnull Origin origin,        // position + rotation, caller-supplied
+                       @Nonnull ScanOptions opts);    // radius, cameraDistance, cameraGrid, etc.
+}
+```
+
+- `Origin` is a record `{ Vector3d position, Rotation3f rotation }` — no entity ref, no `Player`-specific anything.
+- `ScanOptions` is a record with sensible defaults (radius=12, camera=9×5, distance=16, FOV=90°).
+- `Result` is the existing `SonarResults`.
+
+#### Default fallback for callers without natural orientation
+
+Some callers (a "satellite pass" tool, a scripted overhead view, a top-down preview) don't have an inherent orientation. The scanner accepts `null` for rotation and falls back to a documented default: **face north (yaw=0), level pitch=0, no roll**. Callers wanting different defaults supply them explicitly.
+
+#### Refactor steps when picked up
+
+1. Lift `buildCameraView` + `marchRay` + the BFS loop out of `SurroundingsTool` into `SurroundingsScanner`. They become pure functions of `(World, Origin, ScanOptions)`.
+2. `SurroundingsTool` becomes a thin wrapper: reads player Transform, builds `Origin`, calls scanner, returns its JSON.
+3. Future callers (NPCs, telescopes, scripted observers) build their own `Origin` and call the scanner directly — no LLM, no command surface, no player dependency.
+
+#### Open questions
+
+- Where does `SurroundingsScanner` live? `tools/surroundings/` (scoped to the LLM tool), or a more shared package? Probably the latter once non-tool callers exist.
+- Should `Result.toJson()` stay on the result, or move to the tool wrapper? (Tool wrapper owns the LLM-shape contract; scanner-level callers might want the raw record.)
+- Naming: `SurroundingsScanner` vs `EnvironmentScanner` vs `VoxelScanner`. The scanner does more than voxels (camera view ≠ voxel scan), so the broader name might fit better.
+
+#### Done-when
+
+- A non-Overseer caller (test harness, NPC AI prototype, anything) can produce a `SonarResults` without invoking the tool registry or LLM pipeline.
+- The Overseer tool keeps its current behavior with the same JSON output.
+- Default-orientation behavior (north-facing) is documented and tested.
+
+---
+
 ## Design Decisions
 
 ### Context Providers V1

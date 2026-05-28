@@ -17,6 +17,7 @@ public interface ConfigFileSource {
         @Override public Long getLong(String dottedKey) { return null; }
         @Override public Map<String, Boolean> contextOverrides() { return Map.of(); }
         @Override public Map<String, Boolean> toolOverrides() { return Map.of(); }
+        @Override public java.util.List<String> getStringList(String dottedKey) { return java.util.List.of(); }
     };
 
     /**
@@ -38,4 +39,13 @@ public interface ConfigFileSource {
     /** Flat map of all configured {@code tool.<name>.enabled} entries, by tool name. */
     @Nonnull
     Map<String, Boolean> toolOverrides();
+
+    /**
+     * Read a string-list value by dotted key, e.g. {@code "exec.allowlist"} returning the
+     * JSON array under that key. Returns an empty list when the key is absent or the value
+     * isn't a list. Used for the console-command allowlist; intentionally permissive so a
+     * missing key never throws.
+     */
+    @Nonnull
+    java.util.List<String> getStringList(@Nonnull String dottedKey);
 }

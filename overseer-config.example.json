@@ -14,6 +14,16 @@
   "tool": {
     "search_npc":         { "enabled": false },
     "npc_details":        { "enabled": false },
-    "query_surroundings": { "enabled": false }
+    "query_surroundings": { "enabled": false },
+    "prospect_blocks":    { "enabled": false },
+    "place_blocks":       { "enabled": false },
+    "list_commands":      { "enabled": false },
+    "exec_command":       { "enabled": false },
+    "read_server_log":    { "enabled": false }
+  },
+  "exec": {
+    "_note": "Head-words the exec_command tool will REFUSE. Empty list = default-allow (LLM can run anything the calling player's permissions allow). _suggested_denylist below is the recommended starter for tighter envs — paste into denylist to enable.",
+    "_suggested_denylist": ["op", "deop", "stop", "kick", "ban", "unban", "save-stop"],
+    "denylist": []
   }
 }

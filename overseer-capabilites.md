@@ -1,0 +1,193 @@
+# Overseer Capabilities
+
+## Purpose
+
+This is the yes/no inventory of capabilities this project needs or already has.
+
+Write capabilities from the player or operator perspective: what the Overseer can visibly do for a player or the server. Be concrete: name the specific surface (chat, `/os ui` page), the tool, the command, or the observable outcome. Internal concepts such as pipeline stages, threading model, prompt builders, registries, and codecs belong in `overseer-sprint-board.md` and `overseer-discoveries.md` unless the capability is specifically about exposing that concept to a player or operator.
+
+Capability titles should carry most of the meaning. Keep body text short and descriptive. Detailed work notes, status updates, sprint history, SDK lessons, and UI gotchas belong in `overseer-sprint-board.md`, `overseer-discoveries.md`, `customui-learnings.md`, or `ui-basics.md`.
+
+If a capability is not confirmed as implemented, keep it in `Needed Capabilities`. When it is confirmed, move it to `Implemented Capabilities` with a brief note about what exists or where it lives.
+
+## Capability Guardrail
+
+Any tool that writes to the world (place blocks, run commands, modify state) must be **default-deny** in the tool registry and audit-logged on every call. Tools that read player-sensitive state (position, inventory, chat history) must not exfiltrate that data to a remote LLM without operator opt-in.
+
+Do not write broad capability names such as "the Overseer can interact with the world" when the real capability is "the Overseer can place a `Rock_Stone` wall via `place_blocks`." Name the specific tool, command, surface, or observable outcome.
+
+## Needed Capabilities
+
+### [ ] Overseer Resolves Specific Entity Kinds Near The Player
+
+`query_surroundings` currently returns `kind="Entity"` for non-player entities. Candles, torches, signs, NPC roles, and item drops should each resolve to a specific kind string so the LLM can answer "what's that thing in front of me?" precisely.
+
+### [ ] Overseer Reads Console Command Output Back Into The Reply
+
+`exec_command` currently returns `{ok: true}` with no visibility into what the dispatched command actually said. A `BufferedCommandSender`-style wrap should capture the command's chat output and include it in the tool's JSON response so the LLM can read `/time query` results, `/synth list` output, etc.
+
+### [ ] Overseer Reads The Player's Head Pitch For The Camera View
+
+`query_surroundings` logs `pitch=0` even when the player is clearly looking down. The camera-view raycast should use the player's actual look pitch, not just body yaw. Likely a separate head-rotation component on the player entity.
+
+### [ ] Overseer Remembers Per-Player Conversation Context Across Turns
+
+A `/os` conversation today is single-turn. The player asking a follow-up gets no history. A per-player ring buffer of recent prompts and replies, persisted at `<save>/mods/synthoverseer/conversations/<player-uuid>.json`, would let the LLM see what the player asked five minutes ago.
+
+### [ ] Overseer Streams LLM Replies As They Arrive
+
+Replies today appear all at once after the full pipeline resolves. Streaming token-by-token to the chat or `/os ui` panel would feel responsive on slow models and let the player interrupt mid-reply.
+
+### [ ] Overseer Can Place A Prefab From The Built-In Catalog
+
+A `place_prefab({prefab_id, rotation})` tool would let the LLM materialize a built-in prefab (`PrefabStore.getServerPrefab(...)`) at the player's location. Default-deny, allowlist of prefab paths in config, OP-gated, audit-logged. See Spike 3.9 in the sprint board.
+
+### [ ] Overseer Can Save A Region As A Prefab
+
+A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
+
+### [ ] Overseer Can Warp The Player To Coordinates Or A Named Point
+
+A `warp_player({x, y, z})` or `warp_player({named_point})` tool would let the Overseer respond to "take me to my house" by dispatching `/tp` or equivalent.
+
+### [ ] Overseer Can Give The Player A Specific Item
+
+A `give_item({item_id, count})` tool, OP-gated, audit-logged. The LLM would use this for "I need a torch" → places `Tool_Torch_Crude` in the player's inventory.
+
+### [ ] Overseer Has Per-Player Rate Limiting
+
+Today any player can spam `/os` and rack up OpenRouter cost. Per-player N-calls-per-minute limit with a configurable cap, defaulting to something sensible like 10/min.
+
+### [ ] Startup Logs The Health Of The Configured LLM Connection
+
+At plugin setup, ping the configured `base-url` (lightweight HEAD or short prompt) and log `ok` / `failed: <reason>`. Operator immediately knows whether the LLM endpoint is reachable without typing `/os hello` to find out.
+
+### [ ] README Documents Every Config Key The Plugin Reads
+
+The mod's README should enumerate the full set of `overseer.*` properties, env vars, and JSON keys with a one-line description and default. New tools / context providers should add a config entry to the README in the same change.
+
+### [ ] Surroundings Scanner Is Reusable By Non-LLM Callers
+
+The voxel scanner inside `query_surroundings` is hardwired to a `PlayerRef` for origin and rotation. An NPC, scripted observer, or telescope mount has no way to use the same sensor without going through the LLM pipeline. Extract a `SurroundingsScanner` that takes `{origin, rotation}` and reuse from the tool. See Spike 3.12.
+
+### [ ] RCON Caller Can Act As A Specific In-Game Player
+
+SynthRCON's `BufferedCommandSender` is synthetic — `playerEntity()` is null, so tools requiring a `PlayerRef` refuse. A `--as-player <uuid>` flag (or equivalent header) that wraps a real `PlayerRef` for the dispatch would let RCON drive every tool, not just the player-context-free subset.
+
+### [ ] `/os ui` Restores History When Reopened
+
+Closing and reopening the `/os ui` page wipes its chat history. A static `Map<UUID, PageState>` keyed by player UUID would let the page restore on reopen, matching the pattern seen in `_references/sample-mods/HyCitizens` (`SkinCustomizerUI`).
+
+### [ ] `/os ui` Appends New Messages Without Full Rebuild
+
+The page currently calls `rebuild()` for every new message. Appending a single bubble via `cmd.appendInline("#MessageList", row)` + `sendUpdate(cmd)` would eliminate the flicker on each reply.
+
+### [ ] Item Icons And Tooltips Render Inside `/os ui` Chat Bubbles
+
+`Message.raw` chat (the `/os` chat surface) is text-only by SDK contract — no inline icons or tooltips possible there. But `/os ui` is a `CustomUIPage` that CAN render `ItemGridSlot` elements inline. Resolve item ids the LLM emits into icon glyphs inside the bubble. See Spike 3.10.
+
+### [ ] Always-On Overseer Launcher On Screen
+
+A clickable button visible during gameplay that opens `/os ui` with one press. The SDK forbids this in the stock surface (HUDs can't take events, Pages are modal). Requires either HyUI (community lib) or a workaround like a world-anchored entity that opens the page on F-interact. Tracked as Spike 3.11.
+
+## Implemented Capabilities
+
+### [X] Player Types `/os <prompt>` And Gets An LLM Reply In Chat
+
+The `/os` command sends the player's prompt to the configured LLM, the reply streams back via `[overseer] ...` chat messages, and tool calls happen transparently. See `OsCommand` and `PromptPipeline`.
+
+### [X] Player Opens `/os ui` For A Modal Chat Panel
+
+A right-docked drawer page with a scrolling message list, prompt field, Send button, and Close button. Bubbles are coloured by role (user / assistant / system). See `OverseerPromptPage`.
+
+### [X] Operator Configures The LLM Endpoint Via JSON, Env, Or Properties
+
+`overseer-config.json` ships in `<save>/mods/synthoverseer/`. System properties and env vars (`OVERSEER_LLM_BASE_URL`, `OVERSEER_LLM_MODEL`, `OVERSEER_LLM_API_KEY`, etc.) override file values. Stub-mode fallback when config is incomplete.
+
+### [X] Operator Sees Current LLM Status With `/os status`
+
+Prints the active mode (live/stub), base URL, model, masked API key state, timeout, and any context-provider overrides. Read-only diagnostic.
+
+### [X] Overseer Tool: Searches The NPC Catalog By Name
+
+`search_npc({query})` returns up to 10 matching NPC ids from the live `AllNPCsLoadedEvent` registry. Mod-aware — picks up NPCs registered by other plugins.
+
+### [X] Overseer Tool: Returns Stats For A Specific NPC
+
+`npc_details({id})` reads the role JSON on-demand for the requested NPC and returns max HP, attitude, role category, parent template, drops, and appearance.
+
+### [X] Overseer Tool: Returns A Sonar Map Of The Open Space Around The Player
+
+`query_surroundings({radius?, camera_distance?})` runs a BFS paint-fill through air voxels and reports the solid boundary the crawlers stop at. Notable boundary blocks (ore, wood-trunk, chest, bench, door, plant, fluid) include their full id. Includes a camera-view ray grid (lidar) of what the player is looking at, plus nearby entities.
+
+### [X] Overseer Tool: Finds Buried Notable Blocks In A Cube Around The Player
+
+`prospect_blocks({radius?, categories?})` exhaustively scans every voxel in a cube and returns only the notable categories (ore, wood-trunk, chest, etc.) with position lists. Complement to sonar — finds copper behind walls, chests in side rooms, etc.
+
+### [X] Overseer Tool: Places A Block, Row, Column, Or Wall In Front Of The Player
+
+`place_blocks({block, shape, dx?, dy?, dz?, length?, width?, height?, axis?})` overwrites blocks at the requested positions. Block ids validated against `BlockType.fromString`. Offsets clamped to ±16, total placement capped at 64 per call. Audit-logged.
+
+### [X] Overseer Tool: Lists The Console Commands The Calling Player Can Run
+
+`list_commands({filter?, limit?})` walks `CommandManager.get().getCommandRegistration()` and returns name + usage for every command the calling player's permissions allow. Substring filter optional.
+
+### [X] Overseer Tool: Executes A Console Command As The Calling Player
+
+`exec_command({command})` dispatches the command through `CommandManager.handleCommand(sender, line)` where the sender is the calling `PlayerRef`. Hytale's own per-command permissions apply, plus a config-driven head-word denylist for extra refusal control. Audit-logged.
+
+### [X] Overseer Tool: Reads Recent Server Log Lines
+
+`read_server_log({mode, max_lines?, filter?, since_minutes?})` returns recent entries from the current `<save>/Logs/*.log` file. `tail` and `grep` modes. Bearer tokens, JWTs, API keys, and UUIDs redacted before the LLM sees them.
+
+### [X] LLM Pipeline Loops Multiple Tool Calls Per Question
+
+The pipeline runs up to `MAX_TOOL_ROUNDS=7` rounds of tool calls in one `/os` turn, feeding each tool's result back to the model and letting it decide whether to call more tools or summarize.
+
+### [X] LLM Pipeline Deduplicates Repeated Tool Calls
+
+Identical `(name, args)` invocations within one turn are replayed from a cache with a "don't repeat" note. Stops the model from thrashing on slight argument variants.
+
+### [X] LLM Pipeline Forces A Text Answer When The Tool Budget Is Reached
+
+On `MAX_TOOL_ROUNDS` exhaustion, the final shot is sent with `tools[]` stripped so the model can only respond with prose summarising what it has.
+
+### [X] LLM Pipeline Retries Empty-Envelope Responses
+
+When OpenRouter / upstream returns HTTP 200 with an empty `choices[0].message`, the client retries once with backoff. Recovers silently from a known transient upstream failure mode.
+
+### [X] LLM Pipeline Reports Live Progress During Tool-Heavy Calls
+
+A `ProgressListener` per round drives chat updates (`/os` surface) and status-text updates (`/os ui` surface). Also acts as a server→client keepalive during long calls to prevent QUIC loopback-stall disconnects.
+
+### [X] LLM Pipeline Surfaces A Phase Watchdog In The Log
+
+While a call is active, a daemon thread logs `[pipeline #N] alive: phase=…, elapsed=…ms` every 5 seconds. Pinpoints the stuck step on real hangs.
+
+### [X] Overseer Shows Clean Error Messages To The Player
+
+`LlmClientException.userMessage()` collapses upstream errors into a one-line player-facing string. Full diagnostic stays in the server log for audit.
+
+### [X] Overseer Loads Hytale Lore Into Every Prompt
+
+The `HytaleLoreProvider` context provider injects a condensed primer (progression order, material chain, naming conventions, translation rules) into every system prompt so the model speaks player-language and respects real game progression.
+
+### [X] Overseer Loads The Calling Player's Identity And Position Into Every Prompt
+
+The `PlayerInfoProvider` context provider injects the player's username, world name, and position when a player is the caller. Skipped cleanly for RCON / console invocations.
+
+### [X] Overseer Substitutes Hytale Ids With Display Names In Replies
+
+`LabelResolver` post-processes every LLM response, substituting `Tool_Hatchet_Crude` → "Crude Hatchet", `Skeleton_Burnt_Praetorian` → "Burnt Skeleton Praetorian", etc. Covers items + NPC roles (4254 entries).
+
+### [X] Tool Registry Is Default-Deny
+
+Every tool registers itself with `enabled = false` as the default. Operators opt in per-tool via `overseer.tool.<name>.enabled=true` or the matching JSON key.
+
+### [X] Console Command Allowlist Is Default-Allow With Head-Word Deny
+
+`exec_command` runs any command the calling player's permissions allow. Operators add catastrophic-on-hallucination commands (`op`, `stop`, `kick`, etc.) to `overseer.exec.denylist` to refuse them at the tool level.
+
+### [X] `/os ui` Cleans Up When Dismissed
+
+`onDismiss` overrides the documented cleanup hook, sets a `disposed` flag so pending pipeline callbacks short-circuit instead of trying to `rebuild()` a closed page, and clears in-memory state for prompt GC.

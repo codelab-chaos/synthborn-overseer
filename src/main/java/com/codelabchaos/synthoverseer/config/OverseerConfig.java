@@ -29,6 +29,8 @@ public final class OverseerConfig {
     public static final String PROP_TIMEOUT_MS = "overseer.llm.timeout-ms";
     public static final String PROP_CONTEXT_PREFIX = "overseer.context.";
     public static final String PROP_CONTEXT_SUFFIX = ".enabled";
+    public static final String PROP_TOOL_PREFIX = "overseer.tool.";
+    public static final String PROP_TOOL_SUFFIX = ".enabled";
 
     public static final String ENV_BASE_URL = "OVERSEER_LLM_BASE_URL";
     public static final String ENV_API_KEY = "OVERSEER_LLM_API_KEY";
@@ -40,14 +42,17 @@ public final class OverseerConfig {
     private final String model;
     private final long timeoutMs;
     private final Map<String, Boolean> contextOverrides;
+    private final Map<String, Boolean> toolOverrides;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
-                           Map<String, Boolean> contextOverrides) {
+                           Map<String, Boolean> contextOverrides,
+                           Map<String, Boolean> toolOverrides) {
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
         this.model = model;
         this.timeoutMs = timeoutMs;
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
+        this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
     }
 
     /** Load configuration from the live JVM (system properties + env vars only). */
@@ -78,7 +83,19 @@ public final class OverseerConfig {
             overrides.put(providerName, parseBoolean(entry.getValue()));
         }
 
-        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, overrides);
+        Map<String, Boolean> toolOverrides = new HashMap<>();
+        toolOverrides.putAll(file.toolOverrides());
+        for (var entry : reader.propertiesWithPrefix(PROP_TOOL_PREFIX).entrySet()) {
+            String key = entry.getKey();
+            if (!key.endsWith(PROP_TOOL_SUFFIX)) continue;
+            String toolName = key.substring(
+                    PROP_TOOL_PREFIX.length(),
+                    key.length() - PROP_TOOL_SUFFIX.length());
+            if (toolName.isEmpty()) continue;
+            toolOverrides.put(toolName, parseBoolean(entry.getValue()));
+        }
+
+        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, overrides, toolOverrides);
     }
 
     /** Backwards-compatible overload; equivalent to {@code load(reader, ConfigFileSource.EMPTY)}. */
@@ -97,6 +114,9 @@ public final class OverseerConfig {
     /** Provider-name → explicit-toggle map. Absent means "use the provider's own default". */
     public Map<String, Boolean> contextOverrides() { return contextOverrides; }
 
+    /** Tool-name → explicit-toggle map. Absent means "use the tool's own default" (typically false). */
+    public Map<String, Boolean> toolOverrides() { return toolOverrides; }
+
     /**
      * Whether the LLM client should fall back to the stub. Stub-mode applies whenever the
      * caller hasn't supplied both a base URL and a model — without those two, we have no
@@ -109,6 +129,15 @@ public final class OverseerConfig {
     /** Lookup helper for {@code ContextProvider.enabled(config)}. */
     public boolean isContextProviderEnabled(String providerName, boolean defaultValue) {
         return contextOverrides.getOrDefault(providerName, defaultValue);
+    }
+
+    /**
+     * Lookup helper for {@code Tool.enabled(config)}. Default-deny: tools are off unless
+     * explicitly enabled by config. Pass {@code false} for {@code defaultValue} from tool
+     * implementations to honor that contract.
+     */
+    public boolean isToolEnabled(String toolName, boolean defaultValue) {
+        return toolOverrides.getOrDefault(toolName, defaultValue);
     }
 
     private static String firstNonBlank(PropertyReader r, ConfigFileSource file,

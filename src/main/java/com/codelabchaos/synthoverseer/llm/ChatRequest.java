@@ -7,14 +7,21 @@ import java.util.Objects;
 
 /**
  * OpenAI-compatible chat completion request, narrowed to the fields SynthOverseer cares
- * about in v0. {@code temperature} and {@code maxTokens} are nullable — leave them unset
- * and the upstream provider applies its own defaults.
+ * about. {@code temperature} and {@code maxTokens} are nullable — leave them unset and the
+ * upstream provider applies its own defaults.
+ *
+ * <p>{@code toolsJson}, if non-null, is the literal JSON array we inject into the request's
+ * {@code tools} field (built by {@link com.codelabchaos.synthoverseer.tools.ToolRegistry#toolsJsonForRequest}).
+ * Passing {@code null} or {@code "[]"} omits the field entirely so providers that don't
+ * support tool-calls still work.
  */
 public record ChatRequest(
         @Nonnull String model,
         @Nonnull List<ChatMessage> messages,
         @Nullable Double temperature,
-        @Nullable Integer maxTokens) {
+        @Nullable Integer maxTokens,
+        @Nullable String toolsJson) {
+
     public ChatRequest {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(messages, "messages");
@@ -33,13 +40,27 @@ public record ChatRequest(
         }
     }
 
-    /** Common single-turn shape: one system prompt followed by one user prompt. */
+    /** Backwards-compatible four-arg constructor: no tools advertised. */
+    public ChatRequest(@Nonnull String model,
+                       @Nonnull List<ChatMessage> messages,
+                       @Nullable Double temperature,
+                       @Nullable Integer maxTokens) {
+        this(model, messages, temperature, maxTokens, null);
+    }
+
+    /** Common single-turn shape: one system prompt followed by one user prompt. No tools. */
     @Nonnull
     public static ChatRequest singleTurn(@Nonnull String model,
                                          @Nonnull String systemPrompt,
                                          @Nonnull String userPrompt) {
         return new ChatRequest(model,
                 List.of(ChatMessage.system(systemPrompt), ChatMessage.user(userPrompt)),
-                null, null);
+                null, null, null);
+    }
+
+    /** Return a copy of this request with a different message list (same other fields). */
+    @Nonnull
+    public ChatRequest withMessages(@Nonnull List<ChatMessage> newMessages) {
+        return new ChatRequest(model, newMessages, temperature, maxTokens, toolsJson);
     }
 }

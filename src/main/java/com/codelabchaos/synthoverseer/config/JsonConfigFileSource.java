@@ -90,12 +90,28 @@ public final class JsonConfigFileSource implements ConfigFileSource {
     @Override
     @Nonnull
     public Map<String, Boolean> contextOverrides() {
-        Object node = root.get("context");
-        if (!(node instanceof Map<?, ?> contextMap)) return Map.of();
+        return enabledMap("context");
+    }
+
+    @Override
+    @Nonnull
+    public Map<String, Boolean> toolOverrides() {
+        return enabledMap("tool");
+    }
+
+    /**
+     * Shared shape: a top-level object whose entries are {@code name → { "enabled": bool }}
+     * (or {@code name → bool} as a shortcut). Used for both {@code "context"} and
+     * {@code "tool"} subtrees so the file schema stays uniform.
+     */
+    @Nonnull
+    private Map<String, Boolean> enabledMap(@Nonnull String topLevelKey) {
+        Object node = root.get(topLevelKey);
+        if (!(node instanceof Map<?, ?> subtree)) return Map.of();
 
         Map<String, Boolean> out = new HashMap<>();
-        for (Map.Entry<?, ?> entry : contextMap.entrySet()) {
-            if (!(entry.getKey() instanceof String providerName) || providerName.isBlank()) continue;
+        for (Map.Entry<?, ?> entry : subtree.entrySet()) {
+            if (!(entry.getKey() instanceof String name) || name.isBlank()) continue;
             Object valueNode = entry.getValue();
             Boolean enabled = null;
             if (valueNode instanceof Map<?, ?> sub) {
@@ -105,7 +121,7 @@ public final class JsonConfigFileSource implements ConfigFileSource {
             } else if (valueNode instanceof Boolean b) {
                 enabled = b;
             }
-            if (enabled != null) out.put(providerName, enabled);
+            if (enabled != null) out.put(name, enabled);
         }
         return Map.copyOf(out);
     }

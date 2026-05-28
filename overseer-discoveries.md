@@ -228,3 +228,14 @@ The credentials get encrypted into the new save's data directory and persist acr
 So the plugin binds where the file says, and our CLI tools (which also read `dev-server.json`) target the same place. Single source of truth per save.
 
 **Prevention**: any new plugin that binds a network port from its own configuration needs the same pattern — read from the save's `dev-server.json` if we want one config to drive both the plugin and the dev tooling. Document the property name (`synthrcon.port`, etc.) in `dev-server.json` schema.
+
+
+## Hytale prefab `name` rejects `"Air"` — prefabs are block-only by convention
+
+**Symptom**: a `.prefab.json` we wrote that included `{"x":0,"y":0,"z":0,"name":"Air"}` entries (intended as "clear this voxel before pasting") was rejected on load. Hytale's prefab loader does not accept `"Air"` as a valid block-id `name`.
+
+**Root cause**: the shipped asset convention is that prefab files only enumerate non-air blocks; air is implicit (absence of an entry at that coord). Inspecting any built-in prefab under `_Assets/Server/Prefabs/` confirms this — none contain `"Air"` rows. The `name` field is validated against the block registry, and `Air` isn't a placeable block from that perspective; it's a sentinel.
+
+**Resolution**: prefabs we author stay block-only. Any "clear this volume before pasting" intent moves into out-of-band catalog metadata on the sidecar (e.g. a `clear_volume: {min:[…],max:[…]}` or `interior_clear: true` flag on the catalog entry next to `prefab_path`). The materializer applies the clear at paste time via separate `place_blocks(Air, …)` calls, then `PrefabStore` pastes the pure-block prefab on top.
+
+**Prevention**: `SpecCompiler` and any future tool that writes `.prefab.json` should filter `name == "Air"` entries from the block list before serialising. Validation pass: assert no Air entries before `PrefabStore.saveServerPrefab(...)`.

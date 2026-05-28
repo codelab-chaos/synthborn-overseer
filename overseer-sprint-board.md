@@ -20,18 +20,33 @@ Use `overseer-discoveries.md` only for reusable Hytale SDK/modding lessons: SDK 
 
 ## Current Focus
 
-Current sprint focus: **Milestone 2: Context-Aware /os**
+Current sprint focus: **Milestone 4: Overseer The Creator** (priority 0).
 
-M0 (Plugin Foundation) and M1 (v0 /os In-Game) are closed — `/os <prompt>` and `/os status` are live-verified, talking to OpenRouter's `deepseek/deepseek-v4-flash`, replying in chat. But the LLM has no idea who the player is or what the world looks like, so its answers are generic.
+M0–M2 closed; the read-side context layer, tool registry, sonar/lidar/prospect scans, console-command access, log read, and the write-side `place_blocks` primitive are all live. The Overseer can read the world and dispatch commands fluently.
 
-M2 adds two pieces in order:
+**M4 is the active vision** — see `overseer-the-creator.md` for the full plan. The Overseer designs buildings to a player-specified style, materializes them, accepts feedback, iterates, saves them as native Hytale prefabs, and eventually composes villages. The architectural commitments are locked in (see `overseer-the-creator.md` for full reasoning):
 
-1. **Context providers** — small, modular, toggleable readers that inject `[player-location]`, `[player-inventory]`, `[world-time]` etc. into every prompt. Bakes situational awareness into the LLM's input with zero round-trips.
-2. **Tool calls** — the LLM can request a query or world action mid-response (OpenAI tool-call schema). Read-only first (`tool:query-surroundings`), then a single write tool (`tool:place-block`) to prove the safety/allowlist pattern.
+- **LLM authors a typed `BuildingSpec`, never block coordinates.** Plugin compiles spec → blocks deterministically.
+- **Hytale's native `.prefab.json` format is the storage layer.** No custom serialisation; `/prefab paste` and `/editprefab` work on our outputs.
+- **Style is LLM-interpreted, not pre-authored.** "Victorian", "Tudor", "Brutalist" — the LLM's training does the aesthetic work; we constrain it to real placeable blocks bucketed by structural role.
+- **Iteration via patches, not full rewrites.** The current spec lives in conversation memory; the LLM emits diff ops.
+- **Same pattern repeats at village scope** — `VillagePlan` authored by the LLM, compiled to placements by terrain-aware spatial solver.
 
-Acceptance for M2 exit: a player connected to the overseer-test server can ask `"where am I?"`, `"what monsters are nearby?"`, and `"place a torch in front of me"` and get correct, world-aware responses. Tool-call execution gated behind a default-deny allowlist; only the two named tools wired up.
+Build/deploy uses **`overseer-test/mods/`**. Server runs on **port 5550** (game) and **25577** (SynthRCON).
 
-Build/deploy uses **`overseer-test/mods/`** as the SynthOverseer dev save. Server runs on **port 5550** (game) and **25577** (SynthRCON, set via JVM property from `<save>/dev-server.json`).
+### Currently deferred while M4 ships
+
+Open items from earlier milestones we are *intentionally not blocking M4 on*. They stay in the board; they're not in the active sprint:
+
+- **1.4 Startup Health Check** — cosmetic, defer.
+- **1.6 README config surface** — docs polish, defer.
+- **2.4 WorldStateProvider** (time + biome + weather) — useful, not blocking the Creator loop.
+- **2.5 JourneyLogProvider** — would help conversation memory, but M4's spec-iteration loop has its own per-player current_spec state that covers the immediate use case.
+- **2.X.1 / 2.X.2 HyUI drawer-tab + Ability2 keybind** — UX polish for `/os` invocation; the existing `/os` and `/os ui` are enough to validate the Creator loop.
+- **Spike 3.10 Item icons in chat** — pure presentation polish, no Creator dependency.
+- **Spike 3.13 (informally raised) RCON sender masquerade** — would let headless RCON drive Creator tools, but the in-game `/os` loop is the primary path to validate first.
+
+We'll re-open these after M4's first vertical slice (Phase 1–4 of `overseer-the-creator.md`) lands.
 
 ## Work Queue
 
@@ -810,6 +825,281 @@ Some callers (a "satellite pass" tool, a scripted overhead view, a top-down prev
 - A non-Overseer caller (test harness, NPC AI prototype, anything) can produce a `SonarResults` without invoking the tool registry or LLM pipeline.
 - The Overseer tool keeps its current behavior with the same JSON output.
 - Default-orientation behavior (north-facing) is documented and tested.
+
+---
+
+## Milestone 4: Overseer The Creator (Priority 0)
+
+**Vision document**: `overseer-the-creator.md`. Every story below traces to a phase in that doc.
+
+**Goal**: end-to-end loop where the player asks for a building in a style, the Overseer designs it as a structured spec, materializes it as real blocks, accepts conversational feedback to iterate, and (in later epics) saves it to a catalog and composes villages.
+
+**Vertical-slice acceptance** (Epics A–B done): a player in overseer-test can say `/os build me a small Tudor shed here`, the LLM emits a BuildingSpec the player can preview in chat, says "make it taller and add a window", and the Overseer applies the patch and rebuilds. No villages yet, no save yet — just the loop.
+
+### Epic A: Building Layer Foundations
+
+The minimum to get the design-and-place loop working at all. Schema first, compiler second, tools third — that order matters because schema churn while tools exist is expensive.
+
+#### Story 4.1: BuildingSpec v1 JSON Schema
+
+Status: Open. Highest leverage of all M4 work — every other story depends on this contract.
+
+Author the canonical JSON Schema for the LLM's intent format at `mods/SynthOverseer/specs/building-spec.v1.json`. Required-fields strict; enums for shapes, openings, axes; integer bounds for footprint and height; `style: {label, description, vibe_tags}` block for the LLM's interpretation.
+
+Acceptance:
+
+- The schema file validates a hand-authored sample spec.
+- The schema file rejects (with clear error path) a sample with: missing `walls.primary`, footprint > hard cap, unknown opening type, non-string `style.label`.
+- Schema is loaded into the tool layer so OpenAI tool-call args use it directly — the LLM cannot emit invalid structure.
+
+Implementation notes:
+
+- Keep v1 small: rectangular footprint, flat or single-pitch roof, ≤ 2 doors, ≤ 4 windows. Resist scope creep — variants come in later versions.
+- Capture the schema version (`"$id": "...v1"`) so future iterations can migrate cleanly.
+- The `style` block is free-text in `label` / `description` (LLM interpretation), enum-bounded in `vibe_tags` (we curate ~30 tags initially).
+
+#### Story 4.2: Block Role Catalog (Hand-Seeded)
+
+Status: Open. Unblocks the LLM's palette-selection without us authoring "Victorian.json".
+
+Hand-write `<save>/mods/synthoverseer/block_roles.json` with ~5-10 blocks per structural role: `wall_blocks`, `floor_blocks`, `roof_blocks`, `door_blocks`, `window_blocks`, `decorative_blocks`. Seed values from blocks we've already validated work in `place_blocks`.
+
+Acceptance:
+
+- File is shipped with the plugin (or written on first boot if absent).
+- New tool `list_block_roles({role?})` returns the relevant bucket; default-deny in tool registry like every other tool.
+- LLM, given a "wall block for a Tudor shed" prompt, picks something plausible from the wall_blocks bucket and avoids picking from other buckets.
+
+Implementation notes:
+
+- This is intentionally a hand list, not a harvest from `BlockType.getAssetMap()`. The harvester is Story 4.10 (Epic C); for the v1 loop, 20-30 hand-chosen blocks is enough to test interesting things.
+- Per-role lists, lowercase role keys, strings only. No metadata in v1.
+
+#### Story 4.3: SpecCompiler — BuildingSpec → Block List
+
+Status: Open. The deterministic heart of the system.
+
+Implement `SpecCompiler.toBlocks(BuildingSpec, originX, originY, originZ) → List<BlockPlacement>` that converts a validated spec into the exact block list to place. Pure code, no LLM in the loop.
+
+Acceptance:
+
+- A 5×4×4 BuildingSpec with `Wood_Plank_Oak` walls, `Rock_Stone` floor, flat `Wood_Plank_Oak` roof, one south door, one east window compiles to ~90 distinct block placements with no overlaps and no floating blocks.
+- Compile output is deterministic — same spec + origin = same list every time.
+- Sanity-check pass: every placement's block id resolves via `BlockType.fromString`; out-of-bounds blocks (y > 255) are clamped or rejected.
+- 5+ unit tests covering: rectangle vs square footprint, single door, multiple openings, max-size, min-size.
+
+Implementation notes:
+
+- v1 supports rectangular footprint, flat OR single-pitch roof, openings on the 4 cardinal walls.
+- Walls always 1 thick; floor 1 layer; roof 1 layer (flat) or 1-pitch-block per row (gabled). Multi-thick walls come later.
+- The renderer produces a `List<BlockPlacement>` not direct `place_blocks` calls; this lets us batch placements, run sanity checks, and add undo support before any block hits the world.
+
+#### Story 4.4: Prefab Persistence via PrefabStore (Read + Write)
+
+Status: Open. Bridges our block-placement output to Hytale's native format.
+
+Wrap `PrefabStore.saveServerPrefab(name, BlockSelection, overwrite)` and `PrefabStore.getServerPrefab(name)` behind small helpers. The helpers translate between our `List<BlockPlacement>` and Hytale's `BlockSelection`, and handle the rotation/anchor math.
+
+Acceptance:
+
+- `PrefabHelper.save(name, blocks, origin)` writes a `.prefab.json` under `<save>/Prefabs/synthoverseer/` that `/prefab list` shows and `/prefab paste <name>` places correctly.
+- `PrefabHelper.load(name)` returns a `BlockSelection` we can hand to `BlockSelection.place(...)` for re-instantiation.
+- Smoke test: `materialize a 3×3×3 cube → save as test_cube → /prefab paste test_cube 5 blocks east → confirm identical block layout`.
+
+Implementation notes:
+
+- No new file format; we lean entirely on Hytale's. The catalog sidecar comes in Story 4.8 (Epic C).
+- Read API needed by Story 4.6's `materialize_building` for the "place existing prefab" path; write API needed by Story 4.7's save path.
+
+#### Story 4.5: `propose_building` Tool — Spec Only, No Placement
+
+Status: Open. The LLM's first creator-tier tool. No world changes.
+
+`propose_building({intent, style_request, max_footprint, max_height})` returns a validated `BuildingSpec` (against the v1 schema) without placing any blocks. The LLM authors the spec; we validate; we return it for the player (and the LLM in conversation) to read.
+
+Acceptance:
+
+- LLM in overseer-test can take `/os propose a small Tudor shed for me` and produce a coherent BuildingSpec returned in chat.
+- Invalid LLM output (unknown block, invalid opening, footprint exceeded) returns a structured error the LLM can recover from.
+- A per-player `current_spec` stays in conversation memory (or `/os ui` page state) so subsequent revise / materialize calls reference it.
+
+Implementation notes:
+
+- Tool registered with default-deny; operator opts in.
+- The intent + style_request are LLM-facing free-text; max_footprint and max_height are integer caps to prevent runaway designs.
+- Use OpenAI's `response_format: {type: "json_schema", json_schema: ...}` if the LM Studio model supports it; otherwise lean on tool_choice schema enforcement.
+
+#### Story 4.6: `materialize_building` Tool — Render the Current Spec
+
+Status: Open. The first creator-tier tool that touches the world.
+
+`materialize_building({spec?, origin?, rotation?})` runs the SpecCompiler, validates output, and places blocks. Defaults: spec = current per-player spec, origin = player's position, rotation = facing the player. Always-overwrite (matches existing `place_blocks`).
+
+Acceptance:
+
+- `/os propose a Tudor shed` followed by `/os build it here` results in actual blocks in the world matching the spec.
+- Hard cap: 7×7×6, 200 blocks total. Spec validation rejects over-cap proposals before placement.
+- Audit log every materialise call: player UUID, spec id, origin, block count.
+- Undo handle stored for at least 5 minutes so the player can say "undo that."
+
+Implementation notes:
+
+- Reuses `place_blocks`'s safety constraints (offset clamping, hard caps) but runs as a batched compile-then-place rather than the shape-based one-call placement.
+- Undo: capture the prior block state for every cell about to be written before writing; store keyed by spec id + player.
+
+### Epic B: Iteration & Save
+
+Once the loop works at the spec-only and materialize level, conversational refinement is what makes the Overseer feel creative.
+
+#### Story 4.7: `revise_spec` Tool — Patch Operations
+
+Status: Open. The "make it taller, add a window" tool.
+
+`revise_spec({patches: [{op, path?, value?, ...}]})` applies a list of patch operations to the current per-player spec, re-validates, and returns the updated spec for review.
+
+Acceptance:
+
+- Operations supported in v1: `set` (path → value), `add_opening` (wall, type, offset), `remove_opening` (wall, offset), `swap_block_role` (role, new_id).
+- A revise that produces an invalid spec returns a structured error without mutating the current spec.
+- `/os make it taller and add a south window` triggers a `revise_spec` call with two patches; the spec is updated; player can `/os build it` again.
+
+Implementation notes:
+
+- Patches are deterministic and idempotent within a single call.
+- Conversation memory: track `current_spec` per player UUID with a TTL (say, 30 minutes since last revision).
+
+#### Story 4.8: `save_prefab` Tool + Catalog Sidecar Persistence
+
+Status: Open. Closes the loop — "save the one we just built."
+
+`save_prefab({name, tags?, comments?, rating?})` writes the current materialized prefab to `<save>/Prefabs/synthoverseer/<name>.prefab.json` (via Story 4.4's helper) AND appends a catalog entry to `<save>/mods/synthoverseer/prefab_catalog.json` carrying the original BuildingSpec, style block, footprint, blocks_used, tags, rating, and pointer to the .prefab.json.
+
+Acceptance:
+
+- `/os save this as starter_shack` after a materialise persists both files.
+- `list_prefabs` tool returns catalog entries (id, style.label, footprint, rating).
+- `rate_prefab({id, rating, comment})` mutates the catalog entry in place.
+- The original spec stored inline in the catalog lets future variants derive from intent without re-extracting from blocks.
+
+Implementation notes:
+
+- Catalog file = single JSON object with `{version: 1, prefabs: [...]}` array. Append-only; rating/comments mutate in place; ids are unique.
+- Style label/description are LLM-authored at materialize time and carried through; not re-derived.
+
+### Epic C: Catalog & Memory
+
+Once we have a few prefabs, the Overseer's "memory" through the catalog is what makes Phase 5 (catalog-primed generation) interesting.
+
+#### Story 4.9: Catalog-Primed Generation (Read-side of Memory)
+
+Status: Open.
+
+When the LLM gets a `propose_building` request, a pre-step searches the catalog for entries matching the style request (by `style.label`, by `style.description` substring, by `vibe_tags`, by rating ≥ N). Top matches are injected into the prompt as "here's what's worked before for this style."
+
+Acceptance:
+
+- `/os build me another Tudor shed` after a prior save proposes something visibly riffing on the saved Tudor (similar palette, footprint, opening pattern).
+- Catalog entries with rating ≤ 2 are filtered out so known-bad designs don't influence new generations.
+- Per-style match cap (e.g. top 3) to keep prompt tokens bounded.
+
+#### Story 4.10: Block Role Catalog Auto-Harvest
+
+Status: Open. Promotes the hand-seeded Story 4.2 list to a discovered one.
+
+Walk `BlockType.getAssetMap()` at plugin setup, classify each block by structural role (heuristic: name prefix + tags), and write the harvested catalog. Operator can override per-role with hand entries.
+
+Acceptance:
+
+- Plugin boot logs `[block-roles] harvested N wall blocks, M roof blocks, …` from the live registry.
+- Hand-curated overrides at `<save>/mods/synthoverseer/block_roles_overrides.json` are merged on top.
+- LLM gets the expanded palette in `list_block_roles` and starts producing visibly more varied designs.
+
+#### Story 4.11: Built-In Prefab Ingestion (One-Time Script)
+
+Status: Open. The "the Overseer wakes up already knowing thousands of designs" boot.
+
+`tools/overseer/ingest-builtin-prefabs.js` walks `_Assets/Server/Prefabs/`, for each `.prefab.json` derives bounding box / dominant materials / category path, has the Overseer LLM author a `style: {label, description, vibe_tags}` interpretation in batch mode, and writes a catalog entry tagged `source: "hytale_builtin"`.
+
+Acceptance:
+
+- Script run once produces a catalog with ~hundreds-to-thousands of read-only entries (we may filter to building-like categories rather than every cave formation).
+- Existing `list_prefabs` tool surfaces both user-saved and built-in entries; built-ins are marked `source: "hytale_builtin"` so the LLM can distinguish them.
+- Phase 5 generation gets to riff on real Hytale aesthetic from session zero.
+
+Implementation notes:
+
+- Filter to subdirectories that resemble buildings (skip cave formations, geysers) for the first pass. We can re-ingest other categories later if useful.
+- Style interpretation is LLM-authored; we accept some noise. Rating defaults to 3.
+
+### Epic D: Village Layer
+
+Once buildings work, the same authoring pattern scales up. The plugin's compiler does more spatial work; the LLM's intent vocabulary changes from openings to roles + relative positions.
+
+#### Story 4.12: VillagePlan v1 JSON Schema
+
+Status: Open.
+
+Author `mods/SynthOverseer/specs/village-plan.v1.json`. Required fields: `name`, `intent`, `style_theme: {label, description, vibe_tags}`, `anchor_position`, `approximate_radius`, `buildings: [{role, prefab_ref, near, facing, min_spacing}]`, `central_feature`, `paths`.
+
+Acceptance:
+
+- Same shape-of-test as Story 4.1: hand-authored sample validates; deliberately broken samples reject with clear error paths.
+
+#### Story 4.13: Terrain Pre-Scanner for Village Compiler
+
+Status: Open.
+
+A `TerrainScanner` runs sonar + per-column floor-height extraction over the village radius and emits structured features (buildable patches, avoid-zones, path corridors). Output is the input to the plot grid in Story 4.14. LLM sees only the summarized features, never raw voxels.
+
+Acceptance:
+
+- Given a player anchor and radius, scanner returns `{buildable_patches: [{cell, footprint}], avoid_zones: [...], path_corridors: [...]}` in < 200ms for radius 30.
+- Scanner reuses the existing `SurroundingsScanner` once Spike 3.12 (decouple-from-player) lands.
+
+#### Story 4.14: Plot Grid + Spatial Constraint Solver
+
+Status: Open.
+
+Subdivide the buildable area into a plot grid; resolve LLM-authored relative positions ("NE", "near central", "edge") to plot cells; nudge prefab placements to fit footprints; detect collisions; surface "doesn't fit" errors back to the LLM for revision.
+
+Acceptance:
+
+- A VillagePlan with 4 buildings + 1 central feature produces concrete `(prefab_id, world_origin, rotation)` placements with no overlap and all buildings on buildable patches.
+- If a building doesn't fit, the compiler returns a structured error naming the building, the fit failure, and the closest plot that would work. LLM revises.
+
+#### Story 4.15: Path Router
+
+Status: Open.
+
+Compute paths between building doors and the central feature using the path corridors from the terrain scanner. Emit a list of `place_blocks` calls for the path block from the VillagePlan's `paths` field.
+
+Acceptance:
+
+- Paths connect every building door to the central feature.
+- Paths avoid building footprints and avoid-zones from terrain scan.
+- Path block matches `paths.block` from the VillagePlan.
+
+#### Story 4.16: `propose_village` + `materialize_village` Tools
+
+Status: Open. The village analog of Stories 4.5 + 4.6.
+
+`propose_village({intent, style_request, building_count, anchor})` → VillagePlan.
+`materialize_village({plan?, anchor?})` → runs compiler + path router + per-prefab placement; audit-logged.
+
+Acceptance:
+
+- `/os build me a small Tudor hamlet here` produces 4–6 buildings in a coherent layout around a central feature.
+- Hard cap: 10 buildings per village in v1.
+- Per-village undo handle.
+
+### Out of v1 scope (deferred but tracked)
+
+These are explicitly NOT in M4 v1, but are sketched in `overseer-the-creator.md` for context:
+
+- `revise_village_plan` (Phase 7 polish — single-shot is enough to test the layer).
+- Symmetry / rotation / palette-substitute variation generators (Phase 6).
+- `/os ui` catalog browser with per-entry preview / rate / comment (Phase 8).
+- `RegionTheme` cross-village composition (Phase 9, far future).
 
 ---
 

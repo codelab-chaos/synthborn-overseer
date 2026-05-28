@@ -99,6 +99,18 @@ public final class JsonConfigFileSource implements ConfigFileSource {
         return enabledMap("tool");
     }
 
+    @Override
+    @Nonnull
+    public java.util.List<String> getStringList(@Nonnull String dottedKey) {
+        Object v = navigate(root, dottedKey);
+        if (!(v instanceof java.util.List<?> list)) return java.util.List.of();
+        java.util.List<String> out = new java.util.ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof String s && !s.isBlank()) out.add(s);
+        }
+        return java.util.List.copyOf(out);
+    }
+
     /**
      * Shared shape: a top-level object whose entries are {@code name → { "enabled": bool }}
      * (or {@code name → bool} as a shortcut). Used for both {@code "context"} and

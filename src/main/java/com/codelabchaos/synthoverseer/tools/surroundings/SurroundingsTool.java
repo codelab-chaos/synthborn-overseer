@@ -6,45 +6,60 @@ import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
+import com.hypixel.hytale.math.vector.Rotation3f;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
+import com.hypixel.hytale.server.core.universe.world.chunk.EntityChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import org.joml.Vector3d;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Read-only voxel snapshot in a sphere around the player. See Story 2.7 in
- * {@code overseer-sprint-board.md} for design + acceptance.
+ * Read-only structural scan ("crawler" flood-fill) of the air space around the player.
+ * Replaces the prior sphere-histogram scan — see Story 2.7 in
+ * {@code overseer-sprint-board.md} for the design discussion.
  *
  * <h2>What the LLM gets</h2>
  *
- * A compressed JSON summary — histogram of block counts in the sphere, top "notable" non-air
- * blocks with compass-octant + relative-y direction, and a per-y-layer dominant-block profile.
- * See {@link SurroundingsSummary} for the exact shape.
+ * A JSON {@link SonarResults}: bounding box of the open space the player can move through,
+ * the list of solid boundary voxels (relative coords), and per-id annotations for any
+ * notable blocks on that boundary (ore, wood-trunk, chests, benches, doors, plants, fluids).
  *
- * <h2>Threading</h2>
+ * <h2>Algorithm</h2>
  *
- * Tool execute runs on the {@code Overseer-LLM} executor thread (per {@link Tool}'s contract).
- * Both the player-position read (live {@link TransformComponent}) and the chunk block reads
- * touch store/chunk state and therefore must run on the world thread. We hop once via
- * {@code world.execute(...)} + {@link CompletableFuture} and do all the work inside that hop;
- * for radius 4 (~268 voxels) the whole scan completes in a few milliseconds, well under one
- * tick budget.
+ * BFS crawlers start at the player's voxel and only step through air. When a crawler tries
+ * to step into a solid voxel, that solid is recorded as a boundary and the crawler stops in
+ * that direction (we never describe blocks the player couldn't see/reach without mining).
+ *
+ * <p>Compared to a dense sphere scan: a 25³ cube would be ~15,625 voxels (4.5 MB at naive
+ * size); the boundary list for an open field with a flat floor is just the disk underfoot
+ * (~few hundred entries), and for a cave it's the cave surface (~hundreds-low-thousands).
  *
  * <h2>Bounds & safety</h2>
  *
- * Radius is clamped to {@code [1, HARD_MAX_RADIUS]} (default 4 if the model omits it,
- * config-capped via {@code overseer.tool.query_surroundings.max_radius}). Unloaded chunks
- * are counted and skipped — we never force-load anything, and the result includes
- * {@code unloaded_chunks: N} so the LLM knows the snapshot is partial.
+ * <ul>
+ *   <li>{@code scan_radius} is the Manhattan-distance cap from the player ({@link #DEFAULT_RADIUS}
+ *       default, capped at {@link #HARD_MAX_RADIUS}). Larger radius = larger possible boundary.</li>
+ *   <li>{@link #MAX_OPEN_VOXELS} bounds how many air cells the crawlers can traverse before we
+ *       stop early. Open-field scans hit this fast; cave scans rarely do.</li>
+ *   <li>Unloaded chunks count toward {@code unloaded_chunks} and are treated as solid (the
+ *       crawler stops there). We never force-load.</li>
+ *   <li>All chunk reads happen on the world thread, via one {@code world.execute(...)} hop.
+ *       Per-voxel reads are O(1) hashmap lookups; whole scan typically &lt; 20 ms.</li>
+ * </ul>
  */
 public final class SurroundingsTool implements Tool {
 
@@ -52,25 +67,46 @@ public final class SurroundingsTool implements Tool {
 
     public static final String NAME = "query_surroundings";
 
-    /** Absolute hard cap; the config-driven max is clamped to this. */
-    private static final int HARD_MAX_RADIUS = 8;
-    private static final int DEFAULT_RADIUS = 4;
+    private static final int HARD_MAX_RADIUS = 25;
+    private static final int DEFAULT_RADIUS = 12;
+    /** Crawler budget — stops the BFS if open space is huge (e.g. open plain). */
+    private static final int MAX_OPEN_VOXELS = 5000;
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
+    // Camera-view defaults. Coarse on purpose — 9×5 = 45 rays keeps payload ~1 KB.
+    private static final int CAMERA_COLS = 9;
+    private static final int CAMERA_ROWS = 5;
+    private static final int CAMERA_FOV_DEG = 90;
+    private static final int DEFAULT_CAMERA_DISTANCE = 16;
+    private static final int HARD_MAX_CAMERA_DISTANCE = 32;
+    private static final double RAY_STEP = 0.5;
+
     private static final String DESCRIPTION =
-            "Take a read-only voxel snapshot of the player's surroundings. Returns a JSON "
-                    + "summary with a block-count histogram, the top notable (non-air) blocks "
-                    + "with their rough compass-direction and distance, and a per-y-layer "
-                    + "dominant-block profile. Use this when the player asks about what's "
-                    + "around them, what biome / terrain they're in, what materials are nearby, "
-                    + "or where to dig. One call per question — the snapshot is comprehensive.";
+            "Sonar-style structural scan of the player's surroundings. The scan bounces off "
+                    + "the first hard object in every direction and returns a 3D \"image\" of "
+                    + "the visible blocks — i.e. crawlers expand through AIR only and report "
+                    + "SOLID boundary blocks where they stop. Returns: open-space bounding box, "
+                    + "list of boundary block positions relative to the player, annotated ids "
+                    + "for notable boundary blocks (Ore_*, Wood_Trunk_*, Furniture_Chest_*, "
+                    + "Bench_*, Door_*, Plant_*, Fluid_*), and a forward-facing lidar-style "
+                    + "camera-view depth grid. Use when the player asks about the shape of the "
+                    + "space, where walls/floors/ceilings are, what's mineable nearby, or what's "
+                    + "blocking a direction. Coords are [dx,dy,dz] offsets from the player; "
+                    + "+x east, +y up, +z south. For finding blocks BURIED behind walls (ore "
+                    + "deposits, hidden chests), use prospect_blocks instead.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
                     + "\"properties\":{"
                     + "\"radius\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":" + HARD_MAX_RADIUS
-                    + ",\"description\":\"Sphere radius in blocks (default 4). Higher = more "
-                    + "context but more tokens; r=4 is usually plenty for 'what's near me?'\"}"
+                    + ",\"description\":\"Manhattan-distance cap from player (default "
+                    + DEFAULT_RADIUS + ", max " + HARD_MAX_RADIUS + "). Bigger = more boundary "
+                    + "detail in caves; in open space the crawler budget caps the scan.\"},"
+                    + "\"camera_distance\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":"
+                    + HARD_MAX_CAMERA_DISTANCE + ",\"description\":\"How far each camera-view "
+                    + "ray marches in blocks (default " + DEFAULT_CAMERA_DISTANCE + ", max "
+                    + HARD_MAX_CAMERA_DISTANCE + "). The camera-view grid is a coarse "
+                    + CAMERA_COLS + "x" + CAMERA_ROWS + " depth map of what the player sees ahead.\"}"
                     + "},"
                     + "\"required\":[]}";
 
@@ -81,6 +117,11 @@ public final class SurroundingsTool implements Tool {
     @Override @Nonnull public String parameterSchemaJson() { return SCHEMA; }
 
     @Override
+    public boolean enabled(@Nonnull OverseerConfig config) {
+        return config.isToolEnabled(NAME, false);
+    }
+
+    @Override
     @Nonnull
     public String execute(@Nonnull ToolCallContext context, @Nonnull Map<String, Object> args) throws Exception {
         Ref<EntityStore> playerEntity = context.playerEntity();
@@ -89,9 +130,10 @@ public final class SurroundingsTool implements Tool {
         }
 
         int requestedRadius = parseRadius(args.get("radius"));
-        // Hard-coded cap for now; per-tool config knobs (config.toolMaxRadius(NAME)) can be
-        // wired in later — see Story 2.7 follow-ups.
         int radius = Math.max(1, Math.min(requestedRadius, HARD_MAX_RADIUS));
+
+        int requestedCameraDist = parseIntArg(args.get("camera_distance"), DEFAULT_CAMERA_DISTANCE);
+        int cameraDistance = Math.max(1, Math.min(requestedCameraDist, HARD_MAX_CAMERA_DISTANCE));
 
         World world = context.world();
         Store<EntityStore> store = context.store();
@@ -99,7 +141,7 @@ public final class SurroundingsTool implements Tool {
         CompletableFuture<String> result = new CompletableFuture<>();
         world.execute(() -> {
             try {
-                result.complete(scanOnWorldThread(playerEntity, store, world, radius));
+                result.complete(scanOnWorldThread(playerEntity, store, world, radius, cameraDistance));
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }
@@ -109,17 +151,17 @@ public final class SurroundingsTool implements Tool {
             return result.get(WORLD_HOP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (Throwable t) {
             LOG.log(Level.WARNING, "[query_surroundings] world-hop failed", t);
-            return "{\"error\":\"world-thread hop failed: "
-                    + escapeForJson(String.valueOf(t.getMessage())) + "\"}";
+            return "{\"error\":\"world-thread hop failed: " + escapeForJson(String.valueOf(t.getMessage())) + "\"}";
         }
     }
 
-    /** Runs on the world thread. Reads player pos + chunks + voxels. */
+    /** Runs on the world thread. Reads player pos, BFS-crawls the open space, builds summary. */
     @Nonnull
     private String scanOnWorldThread(@Nonnull Ref<EntityStore> playerEntity,
                                      @Nonnull Store<EntityStore> store,
                                      @Nonnull World world,
-                                     int radius) {
+                                     int radius,
+                                     int cameraDistance) {
         TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
         if (transform == null) {
             return "{\"error\":\"player has no TransformComponent — cannot determine position\"}";
@@ -129,65 +171,127 @@ public final class SurroundingsTool implements Tool {
         int cy = (int) Math.floor(pos.y);
         int cz = (int) Math.floor(pos.z);
 
-        SurroundingsSummary summary = new SurroundingsSummary(cx, cy, cz, radius);
-        int r2 = radius * radius;
+        Rotation3f rotation = transform.getRotation();
+        // Eye height: player's reported position is feet-level in most voxel games;
+        // we add +1.6 to march rays from approximately the head, so "looking ahead"
+        // means the ray starts at the player's eye line rather than ankle.
+        double eyeX = pos.x;
+        double eyeY = pos.y + 1.6;
+        double eyeZ = pos.z;
 
-        // Cache loaded chunks across voxel reads — almost every voxel hits the same handful
-        // of chunks (r=4 sphere touches at most 9 chunks, often 1-3).
-        Map<Long, WorldChunk> chunkCache = new HashMap<>(16);
-        Map<Long, Boolean> unloadedSeen = new HashMap<>(4);
+        SonarResults summary = new SonarResults(cx, cy, cz, radius);
+
+        // Chunk cache + unloaded tracking — same pattern as the prior sphere scan.
+        Map<Long, WorldChunk> chunkCache = new HashMap<>(32);
+        Set<Long> unloadedSeen = new HashSet<>(8);
+
+        // BFS state. Each entry is a packed (dx, dy, dz) triple where dx,dy,dz ∈ [-r, +r].
+        // We pack into a long to avoid object churn: dx in bits 21..29, dy in 11..19, dz in
+        // 1..9 (with +radius offset so they fit unsigned). Manhattan distance bounded by radius.
+        Set<Long> visited = new HashSet<>(1024);
+        Deque<long[]> queue = new ArrayDeque<>();
 
         long t0 = System.nanoTime();
 
-        for (int dx = -radius; dx <= radius; dx++) {
-            int wx = cx + dx;
-            for (int dz = -radius; dz <= radius; dz++) {
-                int wz = cz + dz;
-                long chunkKey = ChunkUtil.indexChunkFromBlock(wx, wz);
-                WorldChunk chunk = chunkCache.get(chunkKey);
-                if (chunk == null) {
-                    if (Boolean.TRUE.equals(unloadedSeen.get(chunkKey))) {
-                        // Already known unloaded — skip the y-column.
-                        for (int dy = -radius; dy <= radius; dy++) {
-                            if (dx * dx + dy * dy + dz * dz <= r2) {
-                                // Don't add per-voxel "unloaded" entries; one chunk count is enough.
-                            }
-                        }
-                        continue;
-                    }
-                    chunk = world.getChunkIfLoaded(chunkKey);
-                    if (chunk == null) {
-                        unloadedSeen.put(chunkKey, Boolean.TRUE);
-                        summary.noteUnloadedChunk();
-                        continue;
-                    }
-                    chunkCache.put(chunkKey, chunk);
+        // Seed: player's own voxel. If it's solid (player is buried in a wall?? shouldn't
+        // happen) we still record it and bail with an empty open space.
+        BlockProbe seed = readBlock(world, names, chunkCache, unloadedSeen, summary, cx, cy, cz);
+        if (seed == null) {
+            // Unloaded at player position — exceptionally bad luck, return early.
+            return summary.toJson();
+        }
+        if (!seed.isAir) {
+            // Player is in solid (e.g. swimming through fluid we don't classify as air, or
+            // the floor under their feet). Record as boundary so the LLM knows.
+            summary.recordBoundary(0, 0, 0, seed.name);
+        } else {
+            visited.add(pack(0, 0, 0));
+            queue.add(new long[]{0, 0, 0});
+            summary.recordOpen(0, 0, 0);
+        }
+
+        int[][] DIRS = {
+                {+1, 0, 0}, {-1, 0, 0},
+                {0, +1, 0}, {0, -1, 0},
+                {0, 0, +1}, {0, 0, -1}
+        };
+
+        Set<Long> boundaryReported = new HashSet<>(256);
+
+        while (!queue.isEmpty()) {
+            if (summary.openVoxelsScannedRaw() >= MAX_OPEN_VOXELS) {
+                summary.noteHitRadiusCap();   // reusing the flag for "scan budget reached"
+                break;
+            }
+            long[] cell = queue.poll();
+            int dx = (int) cell[0], dy = (int) cell[1], dz = (int) cell[2];
+
+            for (int[] d : DIRS) {
+                int ndx = dx + d[0];
+                int ndy = dy + d[1];
+                int ndz = dz + d[2];
+
+                // Manhattan-radius cap.
+                if (Math.abs(ndx) + Math.abs(ndy) + Math.abs(ndz) > radius) {
+                    summary.noteHitRadiusCap();
+                    continue;
                 }
 
-                int lx = wx & 31;
-                int lz = wz & 31;
-                for (int dy = -radius; dy <= radius; dy++) {
-                    if (dx * dx + dy * dy + dz * dz > r2) continue;
-                    int wy = cy + dy;
-                    if (wy < 0 || wy > 255) continue;   // y is bounded in chunk storage
-                    int blockId;
-                    try {
-                        blockId = chunk.getBlock(lx, wy, lz);
-                    } catch (Throwable t) {
-                        // A bad coord shouldn't kill the whole scan.
-                        LOG.log(Level.FINE, "[query_surroundings] getBlock failed at "
-                                + wx + "," + wy + "," + wz, t);
-                        continue;
+                long key = pack(ndx, ndy, ndz);
+                if (visited.contains(key)) continue;
+
+                int wx = cx + ndx, wy = cy + ndy, wz = cz + ndz;
+                BlockProbe p = readBlock(world, names, chunkCache, unloadedSeen, summary, wx, wy, wz);
+                if (p == null) {
+                    // Unloaded chunk — treat as solid (crawler stops), but don't add a
+                    // boundary entry (we don't know what's there). The unloaded_chunks
+                    // counter already tracks this.
+                    visited.add(key);
+                    continue;
+                }
+                visited.add(key);
+                if (p.isAir) {
+                    summary.recordOpen(ndx, ndy, ndz);
+                    queue.add(new long[]{ndx, ndy, ndz});
+                } else {
+                    // Solid neighbor: record once.
+                    if (boundaryReported.add(key)) {
+                        summary.recordBoundary(ndx, ndy, ndz, p.name);
                     }
-                    String name = names.name(blockId);
-                    boolean isAir = "Air".equals(name);
-                    summary.addVoxel(wx, wy, wz, name, isAir);
                 }
             }
         }
 
+        // Entity scan — entities (candles, torches, dropped items, NPCs, animals) live in
+        // each chunk's EntityChunk subsystem, NOT the voxel grid. We iterate every chunk we
+        // already loaded for the BFS scan and record entities whose positions are within
+        // the scan radius of the player. The caller doesn't need to be a player — we just
+        // need positions for comparison.
+        scanEntitiesInTouchedChunks(store, chunkCache, summary, cx, cy, cz, radius);
+
+        // Camera-view raycast — coarse depth grid of what the player is looking at.
+        // Runs after BFS so we share the chunk cache (most rays hit the same chunks).
+        SonarResults.CameraView cam = buildCameraView(world, names, chunkCache, unloadedSeen,
+                eyeX, eyeY, eyeZ, rotation, cameraDistance);
+        summary.setCameraView(cam);
+
+        // Diagnostic: log the center ray's hit so we can verify the camera view is finding
+        // what the player is actually looking at. Worth checking after edge cases like
+        // "candle in the center but described as wall behind."
+        SonarResults.RayHit centerHit = cam.grid()[CAMERA_ROWS / 2][CAMERA_COLS / 2];
+        String centerDesc = (centerHit == null)
+                ? "no-hit-within-" + cameraDistance + "m"
+                : ("d=" + String.format(java.util.Locale.ROOT, "%.1f", centerHit.d()) + " id=" + centerHit.id());
+
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
         LOG.info("[query_surroundings] r=" + radius + " cx,cy,cz=" + cx + "," + cy + "," + cz
+                + " open=" + summary.openVoxelsScannedRaw()
+                + " boundary=" + boundaryReported.size()
+                + " entities=" + summary.entityCount()
+                + " camera=" + CAMERA_COLS + "x" + CAMERA_ROWS + "@" + cameraDistance + "m"
+                + " center-ray=[" + centerDesc + "]"
+                + " yaw=" + String.format(java.util.Locale.ROOT, "%.1f", rotation.yaw())
+                + " pitch=" + String.format(java.util.Locale.ROOT, "%.1f", rotation.pitch())
                 + " chunks-touched=" + (chunkCache.size() + unloadedSeen.size())
                 + " unloaded=" + unloadedSeen.size()
                 + " elapsed=" + elapsedMs + "ms"
@@ -196,26 +300,293 @@ public final class SurroundingsTool implements Tool {
         return summary.toJson();
     }
 
-    private static int parseRadius(Object raw) {
-        if (raw == null) return DEFAULT_RADIUS;
-        if (raw instanceof Number n) return n.intValue();
-        if (raw instanceof String s) {
+    /**
+     * Walk every chunk we already loaded for the BFS scan, pull its {@link EntityChunk}, and
+     * record any entity whose position is within {@code radius} of the player. Skips the
+     * caller's own entity (the player asking) so the snapshot is "things around me," not
+     * "me plus stuff around me." Records a coarse {@code kind} string — full id resolution
+     * (NPC role, item type, candle/torch/sign type) requires per-component lookups and is
+     * tracked as a follow-up.
+     */
+    private static void scanEntitiesInTouchedChunks(@Nonnull Store<EntityStore> store,
+                                                    @Nonnull Map<Long, WorldChunk> chunkCache,
+                                                    @Nonnull SonarResults summary,
+                                                    int cx, int cy, int cz,
+                                                    int radius) {
+        for (WorldChunk chunk : chunkCache.values()) {
+            EntityChunk ec;
             try {
-                return Integer.parseInt(s.trim());
-            } catch (NumberFormatException ignored) {
-                return DEFAULT_RADIUS;
+                ec = chunk.getEntityChunk();
+            } catch (Throwable t) {
+                LOG.log(Level.FINE, "[query_surroundings] getEntityChunk failed", t);
+                continue;
+            }
+            if (ec == null) continue;
+            for (Ref<EntityStore> entityRef : ec.getEntityReferences()) {
+                if (entityRef == null || !entityRef.isValid()) continue;
+                TransformComponent t;
+                try {
+                    t = store.getComponent(entityRef, TransformComponent.getComponentType());
+                } catch (Throwable ex) {
+                    continue;
+                }
+                if (t == null) continue;
+                Vector3d ep = t.getPosition();
+                int edx = (int) Math.floor(ep.x) - cx;
+                int edy = (int) Math.floor(ep.y) - cy;
+                int edz = (int) Math.floor(ep.z) - cz;
+                if (Math.abs(edx) + Math.abs(edy) + Math.abs(edz) > radius) continue;
+
+                // Best-effort kind classification. PlayerRef present → player; otherwise a
+                // generic "Entity" with relative position. Specific id resolution (candle,
+                // torch, item drop, NPC role) is a follow-up — see overseer-sprint-board.
+                String kind;
+                PlayerRef pr = null;
+                try {
+                    pr = store.getComponent(entityRef, PlayerRef.getComponentType());
+                } catch (Throwable ignored) {
+                    // No PlayerRef component is fine — many entities don't have one.
+                }
+                if (pr != null) {
+                    String name = safeUsername(pr);
+                    kind = "Player:" + (name == null ? "?" : name);
+                } else {
+                    kind = "Entity";
+                }
+                summary.recordEntity(edx, edy, edz, kind);
             }
         }
-        return DEFAULT_RADIUS;
+    }
+
+    @javax.annotation.Nullable
+    private static String safeUsername(@Nonnull PlayerRef pr) {
+        try {
+            return pr.getUsername();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Cast a {@code CAMERA_COLS × CAMERA_ROWS} grid of rays from the player's eye, marching
+     * each in {@link #RAY_STEP}-block increments until first solid hit or {@code maxDistance}.
+     * Result is a depth+id grid the LLM can read as a coarse "camera view."
+     */
+    @Nonnull
+    private static SonarResults.CameraView buildCameraView(@Nonnull World world,
+                                                           @Nonnull BlockNameRegistry names,
+                                                           @Nonnull Map<Long, WorldChunk> chunkCache,
+                                                           @Nonnull Set<Long> unloadedSeen,
+                                                           double eyeX, double eyeY, double eyeZ,
+                                                           @Nonnull Rotation3f rotation,
+                                                           int maxDistance) {
+        double yawRad = Math.toRadians(rotation.yaw());
+        double pitchRad = Math.toRadians(rotation.pitch());
+
+        // Standard FPS basis: forward derived from yaw + pitch (yaw rotates around +y,
+        // pitch around the right-axis). Hytale uses +x east, +y up, +z south; yaw=0
+        // looks along -z in most engines but the exact sign is checkable from the log.
+        double cosP = Math.cos(pitchRad);
+        double sinP = Math.sin(pitchRad);
+        double cosY = Math.cos(yawRad);
+        double sinY = Math.sin(yawRad);
+
+        double fX = -sinY * cosP;
+        double fY = -sinP;
+        double fZ = -cosY * cosP;
+
+        // Right vector (perpendicular to forward, in the xz plane).
+        double rX = cosY;
+        double rZ = -sinY;
+        // Up vector via cross(right, forward), normalized.
+        double uX = rZ * fY - 0.0 * fZ;
+        double uY = 0.0 * fX - rX * fZ;
+        double uZ = rX * 0.0 - rZ * fX;
+        double uLen = Math.sqrt(uX * uX + uY * uY + uZ * uZ);
+        if (uLen > 0) { uX /= uLen; uY /= uLen; uZ /= uLen; }
+
+        double fovHRad = Math.toRadians(CAMERA_FOV_DEG);
+        double aspect = (double) CAMERA_COLS / CAMERA_ROWS;
+        double fovVRad = 2.0 * Math.atan(Math.tan(fovHRad / 2.0) / aspect);
+
+        SonarResults.RayHit[][] grid = new SonarResults.RayHit[CAMERA_ROWS][CAMERA_COLS];
+
+        for (int row = 0; row < CAMERA_ROWS; row++) {
+            // row 0 = top of screen (positive vertical angle relative to forward), so we
+            // bias the angle by +fovV/2 at row 0 and -fovV/2 at the bottom.
+            double vFrac = (CAMERA_ROWS == 1) ? 0.0
+                    : (((CAMERA_ROWS - 1 - row) / (double) (CAMERA_ROWS - 1)) * 2.0 - 1.0);
+            double vAngle = vFrac * (fovVRad / 2.0);
+
+            for (int col = 0; col < CAMERA_COLS; col++) {
+                double hFrac = (CAMERA_COLS == 1) ? 0.0
+                        : ((col / (double) (CAMERA_COLS - 1)) * 2.0 - 1.0);
+                double hAngle = hFrac * (fovHRad / 2.0);
+
+                // Build the ray direction by rotating forward by (hAngle, vAngle) in the
+                // (right, up) plane.
+                double cH = Math.cos(hAngle), sH = Math.sin(hAngle);
+                double cV = Math.cos(vAngle), sV = Math.sin(vAngle);
+
+                double dirX = fX * cH * cV + rX * sH * cV + uX * sV;
+                double dirY = fY * cH * cV +                 uY * sV;
+                double dirZ = fZ * cH * cV + rZ * sH * cV + uZ * sV;
+                double dLen = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+                if (dLen > 0) { dirX /= dLen; dirY /= dLen; dirZ /= dLen; }
+
+                grid[row][col] = marchRay(world, names, chunkCache, unloadedSeen,
+                        eyeX, eyeY, eyeZ, dirX, dirY, dirZ, maxDistance);
+            }
+        }
+
+        return new SonarResults.CameraView(rotation.yaw(), rotation.pitch(),
+                CAMERA_FOV_DEG, CAMERA_COLS, CAMERA_ROWS, maxDistance, grid);
+    }
+
+    /** March a ray in {@link #RAY_STEP} increments until first non-air hit or max distance. */
+    private static SonarResults.RayHit marchRay(@Nonnull World world,
+                                                @Nonnull BlockNameRegistry names,
+                                                @Nonnull Map<Long, WorldChunk> chunkCache,
+                                                @Nonnull Set<Long> unloadedSeen,
+                                                double ox, double oy, double oz,
+                                                double dx, double dy, double dz,
+                                                int maxDistance) {
+        int steps = (int) Math.ceil(maxDistance / RAY_STEP);
+        int lastBx = Integer.MIN_VALUE, lastBy = Integer.MIN_VALUE, lastBz = Integer.MIN_VALUE;
+        for (int i = 1; i <= steps; i++) {
+            double d = i * RAY_STEP;
+            double x = ox + dx * d;
+            double y = oy + dy * d;
+            double z = oz + dz * d;
+            int bx = (int) Math.floor(x);
+            int by = (int) Math.floor(y);
+            int bz = (int) Math.floor(z);
+            // Skip if we haven't entered a new voxel since the last step.
+            if (bx == lastBx && by == lastBy && bz == lastBz) continue;
+            lastBx = bx; lastBy = by; lastBz = bz;
+
+            if (by < 0 || by > 255) {
+                // Treat world floor/ceiling as a hit.
+                return new SonarResults.RayHit(d, "world_edge");
+            }
+            long chunkKey = ChunkUtil.indexChunkFromBlock(bx, bz);
+            WorldChunk chunk = chunkCache.get(chunkKey);
+            if (chunk == null) {
+                if (unloadedSeen.contains(chunkKey)) return null;  // can't probe further
+                chunk = world.getChunkIfLoaded(chunkKey);
+                if (chunk == null) {
+                    unloadedSeen.add(chunkKey);
+                    return null;
+                }
+                chunkCache.put(chunkKey, chunk);
+            }
+            int lx = bx & 31;
+            int lz = bz & 31;
+            int blockId;
+            try {
+                blockId = chunk.getBlock(lx, by, lz);
+            } catch (Throwable t) {
+                return null;
+            }
+            String name = names.name(blockId);
+            if (!"Air".equals(name)) {
+                return new SonarResults.RayHit(d, name);
+            }
+            // Air in the base grid — but maybe a sub-voxel block-entity overlay (candle,
+            // torch, sign, etc.). Same heuristic as readBlock above.
+            try {
+                if (chunk.getBlockComponentEntity(lx, by, lz) != null) {
+                    return new SonarResults.RayHit(d, "BlockEntity");
+                }
+            } catch (Throwable ignored) {
+                // Fall through; continue the ray.
+            }
+        }
+        return null;
+    }
+
+    /** Pack three signed ints in [-31, +31] into a single long for visited/boundary sets. */
+    private static long pack(int dx, int dy, int dz) {
+        // +32 offset puts values in [1, 63] = 6 bits each → 18 bits total.
+        return ((long) (dx + 32) << 12) | ((long) (dy + 32) << 6) | (long) (dz + 32);
+    }
+
+    /**
+     * Read one block, populating chunk cache + unloaded tracking. Returns null on unloaded.
+     *
+     * <p>When the base voxel comes back as Air but a block-entity overlay sits at the same
+     * coordinates ({@code chunk.getBlockComponentEntity(lx, wy, lz) != null}), we treat the
+     * voxel as solid with the placeholder name {@code "BlockEntity"}. That covers candles,
+     * torches, signs, growing plants, and other sub-voxel decorations that don't register
+     * in the base block grid. The placeholder is enough for the LLM to know "something is
+     * there"; resolving the specific id requires a deeper component-store query and is
+     * tracked as a follow-up.
+     */
+    private static BlockProbe readBlock(@Nonnull World world,
+                                        @Nonnull BlockNameRegistry names,
+                                        @Nonnull Map<Long, WorldChunk> chunkCache,
+                                        @Nonnull Set<Long> unloadedSeen,
+                                        @Nonnull SonarResults summary,
+                                        int wx, int wy, int wz) {
+        if (wy < 0 || wy > 255) {
+            // Treat out-of-y as solid (world floor / ceiling).
+            return new BlockProbe(false, "world_edge");
+        }
+        long chunkKey = ChunkUtil.indexChunkFromBlock(wx, wz);
+        WorldChunk chunk = chunkCache.get(chunkKey);
+        if (chunk == null) {
+            if (unloadedSeen.contains(chunkKey)) return null;
+            chunk = world.getChunkIfLoaded(chunkKey);
+            if (chunk == null) {
+                unloadedSeen.add(chunkKey);
+                summary.noteUnloadedChunk();
+                return null;
+            }
+            chunkCache.put(chunkKey, chunk);
+        }
+        int lx = wx & 31;
+        int lz = wz & 31;
+        int blockId;
+        try {
+            blockId = chunk.getBlock(lx, wy, lz);
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[query_surroundings] getBlock failed at " + wx + "," + wy + "," + wz, t);
+            return new BlockProbe(false, "read_error");
+        }
+        String name = names.name(blockId);
+        if ("Air".equals(name)) {
+            // Air at the base voxel — but maybe a block-entity overlay (candle/torch/sign)?
+            try {
+                if (chunk.getBlockComponentEntity(lx, wy, lz) != null) {
+                    return new BlockProbe(false, "BlockEntity");
+                }
+            } catch (Throwable t) {
+                LOG.log(Level.FINE, "[query_surroundings] getBlockComponentEntity failed at "
+                        + wx + "," + wy + "," + wz, t);
+                // Fall through to treating as air.
+            }
+            return new BlockProbe(true, "Air");
+        }
+        return new BlockProbe(false, name);
+    }
+
+    private record BlockProbe(boolean isAir, @Nonnull String name) {}
+
+    private static int parseRadius(Object raw) {
+        return parseIntArg(raw, DEFAULT_RADIUS);
+    }
+
+    private static int parseIntArg(Object raw, int fallback) {
+        if (raw == null) return fallback;
+        if (raw instanceof Number n) return n.intValue();
+        if (raw instanceof String s) {
+            try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return fallback; }
+        }
+        return fallback;
     }
 
     @Nonnull
     private static String escapeForJson(@Nonnull String s) {
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    @Override
-    public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(NAME, false);
     }
 }

@@ -31,6 +31,13 @@ public final class OverseerConfig {
     public static final String PROP_CONTEXT_SUFFIX = ".enabled";
     public static final String PROP_TOOL_PREFIX = "overseer.tool.";
     public static final String PROP_TOOL_SUFFIX = ".enabled";
+    /**
+     * Comma-separated head-words of console commands the {@code exec_command} tool will
+     * REFUSE to dispatch. Default-allow: empty list = LLM may dispatch any command the
+     * player's own permissions allow. Use this to block catastrophic-on-hallucination
+     * commands like {@code op}, {@code stop}, {@code kick}.
+     */
+    public static final String PROP_EXEC_DENYLIST = "overseer.exec.denylist";
 
     public static final String ENV_BASE_URL = "OVERSEER_LLM_BASE_URL";
     public static final String ENV_API_KEY = "OVERSEER_LLM_API_KEY";
@@ -43,16 +50,19 @@ public final class OverseerConfig {
     private final long timeoutMs;
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
+    private final java.util.Set<String> execDenylist;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
                            Map<String, Boolean> contextOverrides,
-                           Map<String, Boolean> toolOverrides) {
+                           Map<String, Boolean> toolOverrides,
+                           java.util.Set<String> execDenylist) {
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
         this.model = model;
         this.timeoutMs = timeoutMs;
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
+        this.execDenylist = java.util.Set.copyOf(execDenylist);
     }
 
     /** Load configuration from the live JVM (system properties + env vars only). */
@@ -95,7 +105,25 @@ public final class OverseerConfig {
             toolOverrides.put(toolName, parseBoolean(entry.getValue()));
         }
 
-        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, overrides, toolOverrides);
+        // exec_command denylist: head-words of console commands the tool will REFUSE.
+        // Default-allow: empty list = LLM may dispatch anything the player's permissions
+        // allow. Operator opts in to denials for catastrophic-on-hallucination commands.
+        // System property = comma-separated; config-file = JSON array under "exec.denylist".
+        java.util.Set<String> execDenylist = new java.util.HashSet<>();
+        for (String s : file.getStringList("exec.denylist")) {
+            String t = s.trim().toLowerCase();
+            if (!t.isEmpty()) execDenylist.add(t);
+        }
+        String execRaw = reader.getProperty(PROP_EXEC_DENYLIST);
+        if (execRaw == null || execRaw.isBlank()) execRaw = reader.getEnv("OVERSEER_EXEC_DENYLIST");
+        if (execRaw != null && !execRaw.isBlank()) {
+            for (String s : execRaw.split(",")) {
+                String t = s.trim().toLowerCase();
+                if (!t.isEmpty()) execDenylist.add(t);
+            }
+        }
+
+        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, overrides, toolOverrides, execDenylist);
     }
 
     /** Backwards-compatible overload; equivalent to {@code load(reader, ConfigFileSource.EMPTY)}. */
@@ -116,6 +144,9 @@ public final class OverseerConfig {
 
     /** Tool-name → explicit-toggle map. Absent means "use the tool's own default" (typically false). */
     public Map<String, Boolean> toolOverrides() { return toolOverrides; }
+
+    /** Head-words of console commands the exec_command tool will refuse. Empty = no restriction. */
+    public java.util.Set<String> execDenylist() { return execDenylist; }
 
     /**
      * Whether the LLM client should fall back to the stub. Stub-mode applies whenever the

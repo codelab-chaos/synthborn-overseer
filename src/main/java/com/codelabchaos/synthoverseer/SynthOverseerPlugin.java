@@ -22,6 +22,12 @@ import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
 import com.codelabchaos.synthoverseer.tools.npc.SearchNpcTool;
+import com.codelabchaos.synthoverseer.tools.exec.CommandDenylist;
+import com.codelabchaos.synthoverseer.tools.exec.ExecCommandTool;
+import com.codelabchaos.synthoverseer.tools.exec.ListCommandsTool;
+import com.codelabchaos.synthoverseer.tools.logs.ReadServerLogTool;
+import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
+import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
@@ -113,6 +119,16 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return pipeline;
     }
 
+    /**
+     * Directory under the deployed save's {@code mods/synthoverseer/} where this plugin's
+     * config, generated artefacts (e.g. {@code console-commands.md}), and per-player state
+     * files live. Resolved from {@code getFile()} on first call.
+     */
+    @Nonnull
+    public Path synthoverseerDir() {
+        return getFile().toAbsolutePath().getParent().resolve("synthoverseer");
+    }
+
     @Override
     protected void setup() {
         instance = this;
@@ -157,10 +173,18 @@ public class SynthOverseerPlugin extends JavaPlugin {
         NpcSearchIndex npcIndex = new NpcSearchIndex();
         npcIndex.subscribe(getEventRegistry());
         NpcDetailReader npcReader = new NpcDetailReader();
+        // Console-command tools — shared denylist read once from config (default-allow).
+        CommandDenylist execDenylist = CommandDenylist.fromConfig(config);
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
-                new SurroundingsTool()
+                new SurroundingsTool(),
+                new ProspectBlocksTool(),
+                new PlaceBlocksTool(),
+                new ListCommandsTool(),
+                new ExecCommandTool(execDenylist),
+                new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))
         );
         toolRegistry = new ToolRegistry(tools);
 

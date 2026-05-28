@@ -56,10 +56,12 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     /** Mirrors {@code OsCommand.SYSTEM_PROMPT}; kept distinct so the UI surface can evolve its tone. */
     private static final String SYSTEM_PROMPT =
             "You are the Overseer, an in-game assistant for a Hytale player. "
-                    + "Be helpful and concise. Replies appear in a small chat panel, so keep them "
-                    + "short (a sentence or two unless the user explicitly asks for more). Do not "
-                    + "claim abilities you do not have — you currently cannot read world state, "
-                    + "look at inventories, or run server commands.\n\n"
+                    + "Be helpful and terse. Replies appear in a small chat panel, so keep them "
+                    + "short (a sentence or two unless the player explicitly asks for more). "
+                    + "Answer the question and stop — no filler greetings, no signing off with "
+                    + "the player's name, no echoing back their coordinates / world / inventory / "
+                    + "stats unless they directly asked. The context you receive each turn is "
+                    + "grounding for YOU, not material for the reply.\n\n"
                     + "Tool use: prefer answering directly from what you know. Use tools only "
                     + "when the question genuinely requires lookup, and prefer one tool call to "
                     + "many. Never call the same tool twice with the same arguments. If you've "

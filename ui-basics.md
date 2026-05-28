@@ -25,10 +25,22 @@ Hytale gives you four distinct surfaces. Picking the wrong one for the use case 
 |---|---|---|---|
 | **Notification** (`NotificationUtil`) | No (click-capable but not custom-handled) | No | Quick status pings: "Quest accepted", "Recipe unlocked", error toasts. Has `Default`/`Success`/`Warning`/`Danger` styles + optional item icon. |
 | **Event title** (`EventTitleUtil`) | No | No | Cinematic / dramatic announcements: "Wave 5 incoming!", "Zone Discovered". Fades in and out, has duration knobs. |
-| **Custom HUD** (`CustomUIHud`) | **No event handling** | No | Persistent overlays: boss HP bar, minigame scoreboard, status panel. Supports `update(false, builder)` for incremental updates. |
-| **Custom Page** (`CustomUIPage` / `InteractiveCustomUIPage<T>`) | **Yes — full event handling** | **Yes — captures all input** | Forms, shops, dialogs, settings, anything requiring user input. Modal. Dismiss via `CustomPageLifetime`. |
+| **Custom HUD** (`CustomUIHud`) | **No event handling** | No | Persistent overlays: boss HP bar, minigame scoreboard, status panel. Supports `update(false, builder)` for incremental updates. **Multiple HUDs per player are native since Hytale 0.5.0** — stack independent HUDs for badges + status + item-icon strips, no library required. |
+| **Custom Page** (`CustomUIPage` / `InteractiveCustomUIPage<T>`) | **Yes — full event handling** | **Yes — captures all input** | Forms, shops, dialogs, settings, anything requiring user input. Modal — every `CustomPageLifetime` value controls *dismissal*, not modality; there is no non-modal Page mode in any documented API or community library (HyUI included). |
 
 **Rule of thumb**: reach for the lightest surface that does the job. A status update is a notification, not a page. A quest objective tracker is a HUD, not a page. Only use a Page when you actually need keyboard/mouse input.
+
+### Architectural walls worth knowing (so you don't re-derive them)
+
+These keep coming back. Three audits, two web searches, and a HyUI doc dive later, they hold:
+
+- **Buttons require a Page.** Event handling is gated by `UIEventBuilder`, which only `CustomUIPage.build()` receives. `CustomUIHud.build()` only gets `UICommandBuilder` — no event seam. Display-only is the contract, not a missing feature.
+- **Pages are always modal.** Opening one captures all world input until close. No documented or community-library mode flips this. A small drawer-anchored Page is still modal when open — visual size doesn't change input semantics.
+- **You can't add a tab to Hytale's built-in chat console.** Chat is hard-coded Noesis XAML in the client binary; it doesn't ship as an asset. `Message` builder gives `.color/.bold/.italic/.link` and nothing else — no icons, no hover, no tooltip, no per-tab channels.
+- **Modifier+letter keybinds (Ctrl+I, F-keys) never reach the server.** Client-side combos. The only protocol-visible "free" keys are `Ability1`/`Ability2`/`Ability3` via `PacketWatcher` on `SyncInteractionChains` (packet 290). See `customui-learnings.md`.
+- **HyUI ([curseforge](https://www.curseforge.com/hytale/mods/hyui), [docs](https://hyui.gitbook.io/docs)) does not break these walls.** It adds HTML/CSS-like markup (HYUIML), fluent builders, software-tab builders, and once-useful multi-HUD stacking (now native). Its own docs only show `addEventListener` on Pages, never HUDs. Treat HyUI as ergonomics + tabs, not new primitives.
+
+The wall is architectural. If you want clickable always-visible UI, the path is **either** software-tabs inside a modal page **or** a world-anchored entity (sign / NPC) that opens a page on F-interact. Nothing else in the stock SDK or community lib changes this.
 
 ---
 

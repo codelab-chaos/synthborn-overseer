@@ -464,28 +464,43 @@ Implementation notes:
 - Hytale's chat-message API doesn't support showing the player tool calls in flight, but the chat handler can interject `[overseer using tool: query-surroundings]` updates for visibility.
 - Tool execution runs on the `Overseer-LLM` executor, not the world thread. Tools that touch world state hop to the world thread internally via `world.execute(...)`.
 
-### Story 2.7: Tool — `query-surroundings`
+### Story 2.7: Tool — `query_surroundings` (voxel sphere with compression)
 
-Status: Open
+Status: In progress (2026-05-27).
 
-As the LLM, I need a single read-only tool that returns a snapshot of what's around the player so I can answer "what's nearby?" with grounding.
+As the LLM, I need a read-only tool that returns a compressed voxel snapshot in a small sphere around the player, so I can answer "what's nearby?" with concrete block grounding without blowing the prompt token budget.
 
 Acceptance:
 
-- Tool name `query-surroundings`.
-- Parameters: `{ radius: number (default 16, max 64) }`.
-- Returns a text block with:
-  - Time of day, weather.
-  - Player position, facing, biome.
-  - Block under foot, block in front (1 step forward).
-  - List of nearby entities within the radius: name, distance, kind (player/NPC/animal/monster).
-  - Up to 8 nearby notable blocks (chests, doors, crafting benches, signs); skip generic terrain.
-- Registered with the allowlist on plugin `setup()`.
-- Acceptance: `/os what's around me?` → LLM calls `query-surroundings` → answer references specific entities/blocks.
+- Tool name `query_surroundings`.
+- Parameters: `{ radius: int 1..8, default 4 }`. Sphere centred on the player's current world position.
+- Output JSON shape (compressed for LLM):
+  - `center: [x, y, z]` — player world coords (rounded to int) at call time.
+  - `radius` — echo.
+  - `histogram: { "<BlockName>": count, ... }` — every distinct block type in the sphere with a count. Names go through `LabelResolver` style readability (raw block id falls back to `"block_<id>"` if no name resolved).
+  - `notable: [ { id, count, near }, ... ]` — top non-air blocks with rough compass-octant + relative-y direction (`"N 3-5"`, `"below -2 to -4"`).
+  - `y_profile` — short string per y-layer dominant block: `"+2: Air | +1: Air | 0: Air[player] | -1: Grass | -2: Dirt+Stone | -3: Stone+Ore_Copper"`.
+- Read-only, default-deny via `overseer.tool.query_surroundings.enabled=true`.
+- Bounded radius (config `overseer.tool.query_surroundings.max_radius`, default 6, hard cap 8 in code).
+- Chunks not loaded → return partial result + `unloaded_chunks: N` flag (don't force-load).
+- Player position captured on world thread; chunk reads on world thread (fast, in-memory hashmaps).
+- LLM-driven smoke: `/os what's around me?` → LLM calls `query_surroundings` → reply references concrete block types from the histogram.
+
+Out of scope for v0 (push to follow-ups):
+
+- Time of day, weather, biome — separate context providers or tools.
+- Nearby entity list — separate `query_entities` tool (different ECS query path).
+- Block-under-foot / block-in-front — derivable from histogram for now; tighten in v1 if the LLM struggles.
 
 Implementation notes:
 
-- Read-only, no `world.execute()` needed if we capture position once on the world thread before invoking.
+- World coord → chunk key: `com.hypixel.hytale.math.util.ChunkUtil.indexChunkFromBlock(x, z)`.
+- Chunk lookup: `world.getChunkIfLoaded(chunkKey)` (returns `null` if unloaded — count + skip).
+- Local coords inside chunk: `lx = x & 31`, `ly = y`, `lz = z & 31` (Hytale chunks are 32×32 in x/z, full height in y).
+- Block read: `chunk.getBlock(lx, ly, lz)` returns `int blockId`.
+- Int → name resolution: lazy. Populate `BlockNameRegistry` from `BlockType.getAssetStore()` (or `getAssetMap()`) at first call; fall back to `"block_<id>"` if iteration fails — the histogram is still useful with raw ids.
+- Compass octants from `dx, dz` of voxel relative to center; relative-y bucket from `dy`.
+- World-thread cost: r=4 ≈ 268 voxels, all O(1) reads, total < 5ms — safe inline. r=8 ≈ 2145 voxels, ~30-50ms — still under one tick budget.
 
 ### Story 2.8: Tool — `place-block`
 
@@ -524,7 +539,133 @@ Not actively planned; placeholder for the "ultimate game master" brainstorm dire
 - 3.6 Streaming Responses
 - 3.7 Tool: warp-to-player
 - 3.8 Tool: give-item (admin-gated)
-- 3.9 Tool: spawn-prefab (village house, etc.)
+- 3.9 Tool: spawn-prefab — see Spike below for the API audit and recommended first slice.
+- 3.10 Item icons / tooltips in chat — see Spike below; chat is text-only by SDK contract, but there may be HUD-overlay workarounds.
+
+### Spike 3.9: Prefab Capabilities (research, 2026-05-27)
+
+Status: Backlog — research complete, no code yet.
+
+Question: Can the Overseer LLM drive prefab creation/placement at runtime — and if so, what's the safest first capability to ship?
+
+**Answer: yes, the SDK exposes it.** Findings preserved here so we don't re-do the audit when we pick this up.
+
+#### API surface (verified)
+
+| Operation | API | Reference |
+|---|---|---|
+| Singleton entry | `PrefabStore.get()` | `com.hypixel.hytale.server.core.prefab.PrefabStore` |
+| Load by name | `.getServerPrefab(name)` / `.getAssetPrefab()` / `.getWorldGenPrefab()` / `.getPrefabDir()` | `_references/hytale-api-handbooks/hytale-modding-handbook/docs/prefabs.md:90-112` |
+| Place in world | `BlockSelection.place(CommandSender, World, Vector3i, BlockMask)` — synchronous, returns undo-able `BlockSelection` | prefabs.md:232-246 |
+| Rotate before placing | `BlockSelection.rotate(Axis.Y, degrees)` | prefabs.md (rotation section) |
+| Save world region as prefab | `PrefabStore.saveServerPrefab(name, BlockSelection, overwrite)` (also `saveAssetPrefab`, `saveWorldGenPrefab`) — writes `.prefab.json` / `.prefab.json.lpf` | prefabs.md:115-123 |
+| Capture region (build a BlockSelection from world state) | `BlockSelection` constructor + `addBlockAtWorldPos()` | prefabs.md:158-223 |
+| Pre-veto a paste | `PrefabPasteEvent` (cancellable, `isPasteStart()`, `getPrefabId()`) | prefabs.md:454-561 |
+| Track entities spawned by paste | `PrefabPlaceEntityEvent` (non-cancellable, returns `Holder<EntityStore>`) | prefabs.md:454-561 |
+| Built-in catalog | `Assets.zip > Prefabs/` ships **2,455+** prefabs (trees, rocks, NPCs, dungeons, structures) | observed at audit time |
+
+#### Constraints worth remembering
+
+- **No SDK-shipped permission checks.** Placement just takes a `CommandSender`; rate-limit / ops-gate / region-lock are our responsibility.
+- **No sample mod uses these APIs** — we'd be early adopters. Stable API surface but not battle-tested in third-party code, so expect to file the first patterns/gotchas ourselves.
+- **Editor `.ui` pages** (`PrefabSavePage`, `PrefabBrowser`, `PrefabSpawnerSettingsPage`, `PrefabEditorSettings`, `PrefabTeleportPage`, `PrefabListPage`) drive the **player-facing** `/prefab` and `/editprefab` commands — they are NOT plugin-callable from the server side. We can't reuse those UIs programmatically.
+- **Creation from scratch** is possible but the LLM would have to author block coordinates one-by-one through `BlockSelection.addBlockAtWorldPos()`. Error-prone for first slice. **Load + place existing prefabs** is the realistic starting point.
+
+#### Recommended first slice — Tool `place_prefab`
+
+Default-deny, OP-gated, allowlist-bounded. Same shape as `npc_details` but with a write effect.
+
+Parameters:
+
+```
+place_prefab(prefab_id: string, rotation: 0|90|180|270 = 0)
+```
+
+Behavior:
+
+1. Validate `prefab_id` against `overseer.tool.place_prefab.allowlist` (config-driven glob list, e.g. `"buildings/*"`, `"trees/*"`). Default empty → tool effectively inert.
+2. Resolve via `PrefabStore.get().getServerPrefab(prefab_id)`.
+3. Rotate via `BlockSelection.rotate(Axis.Y, rotation)`.
+4. Place at the player's current position.
+5. Audit log every placement: player UUID, prefab id, position, rotation.
+6. Return `{ placed: true, prefab_id, position }` or `{ error: "..." }`.
+
+Safety layers:
+
+- Tool registry default-deny (existing pattern via `overseer.tool.place_prefab.enabled=true`).
+- OP requirement via `PlayerRef.hasPermission(...)` (consistent with Story 2.8 `place-block`).
+- Allowlist of prefab paths in config — no path traversal, no surprise dungeon spawns.
+- Player must exist + be a valid `Ref<EntityStore>` for placement (current player context).
+- Per-player rate limit (cap N placements per minute) — design now even if we don't implement v0.
+- Optionally hook `PrefabPasteEvent` as a second veto layer for cross-tool policy (e.g. "no two prefabs within 8 blocks").
+
+#### Phase-2 capabilities (after the read-mostly first slice lands)
+
+- `list_prefabs(category)` — search the catalog so the LLM can discover what's available before placing.
+- `place_at(prefab_id, x, y, z)` — explicit coords; more dangerous, needs tighter distance limits relative to the calling player.
+- `save_prefab(name, region)` — capture a region the player selected (needs UX for selection; defer until prefab placement is solid).
+
+#### Open questions to resolve when we pick this up
+
+- What's the canonical way to get the player's current position + facing direction on the world thread before submitting the paste? (Likely the same pattern as Story 2.8 `place-block`.)
+- Does `PrefabStore.getServerPrefab` throw or return null on missing id? (Affects error wrapping.)
+- How does `.place()` behave when the target region overlaps protected chunks / spawn zones / other players' claims? (Likely just places; we need to test before shipping.)
+- Time budget per `place()` — does it scale with prefab size enough to need executor-thread offload, or is the world thread always safe?
+
+#### Done-when
+
+- Story carved into Milestone 3 proper with concrete acceptance criteria + a target sprint.
+- Decision recorded: ship `place_prefab` first, or skip directly to a different prefab tool.
+- Any new gotchas discovered during early prototyping land in `overseer-discoveries.md`.
+
+---
+
+### Spike 3.10: Item Icons / Tooltips in Chat (research, 2026-05-27)
+
+Status: Backlog — partial answer known; full audit pending.
+
+Question: when the Overseer mentions an item id (e.g. `Tool_Hatchet_Crude`), can we render the item's **icon** inline in the chat console alongside the display name, and can we attach a **hover tooltip** showing item details (stats, recipe, description)? Inventory and crafting UIs render icons natively — does that capability extend to chat messages?
+
+#### What we already know (from prior audits)
+
+- **Chat console is hard-coded in the client** (`_Assets/Common/UI/Noesis/` only ships `Resources.xaml` + `TestPage.xaml`; no chat XAML in the asset pack). Plugins can only **send into** it via `Message.raw(...).color(...).bold(...).italic(...).link(...)`; they can't extend or reskin it. See [`ui-basics.md`](ui-basics.md) "The four UI surfaces" and the chat-tab audit in `overseer-discoveries.md` (post-2026-05-27 entry).
+- **`Message` builder, documented surface**: `.color(hex)`, `.bold()`, `.italic()`, `.link()`. **No `.icon()`, no `.hoverText()`, no `.tooltip()` documented.** Cited in the chat-console capability audit.
+- **Icons are first-class inside CustomUIPage / CustomUIHud** via `ItemGridSlot` / `ItemStack` codecs through `UICommandBuilder.setObject(...)` (see `builders.md`). That confirms icons are a thing the client renders — just not inside the chat panel.
+- **Item ids → display names** is solved by `LabelResolver` (`Skeleton_Burnt_Praetorian` → "Burnt Skeleton Praetorian"). The next step is appending visual context to that substitution.
+
+#### Likely answer (to be confirmed)
+
+**Inline icons in the chat panel: probably no.** The official `Message` API surface is text-only + style modifiers. Hytale's chat console doesn't expose a markup escape for embedding asset icons. If a future hotfix adds something like Minecraft's hover/click events to messages, this opens up — until then, expect text-only.
+
+**Tooltips on chat text: probably no.** No hover hooks on `Message`. Links exist (`.link(...)`) but they're for URLs / commands, not arbitrary tooltip content.
+
+#### Possible workarounds to audit before giving up
+
+1. **HUD companion overlay** — a `CustomUIHud` that renders next to (or below) the chat panel, showing icons for the **last N items mentioned** by the Overseer. We'd append the item id to a server-side ring buffer per player, then `update(false, builder)` the HUD with `setObject(...)` of `ItemStack`s for the recent ids. Players see "Crude Hatchet" in chat **and** the icon in a small adjacent strip. Decoupled from the chat console; uses APIs we've already confirmed work.
+2. **Modal "details" page on `/os item <id>`** — type a follow-up command to open a CustomUIPage rendering the item icon + stats + recipe. Doesn't fix inline rendering but gives a richer view on demand. Cheap.
+3. **`/os ui` (the existing modal Overseer page)** — extend the chat-bubble row layout to inline an `ItemGridSlot` element for each item-id token in the bubble's body. This works because the page is `.ui`-driven and CAN render icons. Limitation: only visible in the `/os ui` surface, not in plain chat. But it's the closest to "icons + tooltip alongside the text" that the SDK clearly supports.
+4. **Unicode glyph fallback** — Hytale almost certainly does not ship a custom-font icon glyph set the client can render in text. But worth a 5-minute confirmation grep in `_Assets/Common/UI/` fonts before ruling out.
+5. **Protocol-level audit** — read the chat-message packet definition (somewhere under `com.hypixel.hytale.protocol.packets.chat.*` if it exists) to confirm there's no `ItemStack` / `icon` field we missed. Authoritative answer lives there, not in the Java builder API.
+
+#### Recommended slice when we pick this up
+
+**Most likely viable path**: (3) — render icons inline inside `/os ui` bubbles via `ItemGridSlot` element, with hover providing a tooltip. Keep plain `/os` (chat-only) text-only because the SDK doesn't allow more there.
+
+If audit step (5) reveals a chat-message icon field we missed: that becomes the slice instead and (3) gets parked.
+
+#### Open questions
+
+- What's the exact signature for adding an `ItemGridSlot` inline to a Group via `appendInline`? Have we seen sample mods do this? (`BarterPage.ui` / `ShopPage.ui` may have the pattern — already noted in the UI sweep.)
+- Can `ItemGridSlot` render a **just-icon** view (no count, no slot border) suitable for inline-with-text?
+- Does the SDK expose item descriptions / stats programmatically, so the LLM can author the tooltip text, OR does the client render the standard inventory tooltip automatically when hovering the slot?
+- If we go with the HUD companion overlay (option 1), where does it dock without overlapping the chat panel itself?
+
+#### Done-when
+
+- Audit answers the inline-chat question definitively (protocol packet check confirms no missed field).
+- Decision on path: (3) `/os ui` inline icons, OR (1) HUD companion overlay, OR (2) `/os item <id>` modal details page, OR a combination.
+- Spike notes graduate to a concrete story under Milestone 3 with acceptance + target sprint.
+- Findings on `Message` API limits land in `overseer-discoveries.md` so we stop wondering.
 
 ---
 

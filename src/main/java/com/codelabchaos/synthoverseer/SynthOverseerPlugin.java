@@ -22,6 +22,7 @@ import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
 import com.codelabchaos.synthoverseer.tools.npc.SearchNpcTool;
+import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 
@@ -158,7 +159,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         NpcDetailReader npcReader = new NpcDetailReader();
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
-                new NpcDetailsTool(npcIndex, npcReader)
+                new NpcDetailsTool(npcIndex, npcReader),
+                new SurroundingsTool()
         );
         toolRegistry = new ToolRegistry(tools);
 

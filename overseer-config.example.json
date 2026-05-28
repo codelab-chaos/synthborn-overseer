@@ -10,5 +10,10 @@
   "context": {
     "player-location": { "enabled": true },
     "world-time":      { "enabled": true }
+  },
+  "tool": {
+    "search_npc":         { "enabled": false },
+    "npc_details":        { "enabled": false },
+    "query_surroundings": { "enabled": false }
   }
 }

@@ -310,6 +310,74 @@ Lesson: dynamic `appendInline` markup with unfamiliar property combinations is r
 
 ---
 
+## 2026-05-27 — Deeper audit: the modal/events wall IS real; multi-HUD is native since 0.5.0
+
+Follow-up to the 2026-05-28 retraction below. A user push-back ("this UI feels very limited, are we missing something?") triggered a deeper audit combining local doc reread + targeted web searches. Updated picture:
+
+### The modal/events wall is architectural — even HyUI doesn't break it
+
+The retraction entry below claimed HyUI "taps the raw protocol to provide interactive HUDs." That was based on HyUI's marketing copy ("bridging Hytale's raw UI protocol with high-level abstractions"). When we actually read HyUI's own docs (`hyui.gitbook.io/docs/llms-full.txt`), we found:
+
+- HyUI's HUD section covers display markup, refresh rate, `.hide()`/`.unhide()` — and **no example of an `addEventListener` on a HUD anywhere**.
+- HyUI's clear interactive example (`addEventListener("myBtn", Activating, ctx -> ...)`) is on a **Page**, not a HUD.
+- HyUI's `PageOverlayBuilder` is described as a "full-screen overlay container" — still a Page, still modal.
+
+So the wall stands: **events require a `CustomUIPage` (modal); HUDs are display-only by design, even via community libraries.** The official `ui-api.md:1238-1245` comparison table is correct. We just got over-excited reading HyUI's marketing.
+
+### What HyUI actually adds (vs. stock SDK)
+
+- **HYUIML** — declarative HTML/CSS-like markup syntax. Cleaner than hand-built `Group { Anchor: ...; LayoutMode: ...; ... }` trees.
+- **Fluent Java builders** — `PageBuilder.pageForPlayer(ref).fromHtml(...).addEventListener(...).open(store)`.
+- **Specialized builders** for Buttons, Input Fields, Progress Bars, Item Icons, Containers, **TabNavigationBuilder + TabContentBuilder** (software-tabs within a Page).
+- **Multi-HUD stacking** (redundant since 0.5.0 — see below).
+- It does NOT unlock clickable HUDs, non-modal Pages, custom chat tabs, or any keybind that isn't already exposed via `InteractionType`.
+
+CurseForge: <https://www.curseforge.com/hytale/mods/hyui> (63K+ downloads). GitHub: <https://github.com/Elliesaur/HyUI>. Docs: <https://hyui.gitbook.io/docs>.
+
+### Multi-HUD is native since Hytale 0.5.0 — previously missed
+
+The `MultipleHUD` mod on CurseForge (<https://www.curseforge.com/hytale/mods/multiplehud>) self-deprecates with this line:
+
+> "THIS MOD IS NO LONGER NEEDED AFTER HYTALE UPDATE 0.5.0"
+
+We run 0.5.2 (`Implementation-Version: 0.5.2`, Revision `8b2f3de9…`). **Multiple `CustomUIHud` instances per player are now natively supported** — `HudManager.setCustomHud(playerRef, hud)` was historically single-slot, and after 0.5.0 you can stack them. This is the single biggest capability we were missing.
+
+Concrete implications:
+
+- A status badge HUD + a recent-items icon strip HUD + an Overseer-token overlay can all coexist on screen, each managed independently, no library required.
+- The earlier "Multi-HUD System" feature in HyUI is now table-stakes — HyUI just gives it nicer ergonomics.
+
+### Confirmed walls (these are NOT going away without first-party engine changes)
+
+| Want | Possible? |
+|---|---|
+| Clickable button visible during gameplay (no input lock) | **No.** Events require modal Pages; HUDs cannot bind events. Confirmed in both local docs and HyUI docs. |
+| Custom tab added to the built-in chat console | **No.** Chat console is hard-coded in the client (Noesis XAML), not in any asset pack. |
+| Page that displays without pausing gameplay | **No.** All `CustomPageLifetime` values control dismissal, not modality. Pages are always full-screen modal. |
+| Modifier+letter keybinds (Ctrl+I, etc.) | **No.** Client-side combos never reach the server. |
+| `Ability1`/`Ability2`/`Ability3` keybinds | **Yes** via `PacketWatcher` on `SyncInteractionChains` (packet 290) — see entry below. |
+| Multiple simultaneous HUDs | **Yes** — native since 0.5.0. |
+| Software tabs within a modal Page (Chat / History / Settings) | **Yes** — RPGMobsAdminPage shows the hand-rolled pattern; HyUI's TabNavigationBuilder is the library version. |
+| Item icons inline in chat messages | **No.** `Message` builder only exposes `.color/.bold/.italic/.link`. Icons live in `CustomUIPage`/`CustomUIHud` markup via `ItemGridSlot`. |
+| Item icons inline inside `/os ui` chat bubbles | **Yes** — same `ItemGridSlot` element. Slotted into the bubble's row markup. |
+
+### Process rule reinforced
+
+The 2026-05-28 retraction got us 80% of the way out of the prior false wall, but it stopped at marketing copy instead of reading HyUI's actual docs. **Future audits**: read the docs, not the README. CurseForge descriptions + GitHub README + GitBook "intro" pages oversell consistently. Find the concrete code examples and event-listener docs; if a community lib does X, X will be shown in their own quickstart.
+
+### Sources (so the next audit doesn't reinvent the trail)
+
+- HyUI on CurseForge: <https://www.curseforge.com/hytale/mods/hyui>
+- HyUI documentation: <https://hyui.gitbook.io/docs>
+- HyUI on GitHub: <https://github.com/Elliesaur/HyUI>
+- MultipleHUD (deprecated, useful for the version note): <https://www.curseforge.com/hytale/mods/multiplehud>
+- Hytale Server Docs (Unofficial), HUD section: <https://hytale-docs.pages.dev/gui/hud/>
+- Hytale Server Docs (Unofficial), GUI overview: <https://hytale-docs.pages.dev/gui/>
+- Plugin UI guide (hytalemodding.dev): <https://hytalemodding.dev/en/docs/guides/plugin/ui>
+- TroubleDev — Getting Started with Custom UIs: <https://www.troubledev.com/blog/getting-started-with-custom-uis-in-hytale>
+
+---
+
 ## 2026-05-27 — Where to look when the page won't render
 
 Client-side parse and binding failures surface **only in the client log** (`%APPDATA%/Hytale/UserData/Logs/<date>_client.log`), never the server log. When `/os ui` immediately disconnects with `Crash - Crash`, grep that log for `CustomUI`, `Disconnecting with error`, or your selector names. Three canonical messages we've hit:

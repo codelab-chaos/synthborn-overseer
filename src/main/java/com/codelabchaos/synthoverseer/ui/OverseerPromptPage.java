@@ -75,6 +75,14 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     private final List<ChatMsg> history = new ArrayList<>();
     private boolean thinking = false;
     private String statusText = "";
+    /**
+     * Set true in {@link #onDismiss}. Pipeline callbacks (progress + completion) capture
+     * {@code this} via lambda, so the page stays referenced until the in-flight LLM call
+     * finishes. Without this flag, the post-dismiss callback would try to {@code rebuild()}
+     * a closed page (silent no-op at best, exception at worst). When set, callbacks
+     * short-circuit cleanly and the page is GC'd as soon as the executor releases its task.
+     */
+    private volatile boolean disposed = false;
 
     public OverseerPromptPage(@Nonnull PlayerRef playerRef, @Nonnull SynthOverseerPlugin plugin) {
         // CanDismissOrCloseThroughInteraction: ESC dismisses AND a click outside the panel
@@ -153,6 +161,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // tool-call loops — see customui-learnings / discoveries on the loopback-stall pattern.
         plugin.pipeline().send(SYSTEM_PROMPT, prompt, ref, store, world,
                 msg -> {
+                    if (disposed) return;  // page closed mid-pipeline; nothing to update
                     synchronized (lock) {
                         statusText = msg;
                     }
@@ -163,6 +172,13 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                     }
                 },
                 (response, error) -> {
+            if (disposed) {
+                // Page closed before the LLM call resolved. Drop the reply silently — the
+                // server log still has the full response. No UI work, no exception path,
+                // and the page is now free to be GC'd as soon as this lambda returns.
+                LOG.fine("[overseer-ui] completion dropped — page dismissed before LLM resolved.");
+                return;
+            }
             ChatMsg reply;
             if (error != null) {
                 // Full diagnostic is in the server log (PromptPipeline + OpenAiClient
@@ -193,6 +209,34 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         while (history.size() > MAX_HISTORY) {
             history.removeFirst();
         }
+    }
+
+    /**
+     * Documented cleanup hook (see {@code _references/.../gui/pages.md:85-86}). Called by
+     * the framework after the page is closed (ESC, click-outside, or {@link #close()}).
+     *
+     * <p>We set {@link #disposed} so the still-pending pipeline progress/completion
+     * callbacks short-circuit when they fire — those lambdas capture {@code this} via
+     * closure, so they hold the page alive in the executor's task queue until the
+     * in-flight LLM call resolves. Without the flag they'd race {@link #rebuild} against
+     * a closed page; with it they return cleanly and the page becomes GC-eligible the
+     * moment the executor releases the task.
+     *
+     * <p>We also clear the per-page state (history, status, thinking flag) so the page
+     * shell itself releases its in-memory cargo immediately rather than waiting for GC.
+     * Strictly tidy — Java would reclaim it anyway when the last reference drops — but
+     * if the framework caches the dismissed page reference somewhere we haven't audited,
+     * this minimises the held footprint.
+     */
+    @Override
+    public void onDismiss(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
+        disposed = true;
+        synchronized (lock) {
+            history.clear();
+            statusText = "";
+            thinking = false;
+        }
+        LOG.fine("[overseer-ui] page dismissed; cleanup complete.");
     }
 
     /**

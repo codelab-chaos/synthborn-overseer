@@ -1,0 +1,15 @@
+{
+  "name": "no_path_block_village",
+  "intent": "paths.kind=auto but no block id supplied",
+  "style_theme": {
+    "label": "Test",
+    "description": "When paths.kind is auto, the block field becomes required via conditional allOf.",
+    "vibe_tags": ["rustic"]
+  },
+  "anchor_position": [0, 64, 0],
+  "approximate_radius": 16,
+  "buildings": [
+    { "role": "main_house", "prefab_ref": "synthoverseer/cottage_v1", "near": "central" }
+  ],
+  "paths": { "kind": "auto" }
+}

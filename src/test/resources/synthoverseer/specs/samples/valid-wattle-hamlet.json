@@ -1,0 +1,19 @@
+{
+  "name": "eldermill",
+  "intent": "small farming hamlet around a central well",
+  "style_theme": {
+    "label": "Late Medieval Wattle",
+    "description": "Wattle-and-daub walls, thatched roofs, exposed timber framing, rough-hewn rubble paths between buildings.",
+    "vibe_tags": ["rustic", "agrarian", "historical", "timber_framed"]
+  },
+  "anchor_position": [-145, 121, 158],
+  "approximate_radius": 30,
+  "central_feature": { "kind": "well", "prefab_ref": "synthoverseer/well_round_stone_v1" },
+  "buildings": [
+    { "role": "main_house",   "prefab_ref": "synthoverseer/wattle_cottage_2story_v1", "near": "central",     "facing": "central", "min_spacing": 8 },
+    { "role": "barn",         "prefab_ref": "synthoverseer/wattle_barn_v1",           "near": "NE",          "facing": "central", "min_spacing": 10 },
+    { "role": "chicken_coop", "prefab_ref": "synthoverseer/coop_small_v1",            "near": "main_house",  "min_spacing": 4 },
+    { "role": "smithy",       "prefab_ref": "synthoverseer/smithy_stone_v2",          "near": "edge",        "facing": "central", "min_spacing": 8 }
+  ],
+  "paths": { "kind": "auto", "block": "Rubble_Stone" }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "overpopulated_v1",
+  "intent": "v1 cap is 10 buildings; this has 11",
+  "style_theme": {
+    "label": "Crowded",
+    "description": "Too many buildings packed into one plan.",
+    "vibe_tags": ["urban"]
+  },
+  "anchor_position": [0, 64, 0],
+  "approximate_radius": 24,
+  "buildings": [
+    { "role": "house_01", "prefab_ref": "synthoverseer/cottage_v1", "near": "central" },
+    { "role": "house_02", "prefab_ref": "synthoverseer/cottage_v1", "near": "N" },
+    { "role": "house_03", "prefab_ref": "synthoverseer/cottage_v1", "near": "NE" },
+    { "role": "house_04", "prefab_ref": "synthoverseer/cottage_v1", "near": "E" },
+    { "role": "house_05", "prefab_ref": "synthoverseer/cottage_v1", "near": "SE" },
+    { "role": "house_06", "prefab_ref": "synthoverseer/cottage_v1", "near": "S" },
+    { "role": "house_07", "prefab_ref": "synthoverseer/cottage_v1", "near": "SW" },
+    { "role": "house_08", "prefab_ref": "synthoverseer/cottage_v1", "near": "W" },
+    { "role": "house_09", "prefab_ref": "synthoverseer/cottage_v1", "near": "NW" },
+    { "role": "house_10", "prefab_ref": "synthoverseer/cottage_v1", "near": "edge" },
+    { "role": "house_11", "prefab_ref": "synthoverseer/cottage_v1", "near": "anywhere" }
+  ]
+}

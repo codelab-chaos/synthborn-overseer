@@ -1,6 +1,7 @@
 package com.codelabchaos.synthoverseer;
 
 import com.codelabchaos.synthoverseer.commands.OsCommand;
+import com.codelabchaos.synthoverseer.commands.OsTestVillageCommand;
 import com.codelabchaos.synthoverseer.config.ConfigFileSource;
 import com.codelabchaos.synthoverseer.config.JsonConfigFileSource;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
@@ -8,6 +9,7 @@ import com.codelabchaos.synthoverseer.config.SystemPropertyReader;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextRegistry;
 import com.codelabchaos.synthoverseer.context.PromptBuilder;
+import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
@@ -30,6 +32,9 @@ import com.codelabchaos.synthoverseer.tools.creator.RatePrefabTool;
 import com.codelabchaos.synthoverseer.tools.creator.ReviseSpecTool;
 import com.codelabchaos.synthoverseer.tools.creator.SavePrefabTool;
 import com.codelabchaos.synthoverseer.tools.creator.SavedPrefabCatalog;
+import com.codelabchaos.synthoverseer.tools.creator.village.CurrentVillageStore;
+import com.codelabchaos.synthoverseer.tools.creator.village.MaterializeVillageTool;
+import com.codelabchaos.synthoverseer.tools.creator.village.ProposeVillageTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
@@ -47,6 +52,7 @@ import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabDetailsTool;
 import com.codelabchaos.synthoverseer.tools.prefab.SearchPrefabsTool;
+import com.codelabchaos.synthoverseer.tools.scan.RoutePathTool;
 import com.codelabchaos.synthoverseer.tools.scan.ScanTerrainTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
@@ -91,6 +97,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private ToolRegistry toolRegistry;
     private LabelResolver labelResolver;
     private PromptPipeline pipeline;
+    private CurrentVillageStore currentVillageStore;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -140,6 +147,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return pipeline;
     }
 
+    /** Exposed for {@code /os-test-village} (Story 4.16 bonus) — bypasses the LLM. */
+    @Nonnull
+    public CurrentVillageStore currentVillageStore() {
+        return currentVillageStore;
+    }
+
     /**
      * Directory under the deployed save's {@code mods/synthoverseer/} where this plugin's
      * config, generated artefacts (e.g. {@code console-commands.md}), and per-player state
@@ -180,12 +193,16 @@ public class SynthOverseerPlugin extends JavaPlugin {
         //   1. HytaleLoreProvider FIRST — establishes mental model + vocabulary up front so
         //      the LLM reads subsequent context segments through the right lens.
         //   2. PlayerInfoProvider second — concrete "who/where am I talking to" facts.
-        //   3. SavedPrefabContextProvider — catalog-primed generation memory (Story 4.9).
+        //   3. CreatorPrimerProvider — Creator-tier tool sequencing primer. Teaches the LLM
+        //      which tool to call when (propose → revise → materialize → save loop, village
+        //      flow ordering, catalog-first reuse). ~150 tokens; saves MAX_TOOL_ROUNDS budget.
+        //   4. SavedPrefabContextProvider — catalog-primed generation memory (Story 4.9).
         //      Compact list of top-rated saved buildings the LLM should riff on. Always-on;
         //      empty catalog produces no segment.
         List<ContextProvider> providers = List.of(
                 new HytaleLoreProvider(),
                 new PlayerInfoProvider(),
+                new CreatorPrimerProvider(),
                 new SavedPrefabContextProvider(savedPrefabCatalog)
         );
         contextRegistry = new ContextRegistry(providers);
@@ -231,12 +248,18 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // / save_prefab (reads). In-memory only with a 30-minute TTL since last touch.
         CurrentSpecStore currentSpecStore = new CurrentSpecStore();
 
+        // Per-player active VillagePlan store for Epic D (Story 4.16). Same pattern as
+        // currentSpecStore — propose_village writes, materialize_village reads. Saved on
+        // the plugin instance for the /os-test-village command (which bypasses the LLM).
+        currentVillageStore = new CurrentVillageStore();
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
                 new SurroundingsTool(),
                 new ProspectBlocksTool(),
                 new ScanTerrainTool(),
+                new RoutePathTool(),
                 new PlaceBlocksTool(),
                 new PlacePrefabTool(prefabCatalog, placementJournal),
                 new SearchPrefabsTool(prefabCatalog),
@@ -248,6 +271,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ProposeBuildingTool(currentSpecStore),
                 new ReviseSpecTool(currentSpecStore),
                 new MaterializeBuildingTool(currentSpecStore, placementJournal),
+                new ProposeVillageTool(currentVillageStore),
+                new MaterializeVillageTool(currentVillageStore, placementJournal),
                 new SavePrefabTool(currentSpecStore, savedPrefabCatalog),
                 new ListSavedPrefabsTool(savedPrefabCatalog),
                 new RatePrefabTool(savedPrefabCatalog),
@@ -265,6 +290,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         pipeline = new PromptPipeline(this);
 
         getCommandRegistry().registerCommand(new OsCommand(this));
+        getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
 
         String mode = config.isStubMode() ? "stub" : "live";
         String model = config.model() == null ? "<unset>" : config.model();

@@ -1017,7 +1017,7 @@ Once the loop works at the spec-only and materialize level, conversational refin
 
 #### Story 4.7: `revise_spec` Tool — Patch Operations
 
-Status: Open. The "make it taller, add a window" tool.
+Status: Closed (2026-05-28). Live conversation-driven smoke (`/os make it taller and add a south window`) ready for in-game verification.
 
 `revise_spec({patches: [{op, path?, value?, ...}]})` applies a list of patch operations to the current per-player spec, re-validates, and returns the updated spec for review.
 
@@ -1032,9 +1032,22 @@ Implementation notes:
 - Patches are deterministic and idempotent within a single call.
 - Conversation memory: track `current_spec` per player UUID with a TTL (say, 30 minutes since last revision).
 
+Delivered:
+
+- `SpecPatcher` (stateless final class) implementing all four v1 ops:
+  - **`set`** with an allowlist of 11 paths (`/height`, `/footprint/length`, `/footprint/width`, `/walls/primary`, `/walls/accent`, `/floor`, `/roof/shape`, `/roof/block`, `/roof/pitch_blocks`, `/style/label`, `/style/description`). Unsupported paths fail with a clear listing of valid options so the LLM can pick one and retry without a guess.
+  - **`add_opening`** with the same field shape as the schema's opening object (defaults `size=1`, `y_from_floor=0` when omitted).
+  - **`remove_opening`** by `(wall, offset)` match — drops the first match, fails descriptively when there's no match.
+  - **`swap_block_role`** as a convenience alias for `set` on the four block-role slots (`walls.primary`, `walls.accent`, `floor`, `roof.block`). Matches the LLM's likely phrasing ("swap stone for wood") better than its `set`-on-path equivalent.
+- All failures carry a `/patches/<index>` prefix in the error so the tool surfaces "the third patch failed because..." rather than "something failed."
+- `ReviseSpecTool` (`name=revise_spec`): reads patches up front (fails fast on shape errors before any world-thread hop); resolves player UUID via world hop; looks up the active spec (no-spec gets `preserved:false` since there's nothing to preserve; everything else gets `preserved:true` so the LLM knows the previous spec is still live); applies via `SpecPatcher`; pre-flights the result through `SpecCompiler.compile` so a height bump that breaks a window's vertical fit surfaces here, not at materialise; commits via `CurrentSpecStore.put` which also refreshes the 30-min TTL.
+- Diff-aware summary text — e.g. `"Revised 'tudor_garden_shed': height 3→4; added 1 opening. 42 blocks."` Tells the player + LLM what actually changed without dumping the whole spec.
+- Wired into `SynthOverseerPlugin.setup()` alongside `propose_building` and `materialize_building`. Boot log shows `revise_spec+`.
+- Tests: 14 in `SpecPatcherTest` (per-op coverage, patch-order semantics, unknown-op listing valid ops, unsupported-set-path listing valid paths, bad-value-type rejection, empty-list no-op, immutability of caller input) + 5 in `ReviseSpecToolTest` (stable name, description names every op + advertises atomic-on-failure, schema requires patches with maxItems cap, null-player envelope with `preserved:false`, every error envelope carries `preserved`). All green. Project total: 123 unit tests across 13 creator + non-creator test classes.
+
 #### Story 4.8: `save_prefab` Tool + Catalog Sidecar Persistence
 
-Status: Open. Closes the loop — "save the one we just built."
+Status: Closed (2026-05-28). Live `/os save this as <name>` + recall flow ready for in-game verification.
 
 `save_prefab({name, tags?, comments?, rating?})` writes the current materialized prefab to `<save>/Prefabs/synthoverseer/<name>.prefab.json` (via Story 4.4's helper) AND appends a catalog entry to `<save>/mods/synthoverseer/prefab_catalog.json` carrying the original BuildingSpec, style block, footprint, blocks_used, tags, rating, and pointer to the .prefab.json.
 
@@ -1050,13 +1063,24 @@ Implementation notes:
 - Catalog file = single JSON object with `{version: 1, prefabs: [...]}` array. Append-only; rating/comments mutate in place; ids are unique.
 - Style label/description are LLM-authored at materialize time and carried through; not re-derived.
 
+Delivered:
+
+- `SavedPrefabCatalog` (record-based) at `<save>/mods/synthoverseer/prefab_catalog.json`. Atomic temp-write-then-rename persistence on every mutation (`put`, `update`). Corrupt-file recovery: if load can't parse the JSON, the file is renamed aside to `prefab_catalog.json.corrupt-<epoch>` and an empty catalog starts, so a botched save never blocks plugin startup. The `Entry` record carries the full Style block, footprint, blocks_used, tags, rating, comments, saved_at/by, prefab_path, source, AND the inlined `BuildingSpec` — Story 4.9's catalog-primed generation can re-derive variants from intent without re-extracting from blocks.
+- **Three tools, one catalog**:
+  - `save_prefab` (`name`, `tags?`, `rating?`, `comment?`) — reads the calling player's active spec from `CurrentSpecStore`; resolves the player UUID + username via world-thread hop; compiles via `SpecCompiler`; calls `PrefabHelper.save` to write the Hytale-native `.prefab.json` under `synthoverseer/<name>`; appends a sidecar entry with the inlined original spec. Refuses if no active spec or if the name fails the `^[a-z][a-z0-9_/-]{1,63}$` pattern.
+  - `list_saved_prefabs` (`style_substring?`, `tag?`, `min_rating?`, `limit?`) — AND-combined filters, newest-first sort by `saved_at`, default limit 25 / max 100. Distinct from `search_prefabs` (which covers the 7,800 bundled Hytale prefabs).
+  - `rate_prefab` (`id`, `rating?`, `comment?`) — latest rating wins (no averaging in v0); comments accumulate with the caller's username + ISO timestamp. At least one of rating/comment is required.
+- Tool naming: `list_saved_prefabs` rather than the sprint board's original `list_prefabs` — the latter would collide with the LLM's expectation around `search_prefabs` (bundled). Explicit "saved" prefix removes the ambiguity.
+- All three wired into `SynthOverseerPlugin.setup()` after `materialize_building`. Boot log shows `save_prefab+, list_saved_prefabs+, rate_prefab+`.
+- Tests: 26 new tests across `SavedPrefabCatalogTest` (7: missing file, put-reload round-trip preserving the inlined spec, update mutator + persistence, update on unknown id, put with duplicate id overwrites, corrupt file moved aside, rendered JSON on disk parses cleanly via `@TempDir`), `SavePrefabToolTest` (6 surface checks), `ListSavedPrefabsToolTest` (8: no-args newest-first ordering, style substring case-insensitive matches label OR description, tag exact match, min_rating filter, compound filters, limit cap, empty-catalog envelope), `RatePrefabToolTest` (5 surface + envelope checks). All green. Project total: **149 unit tests, 0 failures, 1 opt-in integration ignored**.
+
 ### Epic C: Catalog & Memory
 
 Once we have a few prefabs, the Overseer's "memory" through the catalog is what makes Phase 5 (catalog-primed generation) interesting.
 
 #### Story 4.9: Catalog-Primed Generation (Read-side of Memory)
 
-Status: Open.
+Status: Closed (2026-05-28). Live "riff on saved Tudor" smoke ready for in-game verification once a few prefabs are saved.
 
 When the LLM gets a `propose_building` request, a pre-step searches the catalog for entries matching the style request (by `style.label`, by `style.description` substring, by `vibe_tags`, by rating ≥ N). Top matches are injected into the prompt as "here's what's worked before for this style."
 
@@ -1066,9 +1090,25 @@ Acceptance:
 - Catalog entries with rating ≤ 2 are filtered out so known-bad designs don't influence new generations.
 - Per-style match cap (e.g. top 3) to keep prompt tokens bounded.
 
+Delivered:
+
+- `SavedPrefabContextProvider` — implements the existing `ContextProvider` interface. Always-on injection rather than the vision doc's "pre-step before propose_building." Reasoning: one round-trip instead of two, works across `revise_spec` and conversational follow-ups too (not just initial proposal), and the token cost is small (≤ `MAX_ENTRIES` × ~50 chars).
+- Ranking rule: rating ≥ `MIN_RATING=3` filter, sort by rating descending, ties broken by newer `saved_at`, cap at `MAX_ENTRIES=5`. Empty catalog or all-low-rated entries produce no segment (absence is the signal).
+- Rendered segment shape:
+  ```
+  [saved-prefabs] Top-rated buildings you have authored — riff on these when proposing variants...
+    - tudor_garden_shed | Tudor Garden Shed | 4×3 | rated 5 | rustic
+    - late_victorian_townhouse_v1 | Late Victorian | 5×5 | rated 5 | historical
+  ```
+  Each line is one entry; LLM reads which prior design to riff on without needing a tool call.
+- Wired into `SynthOverseerPlugin.setup()` as the third context provider (after `hytale-lore`, `player-info`). `SavedPrefabCatalog` instantiation moved earlier in `setup()` so the provider can read it. Boot log shows `context-providers=[hytale-lore,player-info,saved-prefabs]`.
+- Configurable: `overseer.context.saved-prefabs.enabled=false` opts out. Operators who want lookup-on-demand (LLM calls `list_saved_prefabs` explicitly) can disable the ambient injection.
+- Tests: 9 in `SavedPrefabContextProviderTest` covering empty-catalog no-segment, MIN_RATING filter, all-low-rated catalog no-segment, rating-dominates-recency, tie-break-uses-newer-saved-at, MAX_ENTRIES cap, rendered-segment-contains-id+label+footprint+rating, segment-name-matches-config-key, provider-ignores-player-ref. All green. Project total: **158 unit tests, 0 failures, 1 opt-in integration ignored**.
+- Deferred: the vision doc's full style-conditional matching (substring against `style.description` + `vibe_tags` weighting) — for v1 we surface the highest-rated entries unconditionally. Style filtering moves into the LLM's job (it sees the labels and picks which to riff on). Add a `style_hint` param + filter to the context provider if v1 turns out too noisy in practice.
+
 #### Story 4.10: Block Role Catalog Auto-Harvest
 
-Status: Open. Promotes the hand-seeded Story 4.2 list to a discovered one.
+Status: Closed (2026-05-28). Live in-game harvest verified once the plugin starts against a running server.
 
 Walk `BlockType.getAssetMap()` at plugin setup, classify each block by structural role (heuristic: name prefix + tags), and write the harvested catalog. Operator can override per-role with hand entries.
 
@@ -1078,9 +1118,17 @@ Acceptance:
 - Hand-curated overrides at `<save>/mods/synthoverseer/block_roles_overrides.json` are merged on top.
 - LLM gets the expanded palette in `list_block_roles` and starts producing visibly more varied designs.
 
+Delivered:
+
+- `BlockRoleHarvester` — pure classifier over a `Collection<String>` of block ids. Six ordered regex rules (doors → windows → roofs → decorative → walls → floor) plus an exclude pattern list (state-variant pseudo-ids with leading `*`, `_State_Definitions_`, debug/build/editor blocks, `Empty` sentinel, stairs, stalactites). Walls + floor cross-classify on shared materials (Rock + Wood planks land in both). Per-bucket cap of `BUCKET_CAP=60` keeps `list_block_roles` output focused. Deterministic — same input ids produce identical output bucket lists (sort + dedupe).
+- `BlockRoleOverrides` — loads `<save>/mods/synthoverseer/block_roles_overrides.json` with optional `add` and `remove` sections per role. Missing or malformed file degrades to `EMPTY` with a WARN log (operator can recover). Custom role buckets are allowed — operators can add e.g. `fence_blocks` and the LLM will see it via `list_block_roles`.
+- `BlockRoleCatalog.harvest(blockIds, overrides)` — new factory implementing the documented merge order: harvest → strip removes → append adds (deduped) → cap. Stable iteration order via `KNOWN_ROLES` first.
+- `SynthOverseerPlugin.buildBlockRoleCatalog()` — try-harvest, fall-back-to-bundled-hand-seeded on SDK failure. Boot log shows `[block-roles] harvested catalog: <N> roles, <M> block ids (overrides applied/none)`.
+- Tests: **23 new tests** across `BlockRoleHarvesterTest` (11: each bucket gets a representative real id from the prefab index, excluded id classes never land in any bucket, walls/floor cross-classification on Rock+planks, per-bucket cap honoured with 110 fake walls, deterministic two-run equality, empty input safety), `BlockRoleOverridesTest` (5: missing file → `EMPTY`, malformed → `EMPTY`, well-formed add+remove parsing, missing section treated as empty, blank/non-string ids filtered on load), `BlockRoleCatalogHarvestTest` (7: no-overrides pure-harvest, remove strips, add injects, add-then-remove order doc-pinned, duplicates dedupe, custom-role-bucket allowed, empty-registry empty-but-valid catalog). All green. Project total: **181 unit tests, 0 failures, 1 opt-in integration ignored**.
+
 #### Story 4.11: Built-In Prefab Ingestion (One-Time Script)
 
-Status: Open. The "the Overseer wakes up already knowing thousands of designs" boot.
+Status: Closed (2026-05-28) — **deferred as written, replaced by an ambient nudge**. The core value 4.11 chased turned out to be already delivered by adjacent work plus a tiny prompt change.
 
 `tools/overseer/ingest-builtin-prefabs.js` walks `_Assets/Server/Prefabs/`, for each `.prefab.json` derives bounding box / dominant materials / category path, has the Overseer LLM author a `style: {label, description, vibe_tags}` interpretation in batch mode, and writes a catalog entry tagged `source: "hytale_builtin"`.
 
@@ -1094,6 +1142,22 @@ Implementation notes:
 
 - Filter to subdirectories that resemble buildings (skip cave formations, geysers) for the first pass. We can re-ingest other categories later if useful.
 - Style interpretation is LLM-authored; we accept some noise. Rating defaults to 3.
+
+Why deferred:
+
+- The bundled Hytale catalog of 7,825 prefabs is **already searchable and placeable** via Story 4.8's adjacent tools — `PrefabCatalog` (the in-memory index from `hytale-prefabs-index.json`) plus `search_prefabs`, `prefab_details`, and `place_prefab`. The LLM can already filter by category, name substring, contains_block, footprint caps, and instantiate any of them.
+- What 4.11 specifically would have added on top: (a) ambient awareness of the bundle in every prompt without a tool call, and (b) baked LLM-authored style interpretations so the bundled entries appear alongside user saves in `SavedPrefabContextProvider`.
+- (a) is the load-bearing value; (b) is enrichment. We get (a) for ~50 tokens/turn by augmenting `SavedPrefabContextProvider` with a one-paragraph nudge about the bundle pool — done in this same session, see Story 4.9 delivered notes for the updated render. (b) would have cost ~7,825 LLM calls ($8–80 in OpenRouter + hours of script work) and the LLM can re-derive style interpretation from each prefab's path + top_blocks on demand via `prefab_details`.
+
+Reframe for future work:
+
+- Worth picking up later as a **preconfigured palette / theme category library**: a small curated `<save>/mods/synthoverseer/theme_palettes.json` that maps named themes (e.g. `rustic_grasslands_village`, `desert_caravan`, `dark_temple_dungeon`) to (a) a category-path scope (`Monuments/Incidental/Grasslands/Houses/...`), (b) a wall/roof/door palette suggestion, and (c) a one-line aesthetic description.
+- The LLM picks a theme; the village planner (Epic D) draws prefabs from the themed category and the BuildingSpec compiler defaults to the themed palette. No LLM calls during ingest — it's a hand-curated lookup table the operator can extend.
+- Smaller scope, no per-prefab style baking, leans on the existing `search_prefabs` for prefab-level lookup. Carve as a new story under Epic C or whenever village themes need concrete starting points.
+
+Ambient-nudge change shipped:
+
+- `SavedPrefabContextProvider.render` now always emits the bundled-catalog nudge ("Bundled Hytale catalog (~7,800 prefabs across Monuments/Incidental, Trees, Cave, Dungeon, Plants, Rock_Formations, Mineshaft) is searchable via `search_prefabs` + `place_prefab`...") even when the saved catalog is empty. Test contract updated: two prior tests that asserted "empty catalog → no segment" flipped to "empty catalog → bundled nudge only, no saved-list section." 9 tests still pass.
 
 ### Epic D: Village Layer
 

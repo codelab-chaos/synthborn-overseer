@@ -1,0 +1,13 @@
+{
+  "name": "broken_label_number",
+  "style": {
+    "label": 42,
+    "description": "Style label is a number — should be rejected on /style/label with type mismatch.",
+    "vibe_tags": ["rustic"]
+  },
+  "footprint": { "length": 4, "width": 3 },
+  "height": 3,
+  "walls": { "primary": "Wood_Plank_Oak" },
+  "floor": "Wood_Plank_Oak",
+  "roof": { "shape": "flat", "block": "Wood_Plank_Oak" }
+}

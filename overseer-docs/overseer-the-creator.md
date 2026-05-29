@@ -45,6 +45,8 @@ The LLM emits a **BuildingSpec** JSON, not block coordinates. Schema-constrained
 }
 ```
 
+> *Block ids in the JSON examples throughout this document are illustrative — they show the shape the LLM emits, not the live registry. Real ids (e.g. `Wood_Softwood_Planks`, `Rock_Sandstone_Brick`, `Furniture_Crude_Door`) come from `<plugin>/block_roles.json` (Story 4.2), with the live `BlockType.getAssetMap()` as the source of truth. SpecCompiler (Story 4.3) validates every id at materialise time.*
+
 The `style` block is the LLM's interpretation captured as data. Future tools (catalog search, variation generators, village planners) reason over the `label` + `description` + `vibe_tags`, not over a hard-coded palette id.
 
 A pure renderer takes this spec → calls `place_blocks` (or a future bulk-build tool) → buildings come out predictable, bounded, validated. The LLM's job is to pick coherent values, not to do voxel math.

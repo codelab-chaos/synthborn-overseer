@@ -848,7 +848,7 @@ The minimum to get the design-and-place loop working at all. Schema first, compi
 
 #### Story 4.1: BuildingSpec v1 JSON Schema
 
-Status: Open. Highest leverage of all M4 work — every other story depends on this contract.
+Status: Closed (2026-05-28).
 
 Author the canonical JSON Schema for the LLM's intent format at `mods/SynthOverseer/specs/building-spec.v1.json`. Required-fields strict; enums for shapes, openings, axes; integer bounds for footprint and height; `style: {label, description, vibe_tags}` block for the LLM's interpretation.
 
@@ -864,9 +864,17 @@ Implementation notes:
 - Capture the schema version (`"$id": "...v1"`) so future iterations can migrate cleanly.
 - The `style` block is free-text in `label` / `description` (LLM interpretation), enum-bounded in `vibe_tags` (we curate ~30 tags initially).
 
+Delivered:
+
+- Schema at `src/main/resources/synthoverseer/specs/building-spec.v1.json` (210 lines). v1 contract: rectangular footprint (2–7), height 2–6, `style.vibe_tags` enum-bounded to 27 curated tags, openings capped at ≤ 2 doors / ≤ 4 windows via `contains/maxContains`, gabled-roof `pitch_blocks` required via conditional `allOf`.
+- `BuildingSpecSchemaTest` (5 tests): valid Tudor sample passes; broken samples fail at the expected JSON Pointer (`/walls`, `/footprint/length`, `/openings/0/type`, `/style/label`).
+- Test-only `com.networknt:json-schema-validator:1.5.4` dependency. Production code does **not** validate at runtime in v1 — the LLM provider enforces the schema as a tool-call parameter constraint (Story 4.5 will pass the schema to OpenAI's `tools[]` array). If we ever need request-boundary defence-in-depth, promote the validator to `implementation`.
+- Sample fixture `valid-tudor-shed.json` scrubbed to use real Hytale block ids (`Wood_Softwood_Planks`, `Furniture_Crude_Door`, `Cloth_Roof_Hide_Flat`, etc.) so Story 4.5 can reuse it as the propose_building golden sample.
+- `overseer-the-creator.md` carries a one-line footnote near the first BuildingSpec example noting the doc's JSON ids are illustrative and the live source of truth is `block_roles.json` + `BlockType.fromString` at materialise time.
+
 #### Story 4.2: Block Role Catalog (Hand-Seeded)
 
-Status: Open. Unblocks the LLM's palette-selection without us authoring "Victorian.json".
+Status: Closed (2026-05-28). Live LLM-driven smoke test (BuildingSpec round-trip) deferred to Story 4.5 when `propose_building` lands.
 
 Hand-write `<save>/mods/synthoverseer/block_roles.json` with ~5-10 blocks per structural role: `wall_blocks`, `floor_blocks`, `roof_blocks`, `door_blocks`, `window_blocks`, `decorative_blocks`. Seed values from blocks we've already validated work in `place_blocks`.
 
@@ -881,9 +889,18 @@ Implementation notes:
 - This is intentionally a hand list, not a harvest from `BlockType.getAssetMap()`. The harvester is Story 4.10 (Epic C); for the v1 loop, 20-30 hand-chosen blocks is enough to test interesting things.
 - Per-role lists, lowercase role keys, strings only. No metadata in v1.
 
+Delivered:
+
+- Seed file at `src/main/resources/synthoverseer/block_roles.json` — 51 block ids across 6 structural roles. Every id was sampled from `docs/hytale-prefabs-index.json` `top_blocks`, so each is verified to appear in at least one Hytale-shipped prefab (i.e. `BlockType.fromString` accepts it). No more pseudo-ids like `Wood_Plank_Oak`.
+- `BlockRoleCatalog` loader: classpath-resource read, pins known roles first in declared order so prompt ordering is deterministic across re-deploys; metadata keys (`_note`, `version`) are filtered from the role surface. Loading failures degrade to an empty catalog with a WARN log — never crash plugin setup.
+- `ListBlockRolesTool` (`name="list_block_roles"`): optional `role?` arg, case-insensitive. No args → full dump with per-role purpose hints baked into the tool (kept out of the JSON file so phrasing tweaks don't churn the seed data). Unknown role → structured `{"error":"unknown role","available":[…]}`.
+- Wired into `SynthOverseerPlugin.setup()`. Boot log now reports `[block-roles] loaded v1 catalog with 6 roles, 51 block ids` and `list_block_roles+` in the tool roster.
+- Tests: 7 in `BlockRoleCatalogTest` (load shape, per-role minimum count, staple-id presence, unknown-role safety, order stability, empty-catalog safety, metadata-key isolation) + 5 in `ListBlockRolesToolTest` (no-args dump, single-role narrow, purpose-hint surface, unknown-role error, case-insensitive matching). All green.
+- Story 4.10 (auto-harvest from `BlockType.getAssetMap()` with operator overrides) keeps the file shape and loader API stable, so the swap is transparent to `propose_building` later.
+
 #### Story 4.3: SpecCompiler — BuildingSpec → Block List
 
-Status: Open. The deterministic heart of the system.
+Status: Closed (2026-05-28).
 
 Implement `SpecCompiler.toBlocks(BuildingSpec, originX, originY, originZ) → List<BlockPlacement>` that converts a validated spec into the exact block list to place. Pure code, no LLM in the loop.
 
@@ -899,6 +916,15 @@ Implementation notes:
 - v1 supports rectangular footprint, flat OR single-pitch roof, openings on the 4 cardinal walls.
 - Walls always 1 thick; floor 1 layer; roof 1 layer (flat) or 1-pitch-block per row (gabled). Multi-thick walls come later.
 - The renderer produces a `List<BlockPlacement>` not direct `place_blocks` calls; this lets us batch placements, run sanity checks, and add undo support before any block hits the world.
+
+Delivered:
+
+- `BlockPlacement` record (`x, y, z, blockId`) — the output unit, intentionally decoupled from Hytale's `BlockSelection` so the compiler stays a pure function tested without the SDK on the classpath.
+- `BuildingSpec` POJO record (mirrors the v1 JSON schema), with nested records (`Style`, `Footprint`, `Walls`, `Roof`, `Opening`) and three enums (`Shape`, `OpeningType`, `Wall`). Compact constructors enforce non-null fields as defence in depth so a deserialiser bug or a hand-built test spec can't slip an invalid shape past the compiler.
+- `SpecCompiler.compile(spec, originX, originY, originZ) → List<BlockPlacement>` — deterministic, validates geometry (footprint 2..7, height 2..6, gabled pitch fits width, openings fit walls, doors fit vertically as 2-tall, roof peak ≤ y=255, ≤ 200 total cells). Block-id existence is **not** checked here — that's the materialize layer's job (Story 4.6) calling `BlockType.fromString` so unit tests don't need the Hytale runtime.
+- Coordinate convention pinned: origin is SW corner of the floor; floor at `y=originY`, walls at `y=originY+1..originY+height`, roof above. Doors cut 2 cells (bottom = door block, top = air); windows replace 1 wall cell with the window block. Gabled ridge runs along +X, narrowing by 2 per row in Z.
+- `SpecCompilerTest` (11 tests): rectangular and square footprints with exact placement counts (5×4×4 flat = 96 cells, 3×3×2 = 34), door cuts 2 cells with bottom-=-door / top-=-air verified, multi-opening coexistence, gabled-row-narrowing widths checked per layer, min-size 2×2×2 = 16, determinism across repeat calls, structured `IllegalArgumentException` paths for oversized footprint, opening outside wall, door too tall for wall, world-height overflow. All green.
+- Not wired into a tool yet — Story 4.5 (`propose_building`) will deserialise JSON into `BuildingSpec`; Story 4.6 (`materialize_building`) will pipe the compiler output through `place_blocks` / `BlockSelection` with `BlockType.fromString` validation.
 
 #### Story 4.4: Prefab Persistence via PrefabStore (Read + Write)
 

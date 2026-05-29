@@ -1,0 +1,13 @@
+{
+  "name": "broken_too_wide",
+  "style": {
+    "label": "Sprawling Hall",
+    "description": "Footprint exceeds the v1 hard cap of 7 — should be rejected on /footprint/length.",
+    "vibe_tags": ["imposing"]
+  },
+  "footprint": { "length": 12, "width": 6 },
+  "height": 4,
+  "walls": { "primary": "Rock_Stone" },
+  "floor": "Rock_Stone",
+  "roof": { "shape": "flat", "block": "Wood_Plank_Oak" }
+}

@@ -19,6 +19,13 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("com.hypixel.hytale:Server:0.5.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // Test-only JSON Schema validator. Used to pin BuildingSpec v1's contract — valid samples
+    // pass, deliberately-broken samples fail at the expected JSON Pointer. Production code
+    // does NOT validate at runtime in v1; the LLM provider enforces the schema as a tool-call
+    // parameter constraint (Story 4.5). If we ever need defense-in-depth at request boundaries,
+    // we can promote this to `implementation` then.
+    testImplementation("com.networknt:json-schema-validator:1.5.4")
 }
 
 java {

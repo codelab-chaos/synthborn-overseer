@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BuildingSpec",
+  "description": "The Overseer's typed intent format for a single building. The LLM authors this; SpecCompiler (Story 4.3) renders it to deterministic block placements. v1 scope: rectangular footprint, flat or gabled roof, openings on the four cardinal walls. Symmetry, variation, and per-row palette overrides are intentionally out of v1 (see overseer-the-creator.md sections 5 and 7).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "style", "footprint", "height", "walls", "floor", "roof"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Stable identifier the catalog uses. Lowercase, underscores or hyphens. Not user-facing copy.",
+      "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+    },
+    "style": {
+      "type": "object",
+      "description": "The LLM's interpretation of the requested style, captured as data so the catalog and future variants can reason over it without re-deriving from blocks.",
+      "additionalProperties": false,
+      "required": ["label", "description", "vibe_tags"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Short human-readable name for the style — 'Late Victorian', 'Tudor Cottage', 'Crude Outpost'.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "description": "1-3 sentences expanding on the style's visual signature. Stored on the prefab so catalog search can match by free-text description.",
+          "minLength": 8,
+          "maxLength": 512
+        },
+        "vibe_tags": {
+          "type": "array",
+          "description": "Bounded enum of style-vibe tags. Curated short list in v1; expand when catalog search reveals gaps.",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "rustic",
+              "urban",
+              "historical",
+              "modern",
+              "ornate",
+              "minimal",
+              "cozy",
+              "imposing",
+              "ruined",
+              "industrial",
+              "agrarian",
+              "military",
+              "religious",
+              "mercantile",
+              "residential",
+              "shelter",
+              "wood_heavy",
+              "stone_heavy",
+              "brick_heavy",
+              "timber_framed",
+              "fortified",
+              "elven",
+              "dwarven",
+              "human",
+              "tropical",
+              "coastal",
+              "alpine",
+              "underground"
+            ]
+          }
+        }
+      }
+    },
+    "footprint": {
+      "type": "object",
+      "description": "Ground-plane extent in blocks. v1 hard cap of 7 on either axis matches the materialize-building safety cap (Story 4.6).",
+      "additionalProperties": false,
+      "required": ["length", "width"],
+      "properties": {
+        "length": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 7,
+          "description": "Extent along the +X axis from the build origin, in blocks."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 7,
+          "description": "Extent along the +Z axis from the build origin, in blocks."
+        }
+      }
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 6,
+      "description": "Wall height in blocks above the floor (not counting the roof). v1 hard cap matches Story 4.6."
+    },
+    "walls": {
+      "type": "object",
+      "description": "Wall material(s). The accent block is optional and currently advisory — v1 SpecCompiler may render primary only; accent becomes load-bearing when 4.3 implementation supports it.",
+      "additionalProperties": false,
+      "required": ["primary"],
+      "properties": {
+        "primary": {
+          "$ref": "#/$defs/blockId"
+        },
+        "accent": {
+          "$ref": "#/$defs/blockId"
+        }
+      }
+    },
+    "floor": {
+      "$ref": "#/$defs/blockId",
+      "description": "Single floor block. v1 renders one layer of this across the footprint."
+    },
+    "roof": {
+      "type": "object",
+      "description": "Roof shape and material. v1 supports flat (1 layer across the footprint) and gabled (peaked along the +X axis, rising pitch_blocks rows toward the centre).",
+      "additionalProperties": false,
+      "required": ["shape", "block"],
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": ["flat", "gabled"]
+        },
+        "block": {
+          "$ref": "#/$defs/blockId"
+        },
+        "pitch_blocks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Rows of pitch above the wall top, only meaningful when shape=gabled. SpecCompiler ignores this for flat roofs."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "shape": { "const": "gabled" } } },
+          "then": { "required": ["pitch_blocks"] }
+        }
+      ]
+    },
+    "openings": {
+      "type": "array",
+      "description": "Doors and windows cut into the walls. v1 caps: ≤ 2 doors, ≤ 4 windows (enforced by per-type contains constraints). offset is the position along the wall from the wall's lowest-index corner; SpecCompiler validates it fits within (length|width) − size.",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "wall", "offset", "block"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["door", "window"]
+          },
+          "wall": {
+            "type": "string",
+            "enum": ["north", "south", "east", "west"]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6,
+            "description": "0-indexed position along the wall, measured from the wall's lowest-coordinate corner."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2,
+            "description": "Width of the opening in blocks. Defaults to 1 when omitted."
+          },
+          "y_from_floor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Vertical offset of the opening's lowest row above the floor. Doors typically 0 (floor-level); windows typically 1 or higher. SpecCompiler clamps to wall height."
+          },
+          "block": {
+            "$ref": "#/$defs/blockId"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "description": "v1 caps ≤ 2 doors. Each forbidden door past index 2 is matched by contains; maxContains=2 means: at most 2 items that match 'is a door' may exist.",
+          "contains": { "properties": { "type": { "const": "door" } } },
+          "minContains": 0,
+          "maxContains": 2
+        },
+        {
+          "description": "v1 caps ≤ 4 windows. Same shape as the door cap above.",
+          "contains": { "properties": { "type": { "const": "window" } } },
+          "minContains": 0,
+          "maxContains": 4
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "blockId": {
+      "type": "string",
+      "description": "A Hytale block id like 'Wood_Plank_Oak', 'Rock_Stone_Brick', 'Door_Iron'. The schema only checks shape; SpecCompiler validates existence via BlockType.fromString and rejects unknown ids with a structured error the LLM can recover from.",
+      "pattern": "^[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$",
+      "minLength": 2,
+      "maxLength": 64
+    }
+  }
+}

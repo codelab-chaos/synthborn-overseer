@@ -51,8 +51,13 @@ public final class ExecCommandTool implements Tool {
 
     public static final String NAME = "exec_command";
 
-    private static final long DISPATCH_TIMEOUT_MS = 10_000L;
-    private static final long WORLD_HOP_TIMEOUT_MS = 12_000L;
+    // Some commands (notably /undo on large BlockSelection.place results) take >10s to
+    // complete. Live test on 2026-05-28: undo of a 7x7x7 prefab placement clocked at ~10s
+    // and our 10s budget reported "await failed" while BuilderTools logged success in
+    // parallel — the LLM saw a phantom failure and went hunting for clearblocks/delete
+    // commands. Bumped to 30s so write-ish commands resolve before we give up.
+    private static final long DISPATCH_TIMEOUT_MS = 30_000L;
+    private static final long WORLD_HOP_TIMEOUT_MS = 32_000L;
 
     private static final String DESCRIPTION =
             "Execute an in-game console command as the calling player. The sender's own "
@@ -83,7 +88,7 @@ public final class ExecCommandTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(NAME, false);
+        return config.isToolEnabled(NAME, true);
     }
 
     @Override

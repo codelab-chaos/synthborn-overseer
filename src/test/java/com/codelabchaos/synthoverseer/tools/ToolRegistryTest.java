@@ -52,10 +52,13 @@ class ToolRegistryTest {
     }
 
     @Test
-    void disabledByDefault_omittedFromWire_refusedAtExecute() {
+    void explicitlyDisabled_omittedFromWire_refusedAtExecute() {
+        // Tools default-enable now; opt-out is opt-IN to be silent. This test pins the explicit
+        // disable path: setting enabled=false in config must hide the tool from the wire and
+        // refuse execution.
         StubTool t = new StubTool("test_tool");
         ToolRegistry reg = new ToolRegistry(List.of(t));
-        OverseerConfig cfg = configWith(Map.of());   // no toggles
+        OverseerConfig cfg = configWith(Map.of("overseer.tool.test_tool.enabled", "false"));
 
         // Wire: tool is hidden from the model entirely.
         assertEquals("[]", reg.toolsJsonForRequest(cfg));
@@ -67,6 +70,23 @@ class ToolRegistryTest {
         assertTrue(result.toLowerCase().contains("disabled"),
                 "disabled tool should refuse with 'disabled' in the message, got: " + result);
         assertEquals(0, t.calls, "disabled tool's execute() must not be invoked");
+    }
+
+    @Test
+    void enabledByDefault_advertised_andCallable() {
+        // Pin the new default-allow posture: a freshly registered tool with no config toggles
+        // is visible on the wire and runs when called.
+        StubTool t = new StubTool("default_on");
+        ToolRegistry reg = new ToolRegistry(List.of(t));
+        OverseerConfig cfg = configWith(Map.of());
+
+        assertTrue(reg.hasEnabledTools(cfg));
+        String wire = reg.toolsJsonForRequest(cfg);
+        assertTrue(wire.contains("\"name\":\"default_on\""), "expected default-enabled tool in wire: " + wire);
+
+        String result = reg.execute(cfg, "default_on", "{}", null);
+        assertEquals("ok default_on", result);
+        assertEquals(1, t.calls);
     }
 
     @Test
@@ -116,11 +136,12 @@ class ToolRegistryTest {
         StubTool a = new StubTool("alpha");
         StubTool b = new StubTool("bravo");
         ToolRegistry reg = new ToolRegistry(List.of(a, b));
-        OverseerConfig cfg = configWith(Map.of("overseer.tool.alpha.enabled", "true"));
+        // alpha rides the new default-allow; bravo is explicitly opted out.
+        OverseerConfig cfg = configWith(Map.of("overseer.tool.bravo.enabled", "false"));
 
         String wire = reg.toolsJsonForRequest(cfg);
-        assertTrue(wire.contains("\"name\":\"alpha\""), "alpha (enabled) must be in wire: " + wire);
-        assertFalse(wire.contains("\"name\":\"bravo\""), "bravo (disabled) must NOT be in wire: " + wire);
+        assertTrue(wire.contains("\"name\":\"alpha\""), "alpha (default-enabled) must be in wire: " + wire);
+        assertFalse(wire.contains("\"name\":\"bravo\""), "bravo (explicitly disabled) must NOT be in wire: " + wire);
     }
 
     @Test

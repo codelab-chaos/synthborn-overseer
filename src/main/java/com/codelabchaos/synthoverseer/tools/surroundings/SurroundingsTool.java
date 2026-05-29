@@ -118,7 +118,7 @@ public final class SurroundingsTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(NAME, false);
+        return config.isToolEnabled(NAME, true);
     }
 
     @Override

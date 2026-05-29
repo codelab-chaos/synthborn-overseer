@@ -58,11 +58,17 @@ public interface Tool {
     String parameterSchemaJson();
 
     /**
-     * Default: opt-in. Override only if you have a special-case toggle (e.g. always-on tools
-     * that ignore config — rare; usually wrong).
+     * Default: opt-out. Every tool ships enabled; operators turn specific tools off in
+     * config when they have a reason. Single-player dev saves don't need default-deny
+     * speed bumps, and "I added a new tool and forgot to enable it" was the dominant
+     * failure mode under the old default-deny posture.
+     *
+     * <p>Tools that need stricter gating (write effects with multi-player risk, exec_command
+     * etc.) can still override and pass {@code false} to {@code isToolEnabled} to require
+     * explicit opt-in.
      */
     default boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(name(), false);
+        return config.isToolEnabled(name(), true);
     }
 
     /**

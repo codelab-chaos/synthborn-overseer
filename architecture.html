@@ -1,0 +1,804 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynthOverseer Architecture Map</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --ink: #1d2430;
+      --muted: #5f6c80;
+      --line: #d8dee8;
+      --accent: #3b6ea8;
+      --accent-2: #9a3412;
+      --accent-soft: #9ab8d6;
+      --code: #f1f5f9;
+      --shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font: 15px/1.55 "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    code {
+      padding: 0.12rem 0.28rem;
+      border-radius: 4px;
+      background: var(--code);
+      font-family: Consolas, "SFMono-Regular", monospace;
+      font-size: 0.92em;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    nav {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 24px 18px;
+      overflow: auto;
+      border-right: 1px solid var(--line);
+      background: #eef2f8;
+    }
+
+    nav h1 {
+      margin: 0 0 6px;
+      font-size: 1.2rem;
+      line-height: 1.2;
+    }
+
+    nav p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    nav a {
+      display: block;
+      padding: 7px 9px;
+      border-radius: 6px;
+      color: #263244;
+    }
+
+    nav a:hover {
+      background: #dce5f0;
+      text-decoration: none;
+    }
+
+    main {
+      width: min(1280px, 100%);
+      padding: 34px;
+    }
+
+    header {
+      margin-bottom: 24px;
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+
+    header h1 {
+      margin: 0 0 10px;
+      font-size: clamp(2rem, 3vw, 3.1rem);
+      letter-spacing: 0;
+    }
+
+    header p {
+      max-width: 900px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+
+    section {
+      margin: 0 0 22px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+      scroll-margin-top: 24px;
+    }
+
+    section h2 {
+      margin: 0 0 12px;
+      font-size: 1.45rem;
+    }
+
+    section h3 {
+      margin: 20px 0 8px;
+      font-size: 1.05rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 14px 0;
+    }
+
+    .card {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfdff;
+    }
+
+    .card strong {
+      display: block;
+      margin-bottom: 6px;
+      color: #172033;
+    }
+
+    .card span {
+      color: var(--muted);
+    }
+
+    .note {
+      margin: 14px 0;
+      padding: 12px 14px;
+      border-left: 4px solid var(--accent-2);
+      border-radius: 6px;
+      background: #fff7ed;
+      color: #4b2a16;
+    }
+
+    .mermaid-wrap {
+      margin: 16px 0;
+      padding: 14px;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fcfdff;
+    }
+
+    pre.mermaid {
+      min-width: 760px;
+      margin: 0;
+      font-family: Consolas, "SFMono-Regular", monospace;
+      font-size: 0.9rem;
+    }
+
+    table {
+      width: 100%;
+      margin-top: 12px;
+      border-collapse: collapse;
+      font-size: 0.94rem;
+    }
+
+    th,
+    td {
+      vertical-align: top;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+
+    th {
+      background: #f4f7fb;
+      color: #263244;
+      font-weight: 650;
+    }
+
+    details {
+      margin: 10px 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfdff;
+    }
+
+    summary {
+      cursor: pointer;
+      padding: 11px 13px;
+      font-weight: 650;
+    }
+
+    details > div {
+      padding: 0 13px 13px;
+    }
+
+    .pill {
+      display: inline-block;
+      margin: 0 5px 5px 0;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #e2ecf6;
+      color: #1e4774;
+      font-size: 0.82rem;
+      font-weight: 650;
+    }
+
+    .pill-write {
+      background: #fde7dc;
+      color: #7a2f12;
+    }
+
+    .pill-read {
+      background: #e6f0e1;
+      color: #2e5f24;
+    }
+
+    @media (max-width: 840px) {
+      .layout {
+        display: block;
+      }
+
+      nav {
+        position: static;
+        height: auto;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      main {
+        padding: 18px;
+      }
+
+      header,
+      section {
+        padding: 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <nav>
+      <h1>SynthOverseer Map</h1>
+      <p>Class structure and data flow for the SynthOverseer LLM-driven Hytale plugin.</p>
+      <a href="#read-this-first">Read This First</a>
+      <a href="#package-map">Package Map</a>
+      <a href="#boot-flow">Boot Flow</a>
+      <a href="#os-lifecycle">/os Turn Lifecycle</a>
+      <a href="#tool-catalog">Tool Catalog</a>
+      <a href="#placement-undo">Placement &amp; Undo</a>
+      <a href="#context-pipeline">Context Pipeline</a>
+      <a href="#threading">Threading Boundary</a>
+      <a href="#class-index">Class Index</a>
+      <a href="#maintenance">Maintenance Notes</a>
+    </nav>
+
+    <main>
+      <header>
+        <h1>SynthOverseer Architecture Map</h1>
+        <p>
+          A curated flow chart for the SynthOverseer mod &mdash; an LLM-driven in-game assistant ("Overseer")
+          that reads world state, dispatches console commands, and materialises Hytale prefabs on the player's
+          behalf. This file favours the paths developers need to reason about quickly: plugin boot, prompt
+          pipeline, tool dispatch, prefab placement &amp; undo, context provider chain, and the world-thread vs
+          LLM-executor boundary.
+        </p>
+      </header>
+
+      <section id="read-this-first">
+        <h2>Read This First</h2>
+        <div class="grid">
+          <div class="card">
+            <strong>Plugin entrypoint</strong>
+            <span><a href="src/main/java/com/codelabchaos/synthoverseer/SynthOverseerPlugin.java"><code>SynthOverseerPlugin</code></a>
+              wires config, LLM client, context registry, tool registry (14 tools), the placement journal, and the
+              <code>/os</code> command.</span>
+          </div>
+          <div class="card">
+            <strong>Runtime owner</strong>
+            <span><a href="src/main/java/com/codelabchaos/synthoverseer/llm/PromptPipeline.java"><code>PromptPipeline</code></a>
+              runs every <code>/os</code> turn: builds the request, runs a bounded tool-call loop (max
+              <code>MAX_TOOL_ROUNDS = 12</code>), and lands the completion back on the world thread.</span>
+          </div>
+          <div class="card">
+            <strong>Tool surface</strong>
+            <span><a href="src/main/java/com/codelabchaos/synthoverseer/tools/ToolRegistry.java"><code>ToolRegistry</code></a>
+              advertises enabled tools to the LLM as a JSON Schema list and dispatches calls. Tools default to
+              <em>enabled</em>; explicit opt-out via config.</span>
+          </div>
+          <div class="card">
+            <strong>Write-side memory</strong>
+            <span><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/PlacementJournal.java"><code>PlacementJournal</code></a>
+              keeps a per-player rolling stack of prefab placements with block snapshots, so
+              <code>remove_placement</code> can restore arbitrary entries (not just LIFO).</span>
+          </div>
+        </div>
+        <p class="note">
+          Treat this as an architecture atlas, not generated UML. The LLM does the reasoning; this plugin is the
+          glue between Hytale's SDK and the model's tool-call protocol. The interesting parts are the threading
+          boundaries, the tool surface, and the placement-undo state machine.
+        </p>
+      </section>
+
+      <section id="package-map">
+        <h2>Package Map</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart LR
+  Hytale["Hytale SDK / Server Runtime"]
+  Plugin["SynthOverseerPlugin"]
+  Commands["commands\n/os"]
+  UI["ui\nOverseerPromptPage"]
+  LLM["llm\nPromptPipeline + OpenAiClient"]
+  Context["context\nProviders + Registry + Builder"]
+  Config["config\nOverseerConfig + sources"]
+  Tools["tools\nTool + ToolRegistry + 14 impls"]
+  Format["format + lang\nMarkdownRenderer, LabelResolver"]
+  Catalog["tools.prefab\nPrefabCatalog (7,825 entries)"]
+  Journal["tools.place\nPlacementJournal"]
+  NpcIdx["tools.npc\nNpcSearchIndex + DetailReader"]
+  Provider["LLM API\nOpenRouter / LM Studio / etc"]
+
+  Hytale &lt;--&gt; Plugin
+  Plugin --&gt; Commands
+  Plugin --&gt; UI
+  Plugin --&gt; LLM
+  Plugin --&gt; Context
+  Plugin --&gt; Config
+  Plugin --&gt; Tools
+  Tools --&gt; Catalog
+  Tools --&gt; Journal
+  Tools --&gt; NpcIdx
+  Commands --&gt; LLM
+  UI --&gt; LLM
+  LLM --&gt; Provider
+  LLM --&gt; Context
+  LLM --&gt; Tools
+  LLM --&gt; Format
+          </pre>
+        </div>
+        <p>
+          The central split: <em>Java owns the I/O surface</em> (config, world reads/writes, command dispatch,
+          chat output, the placement journal), <em>the LLM owns the reasoning</em> (which tool to call, what to
+          say). <code>PromptPipeline</code> is the only place that talks to the LLM provider; everything else
+          hangs off the tool surface or context providers.
+        </p>
+      </section>
+
+      <section id="boot-flow">
+        <h2>Boot Flow</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+sequenceDiagram
+  participant Server as Hytale Server
+  participant Plugin as SynthOverseerPlugin
+  participant Cfg as OverseerConfig
+  participant LLMc as LlmClient
+  participant Exec as Overseer-LLM Executor
+  participant CtxReg as ContextRegistry
+  participant ToolReg as ToolRegistry
+  participant NpcEvt as AllNPCsLoadedEvent
+  participant Cat as PrefabCatalog
+  participant Jrn as PlacementJournal
+  participant Cmd as Command Registry
+
+  Server-&gt;&gt;Plugin: setup()
+  Plugin-&gt;&gt;Cfg: load(SystemPropertyReader, JsonConfigFileSource)
+  Plugin-&gt;&gt;LLMc: OpenAiClient.fromConfig(cfg).orElse(StubLlmClient)
+  Plugin-&gt;&gt;Exec: newSingleThreadScheduledExecutor("Overseer-LLM")
+  Plugin-&gt;&gt;CtxReg: new(List.of(HytaleLoreProvider, PlayerInfoProvider))
+  Plugin-&gt;&gt;NpcEvt: subscribe(NpcSearchIndex)
+  Plugin-&gt;&gt;Cat: PrefabCatalog.load() reads classpath JSON
+  Plugin-&gt;&gt;Jrn: new PlacementJournal()
+  Plugin-&gt;&gt;ToolReg: new(List.of(14 tools, sharing Cat + Jrn + NpcIndex))
+  Plugin-&gt;&gt;Plugin: new PromptPipeline(this)
+  Plugin-&gt;&gt;Cmd: register OsCommand
+  Plugin--&gt;&gt;Server: setup complete (logs tools=[...] with +/- enabled flag)
+  Server-&gt;&gt;Plugin: start()
+          </pre>
+        </div>
+        <p>
+          <strong>Why <code>PrefabCatalog</code> loads from the classpath:</strong> the 7,825-entry index ships
+          inside the plugin jar at <code>resources/synthoverseer/prefabs/hytale-prefabs-index.json</code> (~7.8 MB
+          uncompressed, ~620 KB inside the jar). Regenerate via
+          <a href="../../tools/overseer/index-hytale-prefabs.js"><code>tools/overseer/index-hytale-prefabs.js</code></a>
+          when Hytale ships new prefabs.
+        </p>
+        <p class="note">
+          The <code>NpcSearchIndex</code> populates lazily from the <code>AllNPCsLoadedEvent</code> &mdash; the
+          tools won't return useful results until that event fires, which happens during world load, not at
+          plugin <code>setup()</code>.
+        </p>
+      </section>
+
+      <section id="os-lifecycle">
+        <h2>/os Turn Lifecycle</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+sequenceDiagram
+  participant Player
+  participant OsCmd as OsCommand (world thread)
+  participant Pipe as PromptPipeline (Overseer-LLM)
+  participant Bld as PromptBuilder
+  participant CtxReg as ContextRegistry
+  participant LLM as LLM Provider
+  participant TR as ToolRegistry
+  participant Tool as Tool.execute
+  participant World as World (world thread)
+
+  Player-&gt;&gt;OsCmd: /os place a basalt house
+  OsCmd--&gt;&gt;Player: [you] place a basalt house
+  OsCmd--&gt;&gt;Player: [overseer] thinking…
+  OsCmd-&gt;&gt;Pipe: send(systemPrompt, userPrompt, ref, store, world, onProgress, onComplete)
+  Pipe-&gt;&gt;Bld: build request
+  Bld-&gt;&gt;CtxReg: providers.forEach(provider.provide())
+  CtxReg--&gt;&gt;Bld: ContextSegment list
+  Bld--&gt;&gt;Pipe: ChatRequest with system + user + tools[] JSON Schema
+  loop up to MAX_TOOL_ROUNDS = 12
+    Pipe-&gt;&gt;LLM: POST /chat/completions
+    LLM--&gt;&gt;Pipe: response (text + optional tool_calls[])
+    alt response has tool_calls
+      Pipe-&gt;&gt;TR: execute(name, argsJson, ctx) for each call
+      TR-&gt;&gt;Tool: execute on executor thread
+      Tool-&gt;&gt;World: world.execute(...) for world-touching reads/writes
+      World--&gt;&gt;Tool: result via CompletableFuture
+      Tool--&gt;&gt;TR: JSON string
+      TR--&gt;&gt;Pipe: result string
+      Pipe--&gt;&gt;Player: [overseer] looked up: search_prefabs, place_prefab
+    else no tool_calls
+      Pipe--&gt;&gt;OsCmd: ChatResponse (final)
+    end
+  end
+  OsCmd-&gt;&gt;World: world.execute(deliverResponse)
+  World--&gt;&gt;Player: [overseer] &lt;final answer&gt;
+          </pre>
+        </div>
+        <h3>Why the round cap and the dedup map</h3>
+        <p>
+          <code>MAX_TOOL_ROUNDS = 12</code> in
+          <a href="src/main/java/com/codelabchaos/synthoverseer/llm/PromptPipeline.java"><code>PromptPipeline.java</code></a>
+          bounds a runaway model. When the cap is hit, the pipeline does one final "no-tools" shot to force a
+          text answer instead of letting the player see silence.
+        </p>
+        <p>
+          Inside the loop, a <code>Map&lt;dedupKey, prior result&gt;</code> intercepts duplicate calls
+          (<code>name + argsJson</code>). On a hit, the cached result is returned with a prefix instructing the
+          model not to repeat the call &mdash; catches the common pattern where a model re-asks for an id it
+          already fetched.
+        </p>
+      </section>
+
+      <section id="tool-catalog">
+        <h2>Tool Catalog</h2>
+        <p>
+          All 14 tools live under
+          <code>com.codelabchaos.synthoverseer.tools</code>. Each implements
+          <a href="src/main/java/com/codelabchaos/synthoverseer/tools/Tool.java"><code>Tool</code></a>, declares
+          a JSON Schema for arguments, and runs on the Overseer-LLM executor &mdash; world-touching tools hop
+          via <code>world.execute(...)</code> + <code>CompletableFuture.get(timeout)</code>.
+        </p>
+        <h3>Read-side (no world mutation)</h3>
+        <table>
+          <tr><th>Tool</th><th>Purpose</th><th>Class</th></tr>
+          <tr><td><code>search_npc</code></td><td>Fuzzy NPC lookup by id/name; returns candidate paths.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/npc/SearchNpcTool.java">SearchNpcTool</a></td></tr>
+          <tr><td><code>npc_details</code></td><td>Full NPC config for a chosen id (HP, behavior, drops…).</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/npc/NpcDetailsTool.java">NpcDetailsTool</a></td></tr>
+          <tr><td><code>query_surroundings</code></td><td>Sonar: BFS flood-fill that returns a 3D "image" of visible blocks within radius.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/surroundings/SurroundingsTool.java">SurroundingsTool</a></td></tr>
+          <tr><td><code>prospect_blocks</code></td><td>Camera-view ray grid: what the player is looking at, with distances.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/surroundings/ProspectBlocksTool.java">ProspectBlocksTool</a></td></tr>
+          <tr><td><code>search_prefabs</code></td><td>Filter the 7,825-prefab catalog by category, subcategory, name substring, contains-block, max footprint.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/prefab/SearchPrefabsTool.java">SearchPrefabsTool</a></td></tr>
+          <tr><td><code>prefab_details</code></td><td>Single-prefab introspection: anchor, footprint, top blocks.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/prefab/PrefabDetailsTool.java">PrefabDetailsTool</a></td></tr>
+          <tr><td><code>list_placements</code></td><td>The calling player's recent prefab placements (newest first), with <code>restorable</code> flag.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/ListPlacementsTool.java">ListPlacementsTool</a></td></tr>
+          <tr><td><code>list_commands</code></td><td>Console commands the player can run (permission-filtered).</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/exec/ListCommandsTool.java">ListCommandsTool</a></td></tr>
+          <tr><td><code>read_server_log</code></td><td>Tail / grep the active server log; redacts tokens and UUIDs.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/logs/ReadServerLogTool.java">ReadServerLogTool</a></td></tr>
+        </table>
+        <h3>Write-side (mutates world or dispatches commands)</h3>
+        <table>
+          <tr><th>Tool</th><th>Purpose</th><th>Class</th></tr>
+          <tr><td><code>place_blocks</code></td><td>Write a single block id to a list of relative coords with shape helpers.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/PlaceBlocksTool.java">PlaceBlocksTool</a></td></tr>
+          <tr><td><code>place_prefab</code></td><td>Resolve a catalog id, snapshot the bbox, place via <code>BlockSelection.place</code>, append to journal.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/PlacePrefabTool.java">PlacePrefabTool</a></td></tr>
+          <tr><td><code>undo_last_placement</code></td><td>Dispatches Hytale's native <code>/undo</code> and pops the journal top.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/UndoLastPlacementTool.java">UndoLastPlacementTool</a></td></tr>
+          <tr><td><code>remove_placement</code></td><td>Selectively restore a journal entry by id from its block snapshot. Non-LIFO.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/RemovePlacementTool.java">RemovePlacementTool</a></td></tr>
+          <tr><td><code>exec_command</code></td><td>Dispatch an arbitrary console command as the calling player; denylist + 30 s timeout.</td>
+              <td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/exec/ExecCommandTool.java">ExecCommandTool</a></td></tr>
+        </table>
+        <p class="note">
+          Tools default to <em>enabled</em>. Earlier code shipped default-deny &mdash; "I added a new tool and
+          forgot to enable it" was the dominant failure mode and incompatible with single-player dev saves. Per
+          tool, override by setting <code>overseer.tool.&lt;name&gt;.enabled=false</code> in
+          <code>overseer-config.json</code>. Disabled tools are stripped from the JSON-Schema list sent to the
+          model, so the LLM cannot even attempt to call them.
+        </p>
+      </section>
+
+      <section id="placement-undo">
+        <h2>Prefab Placement &amp; Undo</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart TD
+  PlaceCall["place_prefab(prefab_id, dx, dy, dz)"]
+  Norm["normaliseId\n+ '.prefab.json' suffix"]
+  Resolve["PrefabStore.getAssetPrefab\n-&gt; getAssetPrefabFromAnyPack\n-&gt; getServerPrefab"]
+  CatLookup["PrefabCatalog.get(bareId)\nfor footprint"]
+  Snap{"footprint volume\n&lt;= MAX_SNAPSHOT_VOLUME (30k)?"}
+  Capture["captureSnapshot:\nfor each (x,y,z) in bbox:\n  chunk.getBlock"]
+  NoSnap["snapshotBlocks = null"]
+  Place["selection.place(sender, world, origin, null)"]
+  Append["PlacementJournal.append(\nuuid, prefabId, origin,\nsize, snapMin, snapDim, snapshotBlocks)"]
+  Result["return {placed:true, journal_id, restorable}"]
+
+  PlaceCall --&gt; Norm --&gt; Resolve --&gt; CatLookup --&gt; Snap
+  Snap -- yes --&gt; Capture --&gt; Place
+  Snap -- no --&gt; NoSnap --&gt; Place
+  Place --&gt; Append --&gt; Result
+          </pre>
+        </div>
+        <h3>Undo paths</h3>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart LR
+  List["list_placements\nreturns id, prefab, origin, size, restorable"]
+  Choice{"Which placement?"}
+  LastOnly["undo_last_placement"]
+  Specific["remove_placement(id)"]
+  HytaleUndo["CommandManager.handleCommand('undo')\n-&gt; BuilderTools native /undo"]
+  Restore["For each (x,y,z) in snapshot:\n  blockMap.getAsset(id)\n  chunk.setBlock(...)"]
+  PopTop["journal.popLast(uuid)"]
+  RemoveById["journal.removeById(uuid, id)"]
+
+  List --&gt; Choice
+  Choice -- newest only --&gt; LastOnly --&gt; HytaleUndo --&gt; PopTop
+  Choice -- arbitrary id --&gt; Specific --&gt; Restore --&gt; RemoveById
+          </pre>
+        </div>
+        <details open>
+          <summary>Why two undo tools?</summary>
+          <div>
+            <p>
+              Hytale ships a native <code>/undo</code> command (alias <code>u</code>, permission
+              <code>hytale:WorldEditor</code>) backed by <code>BuilderTools</code>. It covers
+              <code>BlockSelection.place</code> writes &mdash; confirmed on the live server by
+              <code>[BuilderTools|P] Took: 13300ns to execute undo of 1 actions</code> after our first prefab
+              placement.
+            </p>
+            <p>
+              The problem: <code>/undo</code> is strictly LIFO. Removing the 10th-most-recent placement requires
+              first undoing placements 1&ndash;9. <code>remove_placement</code> sidesteps that by carrying a
+              <strong>block snapshot</strong> captured at place time and replaying it via direct
+              <code>chunk.setBlock</code> calls. Trade-off: it overwrites any blocks the player added inside the
+              bounding box after the original placement &mdash; intentional, documented in the tool description.
+            </p>
+            <p>
+              <code>undo_last_placement</code> stays around because it's free (no snapshot cost) and Hytale's
+              native undo also covers things our journal doesn't track (manual block edits, other plugins'
+              writes).
+            </p>
+          </div>
+        </details>
+        <details>
+          <summary>Snapshot encoding</summary>
+          <div>
+            <p>
+              Row-major <code>int[]</code> in <code>(x, y, z)</code> order:
+              <code>index = ((dx * dimY) + dy) * dimZ + dz</code>. We store raw block ids
+              (the <code>int</code> returned by <code>WorldChunk.getBlock</code>) and resolve back to
+              <code>BlockType</code> at restore time via
+              <code>BlockType.getAssetMap().getAsset(id)</code>.
+            </p>
+            <p>
+              Memory: 20 entries &times; avg footprint &le; ~30 KB per player. Catalog entries above
+              <code>MAX_SNAPSHOT_VOLUME</code> (30 k voxels) skip the snapshot and fall back to LIFO undo only.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="context-pipeline">
+        <h2>Context Pipeline</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart TD
+  Trigger["OsCommand.execute / OverseerPromptPage submit"]
+  Build["PromptBuilder.build(systemPrompt, userPrompt, config, ref, store)"]
+  Walk["ContextRegistry.providers().forEach"]
+  Lore["HytaleLoreProvider\n(always-on, ~700 tokens primer)"]
+  Player["PlayerInfoProvider\n(identity, world, position)"]
+  Segments["ContextSegment list\n(name + body)"]
+  Compose["Compose into system prompt\n## Live world context (refreshed every turn):"]
+  Advertise["ToolRegistry.toolsJsonForRequest(cfg)\n-&gt; tools[] JSON Schema"]
+  Request["ChatRequest(model, messages, tools)"]
+
+  Trigger --&gt; Build --&gt; Walk
+  Walk --&gt; Lore --&gt; Segments
+  Walk --&gt; Player --&gt; Segments
+  Segments --&gt; Compose --&gt; Request
+  Advertise --&gt; Request
+          </pre>
+        </div>
+        <p>
+          Provider order in
+          <a href="src/main/java/com/codelabchaos/synthoverseer/SynthOverseerPlugin.java"><code>SynthOverseerPlugin.setup()</code></a>
+          is meaningful: <strong>lore first</strong> establishes vocabulary (Tool_Hatchet_Crude vs Weapon_Axe,
+          progression order, naming conventions) so the model reads subsequent context segments through the
+          right lens. Player-specific facts come second.
+        </p>
+        <h3>Post-LLM substitution</h3>
+        <p>
+          <a href="src/main/java/com/codelabchaos/synthoverseer/lang/LabelResolver.java"><code>LabelResolver</code></a>
+          replaces Hytale ids (<code>Tool_Hatchet_Crude</code>) with display names ("Crude Hatchet") in the
+          completion text before the player ever sees it. Loaded from
+          <code>resources/synthoverseer/lang/labels.json</code> (a subset of <code>server.lang</code>).
+        </p>
+      </section>
+
+      <section id="threading">
+        <h2>Threading Boundary</h2>
+        <div class="mermaid-wrap">
+          <pre class="mermaid">
+flowchart LR
+  WorldThread["Hytale World Thread\n(tick, command dispatch, chunk reads/writes)"]
+  Exec["Overseer-LLM Executor\n(single daemon thread)"]
+  Provider["LLM HTTP round-trip\n(java.net.http.HttpClient)"]
+
+  WorldThread -- "submit(prompt)" --&gt; Exec
+  Exec -- "HttpClient.send" --&gt; Provider
+  Provider -- "response" --&gt; Exec
+  Exec -- "world.execute(deliver)" --&gt; WorldThread
+  Exec -- "world.execute + CF.get" --&gt; WorldThread
+  WorldThread -- "tool result" --&gt; Exec
+          </pre>
+        </div>
+        <p>
+          Two threads, one rule: <strong>blocking HTTP never runs on the world thread</strong>, and
+          <strong>store-touching SDK never runs off it</strong>. <code>PromptPipeline</code> owns the executor;
+          tool implementations that need world state do their own world hop via
+          <code>context.world().execute(...)</code> and join with <code>CompletableFuture.get(timeout)</code>.
+        </p>
+        <p class="note">
+          Direct store reads from the executor will throw <code>Store.assertThread</code> &mdash; same rule that
+          bit us with <code>rebuild()</code> early in development. See
+          <a href="customui-learnings.md"><code>customui-learnings.md</code></a> &sect;3 for the original
+          incident.
+        </p>
+      </section>
+
+      <section id="class-index">
+        <h2>Class Index</h2>
+        <details open>
+          <summary>Plugin, commands, UI</summary>
+          <div>
+            <table>
+              <tr><th>Class</th><th>Responsibility</th></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/SynthOverseerPlugin.java"><code>SynthOverseerPlugin</code></a></td>
+                  <td>Entry point; wires config, LLM, executor, context registry, tool registry, labels, pipeline.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/commands/OsCommand.java"><code>OsCommand</code></a></td>
+                  <td>Implements <code>/os &lt;prompt&gt;</code>, <code>/os status</code>, <code>/os ui</code>, <code>/os commands</code>. Echoes the player's prompt to chat scrollback before dispatch.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/ui/OverseerPromptPage.java"><code>OverseerPromptPage</code></a></td>
+                  <td>HyUI drawer-style prompt page; same <code>PromptPipeline</code> backend as <code>/os</code>.</td></tr>
+            </table>
+          </div>
+        </details>
+        <details>
+          <summary>LLM pipeline, chat messages, providers</summary>
+          <div>
+            <table>
+              <tr><th>Class</th><th>Responsibility</th></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/llm/PromptPipeline.java"><code>PromptPipeline</code></a></td>
+                  <td>Single <code>send(...)</code> API; tool loop; final-shot-no-tools fallback; world-thread completion guarantee; per-call sequence-id logging.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/llm/OpenAiClient.java"><code>OpenAiClient</code></a></td>
+                  <td>HTTP round-trip via <code>java.net.http.HttpClient</code>; tool-call encode/decode; empty-response retry.</td></tr>
+              <tr><td><code>StubLlmClient</code></td>
+                  <td>Local fallback when config is incomplete &mdash; never hits the network.</td></tr>
+              <tr><td><code>ChatRequest</code>, <code>ChatResponse</code>, <code>ChatMessage</code>, <code>ToolCall</code></td>
+                  <td>Wire-format records mapping to OpenAI chat-completions shape.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/llm/Json.java"><code>Json</code></a></td>
+                  <td>Zero-dependency parser/encoder sized for chat-completions.</td></tr>
+            </table>
+          </div>
+        </details>
+        <details>
+          <summary>Tool registry &amp; supporting state</summary>
+          <div>
+            <table>
+              <tr><th>Class</th><th>Responsibility</th></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/Tool.java"><code>Tool</code></a></td>
+                  <td>Tool interface: <code>name()</code>, <code>description()</code>, <code>parameterSchemaJson()</code>, <code>enabled(cfg)</code>, <code>execute(ctx, args)</code>.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/ToolRegistry.java"><code>ToolRegistry</code></a></td>
+                  <td>Allowlist + advertise + dispatch. <code>toolsJsonForRequest(cfg)</code> produces the OpenAI <code>tools[]</code> array.</td></tr>
+              <tr><td><code>ToolCallContext</code></td>
+                  <td>Per-call context: plugin, player ref (nullable), entity store, world.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/prefab/PrefabCatalog.java"><code>PrefabCatalog</code></a></td>
+                  <td>In-memory index of 7,825 Hytale prefabs; loaded from bundled JSON resource at <code>setup()</code>.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/place/PlacementJournal.java"><code>PlacementJournal</code></a></td>
+                  <td>Per-player rolling stack (cap 20) of placements with block snapshots; thread-safe via coarse <code>synchronized</code>.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/npc/NpcSearchIndex.java"><code>NpcSearchIndex</code></a></td>
+                  <td>Lightweight id&rarr;path map populated from <code>AllNPCsLoadedEvent</code>. Detail reads go through <code>NpcDetailReader</code>.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/exec/CommandDenylist.java"><code>CommandDenylist</code></a></td>
+                  <td>Head-word denylist for <code>exec_command</code>; loaded once from config.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/tools/surroundings/BlockNameRegistry.java"><code>BlockNameRegistry</code></a></td>
+                  <td>Cached int&rarr;block-id-string resolver via <code>BlockType.getAssetMap()</code>.</td></tr>
+            </table>
+          </div>
+        </details>
+        <details>
+          <summary>Context, config, formatting</summary>
+          <div>
+            <table>
+              <tr><th>Class</th><th>Responsibility</th></tr>
+              <tr><td><code>ContextProvider</code>, <code>ContextRegistry</code>, <code>ContextSegment</code>, <code>PromptTemplate</code>, <code>PromptBuilder</code></td>
+                  <td>Plugin harness for prompt context. Add a provider = add a class to the list in <code>setup()</code>.</td></tr>
+              <tr><td><code>HytaleLoreProvider</code></td>
+                  <td>Always-on lore primer from <code>resources/synthoverseer/lore/hytale-primer.md</code>.</td></tr>
+              <tr><td><code>PlayerInfoProvider</code></td>
+                  <td>Identity / world / position from the calling player's <code>TransformComponent</code>.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/config/OverseerConfig.java"><code>OverseerConfig</code></a></td>
+                  <td>Resolution chain: system property &rarr; env &rarr; JSON file &rarr; default. Exposes <code>isToolEnabled</code>, <code>isContextEnabled</code>, <code>model()</code>, etc.</td></tr>
+              <tr><td><code>JsonConfigFileSource</code>, <code>SystemPropertyReader</code>, <code>MapPropertyReader</code></td>
+                  <td>Layered config sources behind a small <code>PropertyReader</code> interface.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/format/MarkdownRenderer.java"><code>MarkdownRenderer</code></a></td>
+                  <td>Strip markdown for plain-text chat; UI path uses <code>Label.TextSpans</code> for real bold/italic.</td></tr>
+              <tr><td><a href="src/main/java/com/codelabchaos/synthoverseer/lang/LabelResolver.java"><code>LabelResolver</code></a></td>
+                  <td>Post-LLM id&rarr;display-name substitution from <code>LabelResource</code>.</td></tr>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section id="maintenance">
+        <h2>Maintenance Notes</h2>
+        <ul>
+          <li>Update this file when a tool is added/removed, a context provider changes shape, or a new state owner appears (e.g. a per-server save store).</li>
+          <li>Keep the diagrams focused on data flow. A full UML dump belongs in a generated supplement, not here.</li>
+          <li>When a tool's threading model changes (e.g. moves off the world-hop pattern), update the Threading Boundary diagram &mdash; that's the part future maintainers will mis-trust first.</li>
+          <li>The <em>Tool Catalog</em> table is the authoritative count of LLM-visible tools. If the boot log line <code>tools=[...]</code> disagrees, this file is stale.</li>
+          <li>Regenerate <code>resources/synthoverseer/prefabs/hytale-prefabs-index.json</code> via <a href="../../tools/overseer/index-hytale-prefabs.js"><code>tools/overseer/index-hytale-prefabs.js</code></a> after every Hytale assets refresh.</li>
+        </ul>
+        <p>
+          Useful companion docs:
+          <a href="design.md"><code>design.md</code></a>,
+          <a href="overseer-sprint-board.md"><code>overseer-sprint-board.md</code></a>,
+          <a href="overseer-discoveries.md"><code>overseer-discoveries.md</code></a>,
+          <a href="overseer-capabilites.md"><code>overseer-capabilites.md</code></a>,
+          <a href="overseer-the-creator.md"><code>overseer-the-creator.md</code></a>.
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({
+      startOnLoad: true,
+      securityLevel: "loose",
+      theme: "base",
+      themeVariables: {
+        primaryColor: "#e2ecf6",
+        primaryTextColor: "#1d2430",
+        primaryBorderColor: "#3b6ea8",
+        lineColor: "#6b7280",
+        secondaryColor: "#f4f7fb",
+        tertiaryColor: "#fff7ed"
+      }
+    });
+  </script>
+</body>
+</html>

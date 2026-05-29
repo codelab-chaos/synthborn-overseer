@@ -688,6 +688,12 @@ If audit step (5) reveals a chat-message icon field we missed: that becomes the 
 
 Status: **Resolved — merged into Story 2.7's implementation, 2026-05-28.** What was originally a "complement" became the primary representation. Final mental model: **sonar — the scan bounces off the first hard object in every direction and returns a 3D "image" of the visible blocks.** Implementation is BFS flood-fill through air voxels, recording every solid voxel adjacent to explored air as a boundary; notable categories (ore, wood-trunk, chest, bench, door, plant, fluid) carry their full id. The histogram/octant shape Story 2.7 originally proposed was dropped during implementation. See `SurroundingsTool.scanOnWorldThread` + `SonarResults` for the running code. The notes below are kept for design provenance.
 
+**Follow-up (2026-05-28, raised after first M4 placement test):** First basalt-house placement landed off-center from where the player was facing. Root cause is *facing-blindness*, not scan size — the LLM admitted it can't read player yaw and just picked `dz=3` assuming +Z is forward. Two angles worth a future story:
+- **Bump sonar radius / default** so the LLM has more terrain context to anchor "in front of me" geometrically. Current `DEFAULT_RADIUS=12`, `HARD_MAX_RADIUS=25` in `SurroundingsTool.java:70-71`. Player's call used `radius=8`; consider whether the default should pull more, or whether the description should encourage radius=20 for placement-related queries.
+- **Expose player yaw / facing vector** (either as a context-provider field or as part of the `place_prefab` tool's own logic) so "in front of me" resolves server-side instead of being guessed. Likely the higher-leverage fix.
+
+Neither blocks M4 Phase 1 — placements work, off-center is a polish item.
+
 Question: Can we give the LLM a *structural* view of the player's surroundings — a sparse positional grid showing where solid blocks are vs air — so it can reason about shapes, paths, caves, walls, ceilings, gaps? The current `query_surroundings` is great for "what types of blocks?" but poor for "what does the space *look like*?"
 
 The promise: pack much more spatial information into the prompt by encoding **occupancy** (binary solid/air) for most voxels and only emitting full block ids for **notable** blocks. The LLM gets an "image" of the environment.

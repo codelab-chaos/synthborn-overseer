@@ -54,6 +54,14 @@ public class OsCommand extends AbstractWorldCommand {
                     + "already gathered enough to answer (even partially), summarise — don't "
                     + "keep enumerating variants.";
 
+    /**
+     * Soft slate-blue used for tool-call progress lines ({@code [overseer] looked up: …}).
+     * {@code Color.GRAY} (128,128,128) was too dim against the chat background to read
+     * mid-conversation; this sits between gray and full {@link Color#CYAN}, distinct enough
+     * to draw the eye without competing with the final {@code CYAN} answer line.
+     */
+    private static final Color TOOL_CALL_COLOR = new Color(0x9AB8D6);
+
     private final SynthOverseerPlugin plugin;
 
     public OsCommand(@Nonnull SynthOverseerPlugin plugin) {
@@ -96,6 +104,12 @@ public class OsCommand extends AbstractWorldCommand {
             if (ref != null && ref.isValid()) senderRef = ref;
         }
 
+        // Echo the player's prompt back to chat so it lands in scrollback. Slash commands
+        // don't auto-print to chat, and without this the player's earlier asks are gone the
+        // moment the response renders — making it impossible to scroll up and see what they
+        // (or the Overseer) said three turns ago. Distinct color so it doesn't look like an
+        // Overseer line.
+        context.sendMessage(Message.raw("[you] " + userPrompt).color(Color.WHITE));
         context.sendMessage(Message.raw("[overseer] thinking…").color(Color.GRAY));
 
         // Progress messages double as QUIC keepalives: tool-loop calls take 10-40s, during
@@ -103,7 +117,13 @@ public class OsCommand extends AbstractWorldCommand {
         // to trigger loopback packet-loss disconnects; a short server→client message every
         // round keeps the link warm AND tells the player something is still happening.
         plugin.pipeline().send(SYSTEM_PROMPT, userPrompt, senderRef, store, world,
-                msg -> context.sendMessage(Message.raw("[overseer] " + msg).color(Color.GRAY)),
+                msg -> {
+                    // Tool-call progress ("looked up: …") gets the readable slate-blue;
+                    // generic status pings (thinking…, tool budget reached…) stay gray so
+                    // the eye doesn't get pulled to them on every keepalive.
+                    Color color = msg.startsWith("looked up:") ? TOOL_CALL_COLOR : Color.GRAY;
+                    context.sendMessage(Message.raw("[overseer] " + msg).color(color));
+                },
                 (response, error) -> {
             if (error != null) {
                 // Full diagnostic (incl. truncated upstream JSON for decode failures) is

@@ -17,6 +17,7 @@
     "query_surroundings": { "enabled": false },
     "prospect_blocks":    { "enabled": false },
     "place_blocks":       { "enabled": false },
+    "place_prefab":       { "enabled": false },
     "list_commands":      { "enabled": false },
     "exec_command":       { "enabled": false },
     "read_server_log":    { "enabled": false }

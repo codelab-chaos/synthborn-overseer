@@ -26,7 +26,15 @@ import com.codelabchaos.synthoverseer.tools.exec.CommandDenylist;
 import com.codelabchaos.synthoverseer.tools.exec.ExecCommandTool;
 import com.codelabchaos.synthoverseer.tools.exec.ListCommandsTool;
 import com.codelabchaos.synthoverseer.tools.logs.ReadServerLogTool;
+import com.codelabchaos.synthoverseer.tools.place.ListPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
+import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
+import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
+import com.codelabchaos.synthoverseer.tools.place.RemovePlacementTool;
+import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
+import com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog;
+import com.codelabchaos.synthoverseer.tools.prefab.PrefabDetailsTool;
+import com.codelabchaos.synthoverseer.tools.prefab.SearchPrefabsTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
@@ -176,12 +184,28 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // Console-command tools — shared denylist read once from config (default-allow).
         CommandDenylist execDenylist = CommandDenylist.fromConfig(config);
 
+        // Hytale prefab catalog — single in-memory index loaded from the bundled JSON resource.
+        // Shared by search_prefabs + prefab_details. Regenerate via tools/overseer/index-hytale-prefabs.js
+        // when new prefabs ship.
+        PrefabCatalog prefabCatalog = PrefabCatalog.load();
+
+        // Per-player rolling journal of prefab placements. Shared between PlacePrefabTool
+        // (writes) and ListPlacementsTool / UndoLastPlacementTool (reads + pop). In-memory
+        // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
+        PlacementJournal placementJournal = new PlacementJournal();
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
                 new SurroundingsTool(),
                 new ProspectBlocksTool(),
                 new PlaceBlocksTool(),
+                new PlacePrefabTool(prefabCatalog, placementJournal),
+                new SearchPrefabsTool(prefabCatalog),
+                new PrefabDetailsTool(prefabCatalog),
+                new ListPlacementsTool(placementJournal),
+                new UndoLastPlacementTool(placementJournal),
+                new RemovePlacementTool(placementJournal),
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))

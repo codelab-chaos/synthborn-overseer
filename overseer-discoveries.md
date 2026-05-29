@@ -8,6 +8,21 @@ Mirrors `mods/SynthUnits/mod-dev-discoveries.md` in spirit — see that file for
 
 ---
 
+## `PrefabStore.getAssetPrefab(id)` needs the `.prefab.json` suffix and throws on miss
+
+**Symptom**: `place_prefab` returned `{"error":"prefab '<id>' not found in asset store or server-saved catalog"}` for every catalog id the LLM tried — including ids confirmed to exist in `hytale-prefabs-index.json`. No further detail in the server log.
+
+**Root cause**: Two things compounding —
+
+1. `PrefabStore.getAssetPrefab(name)` and `getServerPrefab(name)` are both `@Nonnull` and **throw `PrefabLoadException` when the file is missing** (not null). The official handbook (`_references/hytale-api-handbooks/hytale-docs/src/content/docs/modding/content/prefabs.md`) shows the canonical call as `store.getAssetPrefab("buildings/tower.prefab.json")` — the path **includes** the `.prefab.json` suffix.
+2. Our `normaliseId()` was doing the opposite — stripping `.prefab.json` to match the bare ids the catalog index emits. So every lookup hit the API with a path the asset loader could not resolve, then `tryLookup` swallowed the throw at `Level.FINE` (invisible at default log level), and the LLM saw a generic "not found".
+
+**Fix** (committed in `PlacePrefabTool.normaliseId`): always *append* `.prefab.json` if absent, never strip. Also widened `resolvePrefab` to try `getAssetPrefab → getAssetPrefabFromAnyPack → getServerPrefab` in order, and bumped the catch logging to `WARNING` with the failing lookup name + thrown message so future "not found" cases are diagnosable from a single log grep.
+
+**Rule of thumb**: when wrapping a Hytale SDK lookup, prefer logging the throw at `WARNING` until the call is well-understood. Silent `FINE` hides exactly the signal you need.
+
+---
+
 ## Dev server port map (parallel saves)
 
 - **overseer-test → game 5550, RCON 25577** (this mod's stream)

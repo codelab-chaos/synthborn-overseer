@@ -76,7 +76,7 @@ public final class PromptPipeline {
     private static final Logger LOG = Logger.getLogger(PromptPipeline.class.getName());
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
     /** Bound on tool-call rounds per send to prevent a runaway model from looping forever. */
-    private static final int MAX_TOOL_ROUNDS = 7;
+    private static final int MAX_TOOL_ROUNDS = 12;
     /** Watchdog log cadence — emits "[pipeline #N] alive: phase=…, elapsed=…ms" while active. */
     private static final long WATCHDOG_INTERVAL_MS = 5_000L;
 
@@ -278,7 +278,14 @@ public final class PromptPipeline {
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
             phase.set("round-" + (round + 1) + "-llm");
-            progress.onProgress("thinking… (round " + (round + 1) + "/" + MAX_TOOL_ROUNDS + ")");
+            // Note: deliberately do NOT emit a "thinking… (round X/N)" progress line per
+            // round. Those lines doubled as QUIC keepalives but also flooded the in-game
+            // chat — every /os turn pushed earlier prompts/answers off the visible buffer.
+            // The "looked up: …" emit at the end of each tool round still acts as a
+            // keepalive when tools are in play; pure no-tool rounds rely on the single
+            // initial "[overseer] thinking…" line from OsCommand. If we see QUIC
+            // disconnects on long no-tool responses, reinstate a sparser tick (e.g. one
+            // line every ~20s of wall time, not once per round).
             ChatResponse response = plugin.llmClient().chat(request);
 
             if (!response.hasToolCalls()) {

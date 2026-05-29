@@ -47,6 +47,7 @@ import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabDetailsTool;
 import com.codelabchaos.synthoverseer.tools.prefab.SearchPrefabsTool;
+import com.codelabchaos.synthoverseer.tools.scan.ScanTerrainTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
@@ -235,6 +236,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new NpcDetailsTool(npcIndex, npcReader),
                 new SurroundingsTool(),
                 new ProspectBlocksTool(),
+                new ScanTerrainTool(),
                 new PlaceBlocksTool(),
                 new PlacePrefabTool(prefabCatalog, placementJournal),
                 new SearchPrefabsTool(prefabCatalog),

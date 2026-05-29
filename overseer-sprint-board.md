@@ -1159,6 +1159,57 @@ Ambient-nudge change shipped:
 
 - `SavedPrefabContextProvider.render` now always emits the bundled-catalog nudge ("Bundled Hytale catalog (~7,800 prefabs across Monuments/Incidental, Trees, Cave, Dungeon, Plants, Rock_Formations, Mineshaft) is searchable via `search_prefabs` + `place_prefab`...") even when the saved catalog is empty. Test contract updated: two prior tests that asserted "empty catalog → no segment" flipped to "empty catalog → bundled nudge only, no saved-list section." 9 tests still pass.
 
+---
+
+## Milestone 5: Spatial Awareness (carved out from Epic D)
+
+Foundation for Epic D's village layer, but useful on its own — players ask the Overseer "where should I build my house?" / "what's to the north?" / "is there water nearby?" all the time, and `query_surroundings`'s 7-15 block sonar is too local to answer. M5 ships a wider-scope scanner the LLM can use for terrain reasoning.
+
+#### Story M5.1: `scan_terrain` Tool — Sectored Spatial Awareness
+
+Status: Closed (2026-05-29). Live `/os what's around me?` and `/os where should I build a house?` smoke ready for in-game verification.
+
+A tool the LLM calls with a centre coordinate + radius and gets back the world binned into 8 compass sectors (N, NE, E, SE, S, SW, W, NW) with per-sector terrain summary, buildable patches, and avoid zones. Sectors map cleanly onto how players describe places ("build to the north", "the cottage near the well") and let the LLM answer location questions without needing to reason about raw voxel coords.
+
+Acceptance:
+
+- Single anchor + radius input (defaults to player position); 8-sector output with per-sector summary, buildable patches, avoid zones.
+- LLM in overseer-test can answer "where's a good spot to build my house?" by picking the highest-rated buildable patch.
+- Village compiler (Epic D) will use the same tool for plot selection — no separate API.
+- Bounded radius (1..48) keeps scan cost under ~200ms at max.
+
+Implementation notes:
+
+- 8-sector compass binning via `atan2` on grid offsets from centre.
+- "Buildable" = SOIL or ROCK top block + low Y variance + minimum size. Greedy rectangle-grow within each sector.
+- "Avoid zones" = clustered FLUID or STRUCTURE cells (flood-fill, 4-connected).
+- Pure feature extractor takes a `BlockNameLookup` so unit tests work with `Map::get` instead of the SDK.
+
+Delivered:
+
+- `TerrainScanner` — world-thread top-down heightmap + top-block-id scan. Starts at Y=180 (above natural terrain), reads down to Y=0, records first non-air per column. Unloaded chunks surface as a sentinel (`UNLOADED`) rather than forcing loads. Cost: ~50ms at radius 24, ~200ms at radius 48 (measured against PlaceBlocksTool's chunk-read pattern).
+- `TerrainFeatures` (pure) — extracts: 8-sector binning via `atan2`, material classification (SOIL, ROCK, FLUID, FOLIAGE, SNOW, STRUCTURE, AIR, UNKNOWN — STRUCTURE checked before material prefix so `Wood_Softwood_Planks` doesn't land in FOLIAGE), greedy rectangular patch finder per sector with slope-tolerance + min-size + max-patches-per-sector caps, BFS-clustered avoid zones (water + existing_structure, ≤3 per sector), one-sentence sector summary ("Northeast: open ground, biggest flat 8×6 (flat)"), and a global summary ("Scanned 49×49 (radius 24)... 12 buildable patches across 7 sectors; largest in NE.").
+- `ScanTerrainTool` (`name=scan_terrain`) — defaults centre to caller's position; accepts `center_x/center_z` override, `radius` (1..48, default 24), `min_patch_size`, `max_slope`, `max_patches_per_sector`. World-thread hop reads transform, dispatches scanner + feature extractor, renders compact JSON envelope keyed by sector.
+- Reuses existing `BlockNameRegistry` for int → name resolution (the same path SonarTool uses).
+- Wired into `SynthOverseerPlugin.setup()` after `prospect_blocks`. Boot log shows `scan_terrain+` in the tool roster.
+- Tests: 13 in `TerrainFeaturesTest` covering sector binning (cardinal + intercardinal), material classification per category, structure-checked-before-material-prefix ordering, uniform-grass yields patches in all 8 sectors, uniform-water yields no patches but avoid zones, uniform-structure marked `built`, per-sector patch cap honoured, min-patch-size rejects tiny plots in small grid, steep slope blocks large patches, deterministic output across repeat calls, unloaded columns counted + summarised, global summary includes patch count + scan dimensions. All green. Project total: **194 unit tests, 0 failures, 1 opt-in integration ignored**.
+
+LLM-facing use cases unlocked:
+
+- "Where should I build my house?" → scan → pick highest-rated buildable patch, name the sector
+- "What's to the north?" → quote N sector summary verbatim
+- "Is there water nearby?" → return closest `water` avoid zone with direction
+- "Where can I farm?" → filter buildable patches with `material: Soil_Grass`
+- "Build me a Tudor shed over there" → scan around player, pick sector matching "over there", grab a flat patch from it (fixes the facing-blindness Spike 3.11 noted)
+- Epic D village compiler: feeds `buildable_patches` straight into plot planning
+
+Deferred to follow-ups:
+
+- Biome boundary detection (would need separate BiomeAsset lookup)
+- Ore-proximity surfacing inside sectors (reuse `prospect_blocks` logic if needed)
+- Existing-structure heuristic refinement (current STRUCTURE classifier is prefix-based; misses non-authored placed blocks)
+- Multi-anchor request shape (LLM calls scan_terrain twice if it needs region-scale coverage)
+
 ### Epic D: Village Layer
 
 Once buildings work, the same authoring pattern scales up. The plugin's compiler does more spatial work; the LLM's intent vocabulary changes from openings to roles + relative positions.

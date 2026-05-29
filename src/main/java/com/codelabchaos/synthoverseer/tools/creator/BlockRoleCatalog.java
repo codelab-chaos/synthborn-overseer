@@ -132,6 +132,71 @@ public final class BlockRoleCatalog {
         return new BlockRoleCatalog(0, new LinkedHashMap<>());
     }
 
+    /**
+     * Build a catalog from a live block-id registry (Story 4.10). Typical caller is
+     * {@code SynthOverseerPlugin.setup()} passing
+     * {@code BlockType.getAssetMap().getAssetMap().keySet()}. The result merges:
+     *
+     * <ol>
+     *   <li>The {@link BlockRoleHarvester}'s heuristic classification of every id.</li>
+     *   <li>{@link BlockRoleOverrides#remove} stripped from each bucket.</li>
+     *   <li>{@link BlockRoleOverrides#add} appended (deduped).</li>
+     *   <li>Per-bucket cap of {@link BlockRoleHarvester#BUCKET_CAP} re-applied so a
+     *       big {@code add} list can't blow the prompt budget.</li>
+     * </ol>
+     *
+     * Empty registry → empty buckets (still a non-empty catalog with the role keys present).
+     * Use {@link #load()} as the fallback when the SDK isn't available — they have the same
+     * loader API, so {@code list_block_roles} doesn't care which path produced the catalog.
+     */
+    @Nonnull
+    public static BlockRoleCatalog harvest(@Nonnull java.util.Collection<String> blockIds,
+                                           @Nonnull BlockRoleOverrides overrides) {
+        Map<String, List<String>> harvested = BlockRoleHarvester.harvest(blockIds);
+
+        Map<String, List<String>> merged = new LinkedHashMap<>();
+        // 1. Start with KNOWN_ROLES in declared order so iteration is stable regardless of
+        //    whether the harvester or the overrides surface them first.
+        for (String role : KNOWN_ROLES) {
+            merged.put(role, new ArrayList<>(harvested.getOrDefault(role, List.of())));
+        }
+        // 2. Operator additions can target any role (including custom ones the harvester
+        //    doesn't know about). Add those buckets too.
+        for (String role : overrides.add().keySet()) {
+            merged.putIfAbsent(role, new ArrayList<>());
+        }
+
+        // 3. Remove operator-stripped ids.
+        for (Map.Entry<String, List<String>> e : overrides.remove().entrySet()) {
+            List<String> bucket = merged.get(e.getKey());
+            if (bucket != null) bucket.removeAll(e.getValue());
+        }
+
+        // 4. Append operator-added ids (deduped, sorted, capped).
+        for (Map.Entry<String, List<String>> e : overrides.add().entrySet()) {
+            List<String> bucket = merged.get(e.getKey());
+            for (String id : e.getValue()) {
+                if (id != null && !id.isBlank() && !bucket.contains(id)) bucket.add(id);
+            }
+        }
+
+        // 5. Cap each bucket so a runaway override can't bloat the LLM prompt.
+        Map<String, List<String>> finalMap = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> e : merged.entrySet()) {
+            List<String> ids = e.getValue();
+            if (ids.size() > BlockRoleHarvester.BUCKET_CAP) {
+                ids = ids.subList(0, BlockRoleHarvester.BUCKET_CAP);
+            }
+            if (!ids.isEmpty()) finalMap.put(e.getKey(), List.copyOf(ids));
+        }
+
+        int total = finalMap.values().stream().mapToInt(List::size).sum();
+        LOG.info("[block-roles] harvested catalog: " + finalMap.size() + " roles, "
+                + total + " block ids (overrides "
+                + (overrides.isEmpty() ? "none" : "applied") + ")");
+        return new BlockRoleCatalog(1, finalMap);
+    }
+
     public int version() {
         return version;
     }

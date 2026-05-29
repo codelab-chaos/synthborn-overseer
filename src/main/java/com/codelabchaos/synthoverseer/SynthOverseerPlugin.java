@@ -10,6 +10,7 @@ import com.codelabchaos.synthoverseer.context.ContextRegistry;
 import com.codelabchaos.synthoverseer.context.PromptBuilder;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
+import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
@@ -19,10 +20,16 @@ import com.codelabchaos.synthoverseer.llm.StubLlmClient;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
 import com.codelabchaos.synthoverseer.tools.creator.BlockRoleCatalog;
+import com.codelabchaos.synthoverseer.tools.creator.BlockRoleOverrides;
 import com.codelabchaos.synthoverseer.tools.creator.CurrentSpecStore;
 import com.codelabchaos.synthoverseer.tools.creator.ListBlockRolesTool;
+import com.codelabchaos.synthoverseer.tools.creator.ListSavedPrefabsTool;
 import com.codelabchaos.synthoverseer.tools.creator.MaterializeBuildingTool;
 import com.codelabchaos.synthoverseer.tools.creator.ProposeBuildingTool;
+import com.codelabchaos.synthoverseer.tools.creator.RatePrefabTool;
+import com.codelabchaos.synthoverseer.tools.creator.ReviseSpecTool;
+import com.codelabchaos.synthoverseer.tools.creator.SavePrefabTool;
+import com.codelabchaos.synthoverseer.tools.creator.SavedPrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
@@ -158,6 +165,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
             return t;
         });
 
+        // Saved prefab catalog sidecar (Story 4.8). Single JSON file at
+        // <save>/mods/synthoverseer/prefab_catalog.json carrying our metadata (style label,
+        // rating, comments, inlined BuildingSpec) for every Overseer-saved prefab.
+        // Loaded here (before the context registry) because SavedPrefabContextProvider
+        // (Story 4.9) reads it every turn to inject top-rated entries as design references.
+        SavedPrefabCatalog savedPrefabCatalog = SavedPrefabCatalog.load(synthoverseerDir());
+
         // Context plugin harness — register every provider here. Order = order they land in
         // the system prompt. New providers: implement ContextProvider, add to this list.
         //
@@ -165,9 +179,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
         //   1. HytaleLoreProvider FIRST — establishes mental model + vocabulary up front so
         //      the LLM reads subsequent context segments through the right lens.
         //   2. PlayerInfoProvider second — concrete "who/where am I talking to" facts.
+        //   3. SavedPrefabContextProvider — catalog-primed generation memory (Story 4.9).
+        //      Compact list of top-rated saved buildings the LLM should riff on. Always-on;
+        //      empty catalog produces no segment.
         List<ContextProvider> providers = List.of(
                 new HytaleLoreProvider(),
-                new PlayerInfoProvider()
+                new PlayerInfoProvider(),
+                new SavedPrefabContextProvider(savedPrefabCatalog)
         );
         contextRegistry = new ContextRegistry(providers);
         promptBuilder = new PromptBuilder(contextRegistry);
@@ -199,10 +217,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
         PlacementJournal placementJournal = new PlacementJournal();
 
-        // Structural role catalog for M4 (Story 4.2). Loaded from the bundled
-        // synthoverseer/block_roles.json — small, hand-seeded for v1. Story 4.10 will
-        // replace this with an auto-harvest + operator overrides; loader API is stable.
-        BlockRoleCatalog blockRoleCatalog = BlockRoleCatalog.load();
+        // Structural role catalog for M4. Story 4.10: auto-harvest from the live
+        // BlockType registry, then merge operator overrides from
+        // <save>/mods/synthoverseer/block_roles_overrides.json. Hand-seeded JSON resource
+        // (Story 4.2) survives as the fallback for environments where BlockType.getAssetMap()
+        // is empty or throws — keeps `list_block_roles` useful even when something is wrong
+        // upstream.
+        BlockRoleCatalog blockRoleCatalog = buildBlockRoleCatalog();
 
         // Per-player active BuildingSpec store for the M4 design loop (Story 4.5).
         // Shared between propose_building (writes) and revise_spec / materialize_building
@@ -223,7 +244,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new RemovePlacementTool(placementJournal),
                 new ListBlockRolesTool(blockRoleCatalog),
                 new ProposeBuildingTool(currentSpecStore),
+                new ReviseSpecTool(currentSpecStore),
                 new MaterializeBuildingTool(currentSpecStore, placementJournal),
+                new SavePrefabTool(currentSpecStore, savedPrefabCatalog),
+                new ListSavedPrefabsTool(savedPrefabCatalog),
+                new RatePrefabTool(savedPrefabCatalog),
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))
@@ -254,6 +279,32 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 "SynthOverseer setup complete (mode=" + mode + ", model=" + model
                         + ", " + fileNote + ", context-providers=[" + providerNames
                         + "], tools=[" + toolNames + "]). /os command registered.");
+    }
+
+    /**
+     * Story 4.10: build the role catalog from the live {@code BlockType} registry, merging
+     * operator overrides. Falls back to the bundled hand-seeded resource (Story 4.2) if the
+     * SDK call throws or returns nothing — keeps {@code list_block_roles} useful even when
+     * upstream registration is incomplete.
+     */
+    @Nonnull
+    private BlockRoleCatalog buildBlockRoleCatalog() {
+        try {
+            java.util.Set<String> ids = com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType
+                    .getAssetMap().getAssetMap().keySet();
+            if (ids == null || ids.isEmpty()) {
+                getLogger().at(Level.WARNING).log(
+                        "[block-roles] BlockType.getAssetMap() returned no ids — "
+                                + "falling back to bundled hand-seeded catalog");
+                return BlockRoleCatalog.load();
+            }
+            BlockRoleOverrides overrides = BlockRoleOverrides.load(synthoverseerDir());
+            return BlockRoleCatalog.harvest(ids, overrides);
+        } catch (Throwable t) {
+            getLogger().at(Level.WARNING).withCause(t).log(
+                    "[block-roles] auto-harvest failed — falling back to bundled hand-seeded catalog");
+            return BlockRoleCatalog.load();
+        }
     }
 
     @Override

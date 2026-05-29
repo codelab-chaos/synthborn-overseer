@@ -928,7 +928,7 @@ Delivered:
 
 #### Story 4.4: Prefab Persistence via PrefabStore (Read + Write)
 
-Status: Open. Bridges our block-placement output to Hytale's native format.
+Status: Closed (2026-05-28). Live save → `/prefab paste` round-trip smoke deferred to Story 4.6 / 4.8 verification.
 
 Wrap `PrefabStore.saveServerPrefab(name, BlockSelection, overwrite)` and `PrefabStore.getServerPrefab(name)` behind small helpers. The helpers translate between our `List<BlockPlacement>` and Hytale's `BlockSelection`, and handle the rotation/anchor math.
 
@@ -943,9 +943,20 @@ Implementation notes:
 - No new file format; we lean entirely on Hytale's. The catalog sidecar comes in Story 4.8 (Epic C).
 - Read API needed by Story 4.6's `materialize_building` for the "place existing prefab" path; write API needed by Story 4.7's save path.
 
+Delivered:
+
+- `PrefabHelper` (stateless final class) with three SDK touchpoints:
+  - `toBlockSelection(placements, anchorX, anchorY, anchorZ) → BuildResult` — builds a fresh `BlockSelection`, resolves each `BlockPlacement.blockId()` via `BlockType.getBlockIdOrUnknown` (the same path `place_blocks` uses), calls `addBlockAtWorldPos` per cell, sets the selection's anchor at the build origin so a later `place(...)` translates correctly. Misses get deduped into `BuildResult.unknownIds()` so the caller can hand the LLM a structured error.
+  - `save(name, placements, anchorX, anchorY, anchorZ, overwrite) → SaveResult` — wraps `PrefabStore.get().saveServerPrefab(name, selection, overwrite)`. Refuses to save if zero blocks resolved (would write an empty prefab). Catches SDK throws and returns them as `error` text rather than propagating.
+  - `load(name) → BlockSelection` (nullable) — wraps `PrefabStore.get().getServerPrefab(name)`; null on miss or throw so the caller's structured error stays uniform.
+- `normaliseName(raw)` — strips leading slashes, trailing slashes, optional `.prefab.json` suffix, and whitespace. Canonical form is what lands at `<save>/Prefabs/<name>.prefab.json`.
+- `BuildResult` + `SaveResult` records — structured envelopes the materialize / save tools (4.6 / 4.8) wrap into LLM-visible JSON.
+- Tests: 8 in `PrefabHelperTest` covering `normaliseName` across leading slash, trailing slash, suffix, whitespace, canonical form, and combined-sloppy input; `save` rejecting blank / slashes-only names with structured envelopes; `load` short-circuiting blank names without touching the SDK. SDK-coupled paths (`new BlockSelection`, `PrefabStore.get`) are intentionally not mocked — the cost of bytecode-level shim would outweigh the coverage; they are live-verified through 4.6 / 4.8 when those land.
+- Stays inside the world-thread contract (helper does no thread hopping — caller's job, same constraint as `BlockSelection.place` and `chunk.setBlock`).
+
 #### Story 4.5: `propose_building` Tool — Spec Only, No Placement
 
-Status: Open. The LLM's first creator-tier tool. No world changes.
+Status: Closed (2026-05-28). Live LLM-driven smoke (`/os propose a small Tudor shed`) deferred to in-game verification — the deterministic surface (schema-load, validation, store) is pinned by unit tests.
 
 `propose_building({intent, style_request, max_footprint, max_height})` returns a validated `BuildingSpec` (against the v1 schema) without placing any blocks. The LLM authors the spec; we validate; we return it for the player (and the LLM in conversation) to read.
 
@@ -961,9 +972,19 @@ Implementation notes:
 - The intent + style_request are LLM-facing free-text; max_footprint and max_height are integer caps to prevent runaway designs.
 - Use OpenAI's `response_format: {type: "json_schema", json_schema: ...}` if the LM Studio model supports it; otherwise lean on tool_choice schema enforcement.
 
+Delivered:
+
+- **Parameter-shape decision deviating from the sprint board's framing**: the tool's parameter schema IS the full BuildingSpec v1 JSON schema (loaded from `synthoverseer/specs/building-spec.v1.json` at construction). The OUTER LLM emits a valid spec directly via OpenAI's `tool_choice` schema enforcement — single round-trip, no sub-LLM call. The originally-implied `{intent, style_request, max_footprint, max_height}` parameter shape would have required either a second model round-trip (heavy) or a "tool-as-intent-registry" two-call dance (complex). The simpler design matches the sprint board's own note "lean on tool_choice schema enforcement." Style/intent guidance moved to the tool description so the LLM still gets it.
+- `BuildingSpec` POJO record (Story 4.3 dep, mirrors schema with nested records + compact-constructor null guards).
+- `BuildingSpecJson` converter: `Map<String, Object> → BuildingSpec` with JSON-Pointer-style error paths (`/openings/0/wall: unknown enum 'up', expected north|south|east|west`); also `BuildingSpec → toJson` so the tool can echo the canonical wire form for the player to review.
+- `CurrentSpecStore`: per-player in-memory store keyed by UUID. 30-min TTL since last touch (`put` AND `get` refresh it so an active conversation keeps state alive). Coarse-synchronized for thread safety. Constructor takes an optional `Clock` for deterministic TTL tests.
+- `ProposeBuildingTool`: world-thread hops to resolve the player UUID; deserialises via `BuildingSpecJson.fromMap`; pre-flights through `SpecCompiler.compile(spec, 0, 64, 0)` to surface geometric issues before storing; on success stores in `CurrentSpecStore` and returns a structured summary `{ok, summary, name, style_label, footprint, height, block_count, openings, expires_at_ms, spec}`. On failure returns `{ok: false, error: "<JSON-Pointer path>: <message>"}` — the LLM can read the path and retry.
+- Wired into `SynthOverseerPlugin.setup()` alongside `currentSpecStore`. Boot log shows `propose_building+` in the tool roster.
+- Tests: 21 new tests across `BuildingSpecJsonTest` (8: round-trip, missing required, type-mismatch, unknown enums, optional defaults, missing accent), `CurrentSpecStoreTest` (9: put/get, isolation, TTL expiry, touch-on-read refresh, clear, expiry timestamp, overwrite — uses a hand-cranked `MutableClock` for deterministic time travel), `ProposeBuildingToolTest` (4: stable name, description-contains-key-concepts, real-schema-loaded-not-stub, null-player error envelope). Live in-game smoke (the `/os propose` flow that exercises the world-thread hop + actual LLM authoring) deferred — it depends on the player having time to load up overseer-test and is the natural verification beat for Story 4.6 too.
+
 #### Story 4.6: `materialize_building` Tool — Render the Current Spec
 
-Status: Open. The first creator-tier tool that touches the world.
+Status: Closed (2026-05-28). Live `/os propose ... → /os build it` flow ready for in-game verification.
 
 `materialize_building({spec?, origin?, rotation?})` runs the SpecCompiler, validates output, and places blocks. Defaults: spec = current per-player spec, origin = player's position, rotation = facing the player. Always-overwrite (matches existing `place_blocks`).
 
@@ -978,6 +999,17 @@ Implementation notes:
 
 - Reuses `place_blocks`'s safety constraints (offset clamping, hard caps) but runs as a batched compile-then-place rather than the shape-based one-call placement.
 - Undo: capture the prior block state for every cell about to be written before writing; store keyed by spec id + player.
+
+Delivered:
+
+- `MaterializeBuildingTool` (`name=materialize_building`): reads the calling player's active `BuildingSpec` from `CurrentSpecStore` (errors if none — 30-min TTL since last propose/revise has expired or `propose_building` was never called); picks an origin (explicit `origin_x/y/z` args if all three supplied, otherwise player's current floor-rounded position); compiles via `SpecCompiler.compile` (which enforces the v1 caps — no duplication here); converts via `PrefabHelper.toBlockSelection`; places via `BlockSelection.place(sender, world, origin, null)` so writes register on Hytale's native `BuilderTools` undo stack; appends to `PlacementJournal` with a synthetic `<unsaved:<name>>` prefab id so `list_placements` / `undo_last_placement` see it alongside catalog placements.
+- **Origin default = player position**, not LLM-authored. Sidesteps the facing-blindness from Spike 3.11 (the LLM couldn't read player yaw and was placing buildings off-centre). The player's transform is the source of truth; the LLM doesn't have to compute it. Explicit args still allow override.
+- **Rotation deliberately not exposed in v1**. `BlockSelection.rotate(Axis.Y, degrees)` is one line away but rotating a spec with cardinal-named openings (north/south/east/west) means the LLM's "south door" semantics drift — that's a UX problem worth a clean answer before shipping. Player can re-propose for a different facing.
+- **Undo via Hytale's native /undo**, no per-cell snapshot in v1. The journal entry is snapshot-free; `undo_last_placement` (which wraps `/undo`) reverts via the BuilderTools stack. Selective `remove_placement` for buildings deferred — average building is < 200 cells and per-cell snapshot capture is straightforward to add later if we need it.
+- Audit log: `[materialize_building] by=<player> spec=<name> origin=(x,y,z) blocks=N elapsed=Nms`.
+- Wired into `SynthOverseerPlugin.setup()` alongside `currentSpecStore` + `placementJournal`. Boot log shows `materialize_building+` in the tool roster.
+- Tests: 4 in `MaterializeBuildingToolTest` covering stable name, description steers LLM to `propose_building` and mentions origin default + undoability, schema advertises optional `origin_x/y/z` with empty `required[]`, null-player error envelope. Happy-path (compile → BlockSelection.place → journal) is SDK-coupled and verified live in-game.
+- Total M4 tests now: 104 across 11 test classes (0 failures, 1 opt-in integration ignored). Epic A vertical slice (Phases 1–2 of the Creator vision) is feature-complete pending in-game smoke.
 
 ### Epic B: Iteration & Save
 

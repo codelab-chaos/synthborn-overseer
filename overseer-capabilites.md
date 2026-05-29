@@ -148,6 +148,18 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 
 `prefab_details({id})` returns category, subcategory, anchor, footprint, block count, and top-block composition for one prefab. Used after `search_prefabs` narrows the field and the LLM wants the dimensions or makeup before committing to `place_prefab`. See `PrefabDetailsTool`.
 
+### [X] Overseer Tool: Lists Block Ids Available For Each Structural Role
+
+`list_block_roles({role?})` returns the hand-seeded catalog of which Hytale block ids function as walls, floors, roofs, doors, windows, and decorative pieces (loaded from `synthoverseer/block_roles.json`, ~50 ids across 6 buckets). The LLM calls this before authoring a `BuildingSpec` so material choices come from a verified palette rather than guessing block ids. Each bucket includes a one-line purpose hint. See `ListBlockRolesTool`.
+
+### [X] Overseer Tool: Designs A Building From A Style Request Without Placing
+
+`propose_building({...full BuildingSpec inline...})` accepts a complete `BuildingSpec` the LLM has authored — name, style label + description + vibe tags, footprint, height, walls, floor, roof, openings — validates it against the v1 schema and pre-flights through the spec compiler to catch geometric issues. On success stores the spec as the calling player's active design (30-minute TTL since last touch). Does not place any blocks; opens the iteration loop for `revise_spec` or commits via `materialize_building`. See `ProposeBuildingTool`.
+
+### [X] Overseer Tool: Places The Player's Active Building Spec Into The World
+
+`materialize_building({origin_x?, origin_y?, origin_z?})` reads the calling player's active `BuildingSpec` from the spec store, compiles it to a deterministic block list at the chosen origin (defaults to the player's current position if no override), and places the blocks via `BlockSelection.place(...)` so writes register on Hytale's native `/undo` stack. Errors if there's no active spec (call `propose_building` first or the 30-min TTL expired) or if any block id can't be resolved. Audit-logged; journaled so `list_placements` and `undo_last_placement` see it. See `MaterializeBuildingTool`.
+
 ### [X] Overseer Tool: Lists The Console Commands The Calling Player Can Run
 
 `list_commands({filter?, limit?})` walks `CommandManager.get().getCommandRegistration()` and returns name + usage for every command the calling player's permissions allow. Substring filter optional.

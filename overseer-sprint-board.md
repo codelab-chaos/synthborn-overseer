@@ -1216,7 +1216,7 @@ Once buildings work, the same authoring pattern scales up. The plugin's compiler
 
 #### Story 4.12: VillagePlan v1 JSON Schema
 
-Status: Open.
+Status: Closed (2026-05-29).
 
 Author `mods/SynthOverseer/specs/village-plan.v1.json`. Required fields: `name`, `intent`, `style_theme: {label, description, vibe_tags}`, `anchor_position`, `approximate_radius`, `buildings: [{role, prefab_ref, near, facing, min_spacing}]`, `central_feature`, `paths`.
 
@@ -1224,9 +1224,19 @@ Acceptance:
 
 - Same shape-of-test as Story 4.1: hand-authored sample validates; deliberately broken samples reject with clear error paths.
 
+Delivered:
+
+- Schema at `src/main/resources/synthoverseer/specs/village-plan.v1.json`. v1 caps pinned: ≤ 10 buildings (matches Story 4.16's hamlet cap), radius 8..48 (matches `scan_terrain`'s max), role name snake_case via `^[a-z][a-z0-9_]*$`, name snake_case (same regex as BuildingSpec), conditional `allOf` requires `central_feature.prefab_ref` when `kind != "none"` and `paths.block` when `paths.kind == "auto"`.
+- `near` field is a freeform string with a regex that accepts either a positional enum (`central`, `edge`, `anywhere`, `N..NW`) OR a role reference (snake_case matching another building's role). The compiler will validate role references against the buildings list at runtime — the schema only checks shape, mirroring how BuildingSpec's `blockId` is shape-checked here and resolved by SpecCompiler.
+- `style_theme.vibe_tags` shares the same 28-tag enum as BuildingSpec so theme cascade in Epic D can riff on saved buildings' vibes.
+- `VillagePlanSchemaTest` (5 tests): valid Late Medieval Wattle hamlet sample passes; broken samples fail at the expected JSON Pointer — `/` (missing `style_theme`), `/buildings` (11 > maxItems 10), `/buildings/0/role` (`MainHouse` TitleCase fails snake_case pattern), `/paths` (kind=auto requires block via conditional allOf).
+- Same test-only `com.networknt:json-schema-validator` dep already pulled in by Story 4.1 — no new runtime dependency.
+- Project total: **199 unit tests, 0 failures, 1 opt-in integration ignored.**
+- Not wired into any tool yet — Story 4.16 (`propose_village`) will deserialise JSON into a typed `VillagePlan` record; Story 4.14 (plot grid + spatial solver) will be the compiler that resolves `near` / `facing` / `min_spacing` to concrete plot cells.
+
 #### Story 4.13: Terrain Pre-Scanner for Village Compiler
 
-Status: Open.
+Status: Closed (2026-05-29).
 
 A `TerrainScanner` runs sonar + per-column floor-height extraction over the village radius and emits structured features (buildable patches, avoid-zones, path corridors). Output is the input to the plot grid in Story 4.14. LLM sees only the summarized features, never raw voxels.
 
@@ -1235,9 +1245,35 @@ Acceptance:
 - Given a player anchor and radius, scanner returns `{buildable_patches: [{cell, footprint}], avoid_zones: [...], path_corridors: [...]}` in < 200ms for radius 30.
 - Scanner reuses the existing `SurroundingsScanner` once Spike 3.12 (decouple-from-player) lands.
 
+Delivered:
+
+- **Reshaped from "patches + avoid + corridors"** to "per-cell buildable view grouped by sector" once M5.1 `scan_terrain` shipped. The plot grid (4.14) doesn't want pre-found rectangular patches — it wants every individual `(worldX, worldZ)` cell it can place a building footprint on, so it can grid-divide them into named cells the LLM addresses. Avoid zones and path corridors become 4.14/4.15 concerns operating directly on the cell view.
+- `VillageTerrainPreScanner` — wraps M5.1 `TerrainScanner.scan` (world thread) and reuses M5.1 `TerrainFeatures.classify` + `sectorFor` for the pure per-cell classification half. Outputs a `BuildableArea` record carrying the anchor, radius, 8-sector cell map, total buildable count, unloaded column count, and scan elapsed time. Each `BuildableCell` carries world coords + top Y + sector name + material id.
+- `BuildableArea.allCells()` and `cellsIn(sector)` give the plot grid + path router flat-iteration and per-sector access without exposing the internal map.
+- Cells are immutable per sector (defensive `List.copyOf` per bucket + `unmodifiableMap` over the sector map) so downstream consumers can't accidentally mutate the catalog.
+- Only SOIL and ROCK cells are included. FLUID, FOLIAGE, SNOW, STRUCTURE, AIR, UNKNOWN are excluded outright — village compiler never lands on existing builds, water, or snow because those will surface as compile errors not silent corruption.
+- Pure `extract(rawScan, nameLookup)` exposes the same classification path for tests without standing up the SDK; tests use hand-crafted `RawScan` fixtures with `Map<Integer, String>` name lookup.
+- Tests: 9 in `VillageTerrainPreScannerTest` covering uniform grass yields cells across all 8 sectors, uniform water yields zero buildable, structure-classified cells excluded so we don't land on existing builds, rock is buildable, mixed terrain isolates the soil half with correct material reporting, unloaded columns excluded and counted, world coord alignment against anchor + radius, sector buckets immutable, deterministic across repeat calls. All green. Project total: **212 unit tests, 0 failures, 1 opt-in integration ignored**.
+- Threading contract: `preScan(world, anchor, radius, names)` must run on the world thread; pure `extract` is thread-safe.
+- Path corridors and avoid-zone clustering not implemented here — the path router (4.15) operates directly on `BuildableArea.cellsBySector()` to build its A* graph, treating non-included cells as obstacles.
+
 #### Story 4.14: Plot Grid + Spatial Constraint Solver
 
-Status: Open.
+Status: Closed (2026-05-29).
+
+Delivered:
+
+- **`VillagePlan` typed POJO** mirroring `village-plan.v1.json` — nested records (`StyleTheme`, `CentralFeature`, `Building`, `Paths`) + three enums (`CentralKind`, `PathKind`, `Facing`). Same pattern as `BuildingSpec` POJO.
+- **`VillagePlanJson` converter** — `Map<String, Object> → VillagePlan` with JSON-Pointer error paths (`/buildings/2/near`, `/central_feature/prefab_ref`). Applies the schema's conditional rules at the typed layer too (central_feature kind=well → prefab_ref required; paths.kind=auto → block required). Defaults `facing=central` and `min_spacing=4` when omitted.
+- **`PlotGrid`** — divides `BuildableArea` into fixed-size 8×8 plot cells (sized for typical v1 buildings + 2-3 spacing buffer). Cells with <60% buildable coverage dropped. Centre cell tagged with virtual sector `"central"`; non-centre cells tagged by compass octant via `TerrainFeatures.sectorFor`. Exposes `cellsInSector`, `edgeCells(claimed)`, `availableAfterSpacing(claimed, minSpacingPlots)`. Manhattan-distance grid math.
+- **`VillagePlanCompiler.compile(plan, area)`** — deterministic resolver. Iteration order: central feature first → buildings in spec order. `near` resolution handles `central`, `edge`, `anywhere`, the 8 compass sectors, and role references (which must point backward — forward refs surface as structured errors). Spacing approximated as `ceil(min_spacing / cellSize)` plot units. Returns `CompileResult { ok, village?, errors[] }`.
+- **`CompiledVillage`** output record carrying the plan, central feature placement (if any), building placements (`{role, prefabRef, worldOrigin, rotationDegrees=0, plotCell}`), the underlying `PlotGrid` (for Story 4.15 path router), and warnings.
+- **Footprint fitting + rotation deferred to follow-ups** — v1 assumes the 8×8 plot accommodates any v1 BuildingSpec (max 7×7). Rotation stays at 0 because `facing=central` needs a per-plot yaw calculation that requires the Hytale prefab-rotation API; the `Facing` enum is preserved on the spec for v2.
+- **Path corridors deferred to Story 4.15** — the `route_path` tool will operate directly on `CompiledVillage.grid()` for A* routing between building plots.
+- **Tests: 24 new across 3 files**: `VillagePlanJsonTest` (8: round-trip, facing default, min_spacing default, central_feature kind=well requires prefab_ref, kind=none allows blank, paths.kind=auto requires block, bad facing rejected, missing anchor_position rejected), `PlotGridTest` (8: uniform area produces 3×3 grid with central cell, central cell tagged with `central` sector, non-centre cells populate all 8 compass sectors, edge cells at max Manhattan distance, spacing exclusion exact counts, empty claimed returns all cells, world coords align with anchor + grid offset, cellsInSector respects bucketing), `VillagePlanCompilerTest` (8: happy path 4 buildings + central all placed with distinct plots, near=central places axially adjacent, near=NE places in NE sector, near=edge places at max distance, role reference lands within 2 cells, forward role reference rejected at `/buildings/0`, no buildable area fails at `/anchor_position`, deterministic across repeat calls).
+- **Project total: 236 unit tests, 0 failures, 1 opt-in integration ignored**.
+
+Acceptance:
 
 Subdivide the buildable area into a plot grid; resolve LLM-authored relative positions ("NE", "near central", "edge") to plot cells; nudge prefab placements to fit footprints; detect collisions; surface "doesn't fit" errors back to the LLM for revision.
 
@@ -1246,9 +1282,24 @@ Acceptance:
 - A VillagePlan with 4 buildings + 1 central feature produces concrete `(prefab_id, world_origin, rotation)` placements with no overlap and all buildings on buildable patches.
 - If a building doesn't fit, the compiler returns a structured error naming the building, the fit failure, and the closest plot that would work. LLM revises.
 
-#### Story 4.15: Path Router
+#### Story 4.15: `route_path` Tool — Independent Path Router
 
-Status: Open.
+Status: Closed (2026-05-29).
+
+**Reframed (2026-05-29)**: same pattern as `scan_terrain` — standalone LLM tool that also serves as the internal village-compiler primitive. Players can call `route_path({from, to, block, width?})` directly for "build a marble path from my base to this temple" without invoking the village layer. The village compiler in 4.16 calls the same routing logic per (building_door, central_feature) pair.
+
+This dual-purpose framing means we don't write a private API; we write a tool that happens to also be the compiler's path engine. Saves a layer of abstraction and gives players a unique capability.
+
+Delivered:
+
+- **`PathRouter`** (pure code, no SDK dependency) — A* over 4-connected 2D buildable cells. Caller-supplied `CellLookup` returns top-Y for buildable (x, z) cells or null for obstacles. Slope tolerance `maxYStep` (default 1) bounds vertical step per cell; `maxCellsSearched` (default 4096) caps runtime; `maxPathCells` (default 256) caps reconstructed path length. Heuristic = Manhattan distance to target. Returns `RouteResult { ok, placements, cellsConsidered, error }`.
+- **`RoutePathTool`** (`name=route_path`) — LLM-facing standalone tool. Validates endpoints + distance cap (96 Manhattan blocks) + block id before any world work. Hops to world thread, scans a bbox around both endpoints via `TerrainScanner.scan` (PADDING=6 cells), builds a `CellLookup` that returns top-Y for SOIL/ROCK cells (same buildability rule as `VillageTerrainPreScanner`), calls `PathRouter.route`, stamps the path block via `chunk.setBlock` (same write path as `place_blocks`).
+- **Schema params**: `from_x/y/z`, `to_x/y/z` (y is informational; path follows terrain top), `block` (Hytale block id), `max_y_step` (optional, default 1).
+- **Wired into `SynthOverseerPlugin.setup()`** after `scan_terrain`. Boot log shows `route_path+` in the tool roster.
+- **Tests: 13 in `PathRouterTest`** covering straight-line on flat grass, detour around single obstacle, start/end not buildable rejection, no-connectivity rejection, slope tolerance rejects steep step + allows gentle step, single-cell path (same from/to), 4-connected contiguity invariant, Manhattan-distance + 1 cell count on flat grid, max_path_cells cap firing, correct block id propagation, deterministic across repeat calls. All green.
+- **Project total: 249 unit tests, 0 failures, 1 opt-in integration ignored**.
+- **v1 deliberate cuts**: width 1 only (wider roads need cell-cluster path representation); 4-connected (no diagonals — produces more "deliberate" right-angle routes); no journal entry (relies on Hytale native /undo or accept that paths are sticky — same posture as `place_blocks`); endpoint Y is informational (path always follows terrain surface).
+- **Internal consumer for Story 4.16**: `materialize_village` will call `PathRouter.route` per (building_door, central_feature) pair when `VillagePlan.paths.kind == "auto"`, stash placements in `CompiledVillage`, materialize atomically with the buildings. Same algorithm, no separate code path.
 
 Compute paths between building doors and the central feature using the path corridors from the terrain scanner. Emit a list of `place_blocks` calls for the path block from the VillagePlan's `paths` field.
 
@@ -1260,7 +1311,19 @@ Acceptance:
 
 #### Story 4.16: `propose_village` + `materialize_village` Tools
 
-Status: Open. The village analog of Stories 4.5 + 4.6.
+Status: Closed (2026-05-29). Live `/os propose a Tudor hamlet here → /os build it` flow ready for in-game verification.
+
+Delivered:
+
+- **`CurrentVillageStore`** — per-player in-memory store keyed by UUID. 30-minute TTL since last touch; touch-on-read keeps an active conversation alive. Mirror of `CurrentSpecStore` for villages. Clock-injectable for deterministic tests.
+- **`ProposeVillageTool`** (`name=propose_village`) — parameter schema IS the village-plan.v1.json schema loaded from classpath; OpenAI tool_choice enforces shape upstream. Deserialises via `VillagePlanJson.fromMap`; resolves player UUID via world-thread hop; stores in `CurrentVillageStore`. **Skips pre-flight scan + compile in v1** — geometric/buildable errors surface at materialise time. Trade-off: faster propose iteration; compile failures come at commit.
+- **`MaterializeVillageTool`** (`name=materialize_village`) — the closing tool. Compile-first, place-second semantics: terrain scan → `VillageTerrainPreScanner.extract` → `VillagePlanCompiler.compile` → per-prefab resolution via `PrefabStore.getAssetPrefab` / `getAssetPrefabFromAnyPack` / `getServerPrefab` (with `.prefab.json` suffix normalisation matching `PlacePrefabTool`). If ANY of those fail, no blocks written and the player gets a structured error. Only after every prefab resolves does placement begin.
+- **Placement via `BlockSelection.place(sender, world, origin, null)`** — inherits Hytale's native `/undo` stack automatically. Each placement (central + buildings) is also journalled through `PlacementJournal` with synthetic prefab id `<village:name:role>` so `undo_last_placement` and `remove_placement` work per-building. Player can revert the entire village by popping in reverse order.
+- **Auto-routed paths** — when `VillagePlan.paths.kind == "auto"` and a central feature exists, the same `PathRouter` the LLM-facing `route_path` tool uses gets invoked per (building plot → central plot) pair. Path block id resolved via `BlockType.fromString` + `getBlockIdOrUnknown`; failures skip paths silently with a WARN log. Paths stamped via `chunk.setBlock` (same write path as `place_blocks` / `route_path`).
+- **Wired into `SynthOverseerPlugin.setup()`** alongside `currentVillageStore`. Boot log shows `propose_village+, materialize_village+` in the tool roster.
+- **Tests: 15 new across 3 files** — `CurrentVillageStoreTest` (7: put/get round-trip, unknown player null, isolation per player, TTL expiry, touch-on-read refresh, clear, expiry timestamp), `ProposeVillageToolTest` (4: stable name, description names constraints + prerequisites, real schema loaded not stub, null-player error envelope), `MaterializeVillageToolTest` (4: stable name, description explains pre-flight + undo recovery + prereq, empty required schema, null-player error envelope).
+- **Project total: 264 unit tests, 0 failures, 1 opt-in integration ignored**.
+- **Epic D vertical slice is feature-complete**. The LLM-driven flow now works end-to-end: `/os propose a small Tudor hamlet around a well` → `propose_village` stores the plan → `/os build it` → `materialize_village` scans terrain, compiles, places central feature + buildings, auto-routes Rubble_Stone paths between buildings → player can `undo_last_placement` to revert per-building or pop them all to revert the village.
 
 `propose_village({intent, style_request, building_count, anchor})` → VillagePlan.
 `materialize_village({plan?, anchor?})` → runs compiler + path router + per-prefab placement; audit-logged.

@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VillagePlan",
+  "description": "The Overseer's typed intent format for a village (Story 4.12). The LLM authors this at the role + relative-position layer; the village compiler (Story 4.14) resolves it to concrete (prefab_id, world_origin, rotation) placements over a terrain-aware plot grid, then path-routes between buildings. Parallel to BuildingSpec (Story 4.1) one altitude up: same architectural pattern — typed intent, deterministic compiler, iteration loop — at village scope. v1 scope: ≤ 10 buildings, single central feature, auto/none path routing, no terrain sculpting (plots come from already-flat patches in scan_terrain output). Symmetry, rotation overrides per-building, and explicit plot coordinates are intentionally out of v1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "intent", "style_theme", "anchor_position", "approximate_radius", "buildings"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Stable identifier the catalog uses. Lowercase, underscores or hyphens. Not user-facing copy.",
+      "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+    },
+    "intent": {
+      "type": "string",
+      "description": "The LLM's articulation of what the village IS — purpose, vibe, scale. 'small farming hamlet around a central well', 'mountain watch-post above the pass', 'caravan rest stop in the desert'. The compiler doesn't read this — it's preserved on the saved catalog entry so future variants can re-derive intent without re-extracting from placed blocks.",
+      "minLength": 8,
+      "maxLength": 256
+    },
+    "style_theme": {
+      "type": "object",
+      "description": "Aesthetic theme that cascades to per-building palette overrides. Same shape as BuildingSpec.style — captured as data so the catalog and future variants can riff on it without re-deriving.",
+      "additionalProperties": false,
+      "required": ["label", "description", "vibe_tags"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Short human-readable theme name — 'Late Medieval Wattle', 'Desert Caravan Stop', 'Coastal Fishing Pier'.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "description": "1-3 sentences expanding the theme's visual signature. Stored on the prefab so catalog search can match by free-text description.",
+          "minLength": 8,
+          "maxLength": 512
+        },
+        "vibe_tags": {
+          "type": "array",
+          "description": "Bounded enum of style-vibe tags. Curated short list shared with BuildingSpec; expand when catalog search reveals gaps.",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "rustic",
+              "urban",
+              "historical",
+              "modern",
+              "ornate",
+              "minimal",
+              "cozy",
+              "imposing",
+              "ruined",
+              "industrial",
+              "agrarian",
+              "military",
+              "religious",
+              "mercantile",
+              "residential",
+              "shelter",
+              "wood_heavy",
+              "stone_heavy",
+              "brick_heavy",
+              "timber_framed",
+              "fortified",
+              "elven",
+              "dwarven",
+              "human",
+              "tropical",
+              "coastal",
+              "alpine",
+              "underground"
+            ]
+          }
+        }
+      }
+    },
+    "anchor_position": {
+      "type": "array",
+      "description": "World [x, y, z] anchor for the village. The compiler centres its scan_terrain call here and lays the plot grid around it. y is informational; plot Y comes from per-cell terrain heights.",
+      "items": { "type": "integer" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "approximate_radius": {
+      "type": "integer",
+      "description": "Half-side of the village's square footprint, in blocks. Bounded by scan_terrain's max=48. Small villages 8-16, hamlets 16-24, towns 24-40. Hard caps are about token budget + scan cost; the compiler may shrink the effective radius if buildable area is smaller.",
+      "minimum": 8,
+      "maximum": 48
+    },
+    "central_feature": {
+      "type": "object",
+      "description": "Optional centrepiece — well, plaza, monument, tree, or none. Paths route toward this when paths.kind=auto. v1 supports a single central feature.",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["well", "plaza", "monument", "tree", "none"]
+        },
+        "prefab_ref": {
+          "type": "string",
+          "description": "Prefab id for the central feature. Required for all kinds except 'none'.",
+          "minLength": 2,
+          "maxLength": 256
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "not": { "const": "none" } } } },
+          "then": { "required": ["prefab_ref"] }
+        }
+      ]
+    },
+    "buildings": {
+      "type": "array",
+      "description": "Buildings in the village. v1 hard cap of 10 to keep compile time + token cost bounded. The compiler resolves each entry's `near` to a plot cell, fits the prefab to the cell, and emits a concrete placement.",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "prefab_ref", "near"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "What this building IS in the village — main_house, barn, smithy, tavern, chicken_coop, watchpost. lowercase snake_case; used as a referenceable identifier by other buildings' `near` fields.",
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "minLength": 2,
+            "maxLength": 32
+          },
+          "prefab_ref": {
+            "type": "string",
+            "description": "Prefab id to materialize for this building. Either a Hytale-bundled prefab path (Monuments/Incidental/...) or an Overseer-saved prefab id from the catalog.",
+            "minLength": 2,
+            "maxLength": 256
+          },
+          "near": {
+            "type": "string",
+            "description": "Where this building goes relative to the village. Accepts: 'central' (adjacent to central feature), 'edge' (at the radius boundary), 'anywhere' (no constraint), one of the 8 compass sectors (N, NE, E, SE, S, SW, W, NW), OR another building's role (lowercase snake_case — places adjacent to that building). The compiler validates role-references against the buildings list and surfaces unresolved references as structured errors.",
+            "pattern": "^(central|edge|anywhere|N|NE|E|SE|S|SW|W|NW|[a-z][a-z0-9_]*)$",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "facing": {
+            "type": "string",
+            "description": "Which direction the building's front faces. 'central' = toward the central feature. Defaults to 'central' when omitted.",
+            "enum": ["central", "N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+          },
+          "min_spacing": {
+            "type": "integer",
+            "description": "Minimum block gap between this building and any other building's bounding box. Defaults to 4 when omitted. Bigger values spread the village out.",
+            "minimum": 0,
+            "maximum": 16
+          }
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "description": "Path routing rules between buildings and central feature.",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "'auto' routes paths from every building door to the central feature via the terrain scan's path corridors. 'none' skips path generation.",
+          "enum": ["auto", "none"]
+        },
+        "block": {
+          "type": "string",
+          "description": "Block id for path cells. Required when kind=auto. Plain Hytale block id like 'Rubble_Stone' or 'Soil_Pebbles'.",
+          "pattern": "^[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$",
+          "minLength": 2,
+          "maxLength": 64
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "auto" } } },
+          "then": { "required": ["block"] }
+        }
+      ]
+    }
+  }
+}

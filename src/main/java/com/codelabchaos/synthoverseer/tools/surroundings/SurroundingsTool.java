@@ -82,31 +82,42 @@ public final class SurroundingsTool implements Tool {
     private static final double RAY_STEP = 0.5;
 
     private static final String DESCRIPTION =
-            "Sonar-style structural scan of the player's surroundings. The scan bounces off "
-                    + "the first hard object in every direction and returns a 3D \"image\" of "
-                    + "the visible blocks — i.e. crawlers expand through AIR only and report "
-                    + "SOLID boundary blocks where they stop. Returns: open-space bounding box, "
-                    + "list of boundary block positions relative to the player, annotated ids "
-                    + "for notable boundary blocks (Ore_*, Wood_Trunk_*, Furniture_Chest_*, "
-                    + "Bench_*, Door_*, Plant_*, Fluid_*), and a forward-facing lidar-style "
-                    + "camera-view depth grid. Use when the player asks about the shape of the "
-                    + "space, where walls/floors/ceilings are, what's mineable nearby, or what's "
-                    + "blocking a direction. Coords are [dx,dy,dz] offsets from the player; "
-                    + "+x east, +y up, +z south. For finding blocks BURIED behind walls (ore "
-                    + "deposits, hidden chests), use prospect_blocks instead.";
+            "Sonar-style structural scan around a 3D point. Bounces off the first hard "
+                    + "object in every direction and returns a 3D \"image\" of the visible "
+                    + "blocks — crawlers expand through AIR only and report SOLID boundary "
+                    + "blocks where they stop. Returns: open-space bounding box, boundary "
+                    + "block positions relative to the scan centre, annotated ids for notable "
+                    + "boundary blocks (Ore_*, Wood_Trunk_*, Furniture_Chest_*, Bench_*, "
+                    + "Door_*, Plant_*, Fluid_*), and a forward-facing lidar-style camera-view "
+                    + "depth grid (camera grid only included when scanning at the player's "
+                    + "position — there's no \"facing\" at a remote centre). Defaults the "
+                    + "centre to the calling player; pass center_x/y/z (all three) to scan "
+                    + "elsewhere. Coords are [dx,dy,dz] offsets from the scan centre; +x east, "
+                    + "+y up, +z south. For finding blocks BURIED behind walls (ore deposits, "
+                    + "hidden chests), use prospect_blocks instead. For wide-area surface "
+                    + "terrain (where can I build?, what's to the north?), use scan_terrain.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
                     + "\"properties\":{"
                     + "\"radius\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":" + HARD_MAX_RADIUS
-                    + ",\"description\":\"Manhattan-distance cap from player (default "
+                    + ",\"description\":\"Manhattan-distance cap from scan centre (default "
                     + DEFAULT_RADIUS + ", max " + HARD_MAX_RADIUS + "). Bigger = more boundary "
                     + "detail in caves; in open space the crawler budget caps the scan.\"},"
                     + "\"camera_distance\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":"
                     + HARD_MAX_CAMERA_DISTANCE + ",\"description\":\"How far each camera-view "
                     + "ray marches in blocks (default " + DEFAULT_CAMERA_DISTANCE + ", max "
                     + HARD_MAX_CAMERA_DISTANCE + "). The camera-view grid is a coarse "
-                    + CAMERA_COLS + "x" + CAMERA_ROWS + " depth map of what the player sees ahead.\"}"
+                    + CAMERA_COLS + "x" + CAMERA_ROWS + " depth map of what the player sees "
+                    + "ahead. Only emitted when scanning at the player position.\"},"
+                    + "\"center_x\":{\"type\":\"integer\",\"description\":\"Optional World X "
+                    + "for scan centre. If all three of center_x/y/z are supplied, scan from "
+                    + "that point instead of the player; camera-view is omitted because there "
+                    + "is no facing at a remote point.\"},"
+                    + "\"center_y\":{\"type\":\"integer\",\"description\":\"Optional World Y "
+                    + "for scan centre.\"},"
+                    + "\"center_z\":{\"type\":\"integer\",\"description\":\"Optional World Z "
+                    + "for scan centre.\"}"
                     + "},"
                     + "\"required\":[]}";
 
@@ -125,8 +136,18 @@ public final class SurroundingsTool implements Tool {
     @Nonnull
     public String execute(@Nonnull ToolCallContext context, @Nonnull Map<String, Object> args) throws Exception {
         Ref<EntityStore> playerEntity = context.playerEntity();
-        if (playerEntity == null) {
-            return "{\"error\":\"no player context — query_surroundings requires an in-game caller\"}";
+
+        // Optional remote-scan: all three of center_x/y/z must be supplied. When set, we
+        // skip the player-context check (RCON/console can drive a remote sonar) and don't
+        // build the camera-view (there's no "facing" at a remote point).
+        Integer cxArg = parseOptionalInt(args.get("center_x"));
+        Integer cyArg = parseOptionalInt(args.get("center_y"));
+        Integer czArg = parseOptionalInt(args.get("center_z"));
+        boolean remoteScan = cxArg != null && cyArg != null && czArg != null;
+
+        if (!remoteScan && playerEntity == null) {
+            return "{\"error\":\"no player context AND no center_x/y/z supplied — "
+                    + "query_surroundings needs a centre\"}";
         }
 
         int requestedRadius = parseRadius(args.get("radius"));
@@ -138,10 +159,19 @@ public final class SurroundingsTool implements Tool {
         World world = context.world();
         Store<EntityStore> store = context.store();
 
+        // Capture override coords as primitives + a flag so the world-thread closure doesn't
+        // need JDT flow analysis to prove non-nullness across the lambda boundary.
+        final int overrideX = remoteScan ? cxArg.intValue() : 0;
+        final int overrideY = remoteScan ? cyArg.intValue() : 0;
+        final int overrideZ = remoteScan ? czArg.intValue() : 0;
+        final boolean useOverride = remoteScan;
+        final Ref<EntityStore> playerRef = playerEntity;
+
         CompletableFuture<String> result = new CompletableFuture<>();
         world.execute(() -> {
             try {
-                result.complete(scanOnWorldThread(playerEntity, store, world, radius, cameraDistance));
+                result.complete(scanOnWorldThread(playerRef, store, world, radius, cameraDistance,
+                        useOverride, overrideX, overrideY, overrideZ));
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }
@@ -155,29 +185,60 @@ public final class SurroundingsTool implements Tool {
         }
     }
 
-    /** Runs on the world thread. Reads player pos, BFS-crawls the open space, builds summary. */
+    /** Parse an optional int arg; return null when missing, non-numeric, or unparseable. */
+    @javax.annotation.Nullable
+    private static Integer parseOptionalInt(Object v) {
+        if (v instanceof Number n) return n.intValue();
+        if (v instanceof String s) {
+            try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return null; }
+        }
+        return null;
+    }
+
+    /** Runs on the world thread. Resolves centre (player or override), BFS-crawls open space, builds summary. */
     @Nonnull
-    private String scanOnWorldThread(@Nonnull Ref<EntityStore> playerEntity,
+    private String scanOnWorldThread(@javax.annotation.Nullable Ref<EntityStore> playerEntity,
                                      @Nonnull Store<EntityStore> store,
                                      @Nonnull World world,
                                      int radius,
-                                     int cameraDistance) {
-        TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
-        if (transform == null) {
-            return "{\"error\":\"player has no TransformComponent — cannot determine position\"}";
+                                     int cameraDistance,
+                                     boolean useOverride,
+                                     int overrideX, int overrideY, int overrideZ) {
+        int cx, cy, cz;
+        Rotation3f rotation;
+        double eyePosX, eyePosZ;
+        if (useOverride) {
+            // Remote scan — no player perspective, so no rotation / no camera-view later.
+            cx = overrideX;
+            cy = overrideY;
+            cz = overrideZ;
+            rotation = null;
+            eyePosX = cx;
+            eyePosZ = cz;
+        } else {
+            if (playerEntity == null) {
+                return "{\"error\":\"no player ref for default-centre scan\"}";
+            }
+            TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
+            if (transform == null) {
+                return "{\"error\":\"player has no TransformComponent — cannot determine position\"}";
+            }
+            Vector3d pos = transform.getPosition();
+            cx = (int) Math.floor(pos.x);
+            cy = (int) Math.floor(pos.y);
+            cz = (int) Math.floor(pos.z);
+            rotation = transform.getRotation();
+            eyePosX = pos.x;
+            eyePosZ = pos.z;
         }
-        Vector3d pos = transform.getPosition();
-        int cx = (int) Math.floor(pos.x);
-        int cy = (int) Math.floor(pos.y);
-        int cz = (int) Math.floor(pos.z);
 
-        Rotation3f rotation = transform.getRotation();
         // Eye height: player's reported position is feet-level in most voxel games;
         // we add +1.6 to march rays from approximately the head, so "looking ahead"
-        // means the ray starts at the player's eye line rather than ankle.
-        double eyeX = pos.x;
-        double eyeY = pos.y + 1.6;
-        double eyeZ = pos.z;
+        // means the ray starts at the player's eye line rather than ankle. For remote
+        // scans (no rotation) these aren't used — buildCameraView is skipped below.
+        double eyeX = eyePosX;
+        double eyeY = (double) cy + 1.6;
+        double eyeZ = eyePosZ;
 
         SonarResults summary = new SonarResults(cx, cy, cz, radius);
 
@@ -269,29 +330,35 @@ public final class SurroundingsTool implements Tool {
         // need positions for comparison.
         scanEntitiesInTouchedChunks(store, chunkCache, summary, cx, cy, cz, radius);
 
-        // Camera-view raycast — coarse depth grid of what the player is looking at.
-        // Runs after BFS so we share the chunk cache (most rays hit the same chunks).
-        SonarResults.CameraView cam = buildCameraView(world, names, chunkCache, unloadedSeen,
-                eyeX, eyeY, eyeZ, rotation, cameraDistance);
-        summary.setCameraView(cam);
-
-        // Diagnostic: log the center ray's hit so we can verify the camera view is finding
-        // what the player is actually looking at. Worth checking after edge cases like
-        // "candle in the center but described as wall behind."
-        SonarResults.RayHit centerHit = cam.grid()[CAMERA_ROWS / 2][CAMERA_COLS / 2];
-        String centerDesc = (centerHit == null)
-                ? "no-hit-within-" + cameraDistance + "m"
-                : ("d=" + String.format(java.util.Locale.ROOT, "%.1f", centerHit.d()) + " id=" + centerHit.id());
+        // Camera-view raycast — only when scanning from the player's perspective. Remote
+        // scans have no "facing", so the camera grid would be meaningless; omit it.
+        String centerDesc = "skipped (remote scan)";
+        String yawStr = "n/a";
+        String pitchStr = "n/a";
+        if (rotation != null) {
+            // Runs after BFS so we share the chunk cache (most rays hit the same chunks).
+            SonarResults.CameraView cam = buildCameraView(world, names, chunkCache, unloadedSeen,
+                    eyeX, eyeY, eyeZ, rotation, cameraDistance);
+            summary.setCameraView(cam);
+            SonarResults.RayHit centerHit = cam.grid()[CAMERA_ROWS / 2][CAMERA_COLS / 2];
+            centerDesc = (centerHit == null)
+                    ? "no-hit-within-" + cameraDistance + "m"
+                    : ("d=" + String.format(java.util.Locale.ROOT, "%.1f", centerHit.d()) + " id=" + centerHit.id());
+            yawStr = String.format(java.util.Locale.ROOT, "%.1f", rotation.yaw());
+            pitchStr = String.format(java.util.Locale.ROOT, "%.1f", rotation.pitch());
+        }
 
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
         LOG.info("[query_surroundings] r=" + radius + " cx,cy,cz=" + cx + "," + cy + "," + cz
                 + " open=" + summary.openVoxelsScannedRaw()
                 + " boundary=" + boundaryReported.size()
                 + " entities=" + summary.entityCount()
-                + " camera=" + CAMERA_COLS + "x" + CAMERA_ROWS + "@" + cameraDistance + "m"
+                + " camera=" + (rotation != null
+                        ? CAMERA_COLS + "x" + CAMERA_ROWS + "@" + cameraDistance + "m"
+                        : "skipped")
                 + " center-ray=[" + centerDesc + "]"
-                + " yaw=" + String.format(java.util.Locale.ROOT, "%.1f", rotation.yaw())
-                + " pitch=" + String.format(java.util.Locale.ROOT, "%.1f", rotation.pitch())
+                + " yaw=" + yawStr
+                + " pitch=" + pitchStr
                 + " chunks-touched=" + (chunkCache.size() + unloadedSeen.size())
                 + " unloaded=" + unloadedSeen.size()
                 + " elapsed=" + elapsedMs + "ms"

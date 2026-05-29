@@ -75,8 +75,15 @@ public final class PromptPipeline {
 
     private static final Logger LOG = Logger.getLogger(PromptPipeline.class.getName());
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
-    /** Bound on tool-call rounds per send to prevent a runaway model from looping forever. */
-    private static final int MAX_TOOL_ROUNDS = 12;
+    /**
+     * Bound on tool-call rounds per send to prevent a runaway model from looping forever.
+     * Sized for the M4 Creator + Epic D village flows: a realistic village request is
+     * scan_terrain (1) + list_block_roles (1) + search_prefabs × N (3-4) + prefab_details × N
+     * (3-4) + propose_village (1) + revise/iterate (1-3) + materialize_village (1) +
+     * save_prefab (1) → 14-16 rounds in the heavy case. 20 leaves headroom for player
+     * conversation follow-ups without forcing premature "answer with what you have."
+     */
+    private static final int MAX_TOOL_ROUNDS = 20;
     /** Watchdog log cadence — emits "[pipeline #N] alive: phase=…, elapsed=…ms" while active. */
     private static final long WATCHDOG_INTERVAL_MS = 5_000L;
 

@@ -38,10 +38,6 @@ A `/os` conversation today is single-turn. The player asking a follow-up gets no
 
 Replies today appear all at once after the full pipeline resolves. Streaming token-by-token to the chat or `/os ui` panel would feel responsive on slow models and let the player interrupt mid-reply.
 
-### [ ] Overseer Can Place A Prefab From The Built-In Catalog
-
-A `place_prefab({prefab_id, rotation})` tool would let the LLM materialize a built-in prefab (`PrefabStore.getServerPrefab(...)`) at the player's location. Default-deny, allowlist of prefab paths in config, OP-gated, audit-logged. See Spike 3.9 in the sprint board.
-
 ### [ ] Overseer Can Save A Region As A Prefab
 
 A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
@@ -127,6 +123,30 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 ### [X] Overseer Tool: Places A Block, Row, Column, Or Wall In Front Of The Player
 
 `place_blocks({block, shape, dx?, dy?, dz?, length?, width?, height?, axis?})` overwrites blocks at the requested positions. Block ids validated against `BlockType.fromString`. Offsets clamped to ±16, total placement capped at 64 per call. Audit-logged.
+
+### [X] Overseer Tool: Places A Hytale-Shipped Prefab At The Player's Location
+
+`place_prefab({prefab_id, rotation?})` resolves the id against the 7,825 bundled prefabs (asset-store first, then save-store), normalises both `.prefab.json`-suffixed and bare-path forms, materialises via `BlockSelection.place(...)`, and records the placement in `PlacementJournal` so it can be inspected or removed later. Audit-logged. See `PlacePrefabTool`.
+
+### [X] Overseer Tool: Lists The Calling Player's Recent Prefab Placements
+
+`list_placements({limit?})` returns the player's recent `place_prefab` entries newest-first (prefab id, origin, size, timestamp). Read-only — pairs with `undo_last_placement` and `remove_placement` for stack and selective semantics. See `ListPlacementsTool`.
+
+### [X] Overseer Tool: Undoes The Last Prefab Placement
+
+`undo_last_placement()` wraps Hytale's native `/undo` scoped to the most recent `place_prefab` entry, then pops the corresponding `PlacementJournal` row so subsequent `list_placements` calls reflect reality. Surfaces the permission failure mode (`hytale:WorldEditor` missing) explicitly instead of the generic `exec_command` swallow. See `UndoLastPlacementTool`.
+
+### [X] Overseer Tool: Removes A Specific Past Placement By Id
+
+`remove_placement({id})` restores the original block snapshot for a journal entry, even if it isn't the most recent one. Lets the LLM revert the 10th-most-recent placement without reverting the nine between. Bounded by `PlacementJournal.MAX_SNAPSHOT_VOLUME` — very large prefabs skip the snapshot and must use `undo_last_placement` instead. See `RemovePlacementTool`.
+
+### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
+
+`search_prefabs({category?, name_substring?, contains_block?, limit?})` filters the in-memory `PrefabCatalog` (loaded from `synthoverseer/prefabs/hytale-prefabs-index.json`, ~7,800 entries) by AND-combined filters. Lets the LLM pick a real id to feed into `place_prefab` rather than guessing. See `SearchPrefabsTool`.
+
+### [X] Overseer Tool: Returns Full Catalog Entry For A Specific Prefab Id
+
+`prefab_details({id})` returns category, subcategory, anchor, footprint, block count, and top-block composition for one prefab. Used after `search_prefabs` narrows the field and the LLM wants the dimensions or makeup before committing to `place_prefab`. See `PrefabDetailsTool`.
 
 ### [X] Overseer Tool: Lists The Console Commands The Calling Player Can Run
 

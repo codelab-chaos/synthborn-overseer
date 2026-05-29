@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "_note": "Hand-seeded block role catalog for Story 4.2 (Block Role Catalog). Every id below was sampled from the live `docs/hytale-prefabs-index.json` top_blocks, so each one is verified to appear in at least one Hytale-shipped prefab — i.e. BlockType.fromString accepts it. Story 4.10 will replace this with an auto-harvest from BlockType.getAssetMap() merged with operator overrides; the file shape stays stable. The role keys here are what the LLM sees via list_block_roles and what BuildingSpec compiler expects to be members of.",
+  "wall_blocks": [
+    "Rock_Stone",
+    "Rock_Basalt",
+    "Rock_Sandstone",
+    "Rock_Marble",
+    "Rock_Basalt_Brick",
+    "Rock_Sandstone_Brick",
+    "Rock_Marble_Brick",
+    "Wood_Softwood_Planks",
+    "Wood_Hardwood_Planks",
+    "Wood_Deadwood_Planks",
+    "Wood_Oak_Trunk",
+    "Wood_Birch_Trunk",
+    "Wood_Deadwood_Beam"
+  ],
+  "floor_blocks": [
+    "Wood_Softwood_Planks",
+    "Wood_Hardwood_Planks",
+    "Wood_Deadwood_Planks",
+    "Rock_Stone",
+    "Rock_Sandstone",
+    "Rock_Marble",
+    "Soil_Pebbles",
+    "Cloth_Block_Wool_Gray",
+    "Cloth_Block_Wool_Red"
+  ],
+  "roof_blocks": [
+    "Wood_Softwood_Roof",
+    "Wood_Deadwood_Roof",
+    "Wood_Deadwood_Roof_Steep",
+    "Wood_Deadwood_Roof_Shallow",
+    "Wood_Deadwood_Roof_Flat",
+    "Cloth_Roof_Hide",
+    "Cloth_Roof_Hide_Flat",
+    "Cloth_Roof_Leather",
+    "Cloth_Roof_Red_Flat",
+    "Rock_Basalt_Brick",
+    "Rock_Sandstone_Brick"
+  ],
+  "door_blocks": [
+    "Furniture_Crude_Door",
+    "Furniture_Ancient_Door",
+    "Furniture_Human_Ruins_Door_Medium",
+    "Furniture_Temple_Dark_Door_Medium"
+  ],
+  "window_blocks": [
+    "Furniture_Village_Window",
+    "Furniture_Ancient_Window",
+    "Furniture_Temple_Dark_Window"
+  ],
+  "decorative_blocks": [
+    "Furniture_Crude_Candle",
+    "Furniture_Crude_Brazier",
+    "Furniture_Crude_Table",
+    "Furniture_Crude_Stool",
+    "Furniture_Crude_Shelf",
+    "Furniture_Crude_Bed",
+    "Furniture_Crude_Ladder",
+    "Furniture_Village_Bookcase",
+    "Furniture_Village_Counter",
+    "Furniture_Village_Shelf_Full",
+    "Furniture_Goblin_Chest_Small"
+  ]
+}

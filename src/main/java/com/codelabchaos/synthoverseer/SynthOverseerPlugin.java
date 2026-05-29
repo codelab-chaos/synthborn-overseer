@@ -18,6 +18,8 @@ import com.codelabchaos.synthoverseer.llm.PromptPipeline;
 import com.codelabchaos.synthoverseer.llm.StubLlmClient;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
+import com.codelabchaos.synthoverseer.tools.creator.BlockRoleCatalog;
+import com.codelabchaos.synthoverseer.tools.creator.ListBlockRolesTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
@@ -194,6 +196,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
         PlacementJournal placementJournal = new PlacementJournal();
 
+        // Structural role catalog for M4 (Story 4.2). Loaded from the bundled
+        // synthoverseer/block_roles.json — small, hand-seeded for v1. Story 4.10 will
+        // replace this with an auto-harvest + operator overrides; loader API is stable.
+        BlockRoleCatalog blockRoleCatalog = BlockRoleCatalog.load();
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
@@ -206,6 +213,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListPlacementsTool(placementJournal),
                 new UndoLastPlacementTool(placementJournal),
                 new RemovePlacementTool(placementJournal),
+                new ListBlockRolesTool(blockRoleCatalog),
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))

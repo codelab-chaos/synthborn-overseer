@@ -1,0 +1,16 @@
+{
+  "name": "broken_unknown_opening",
+  "style": {
+    "label": "Tudor Garden Shed",
+    "description": "Uses an opening type 'skylight' that is not in the v1 enum — should be rejected on the opening's /type field.",
+    "vibe_tags": ["rustic"]
+  },
+  "footprint": { "length": 4, "width": 3 },
+  "height": 3,
+  "walls": { "primary": "Wood_Plank_Oak" },
+  "floor": "Wood_Plank_Oak",
+  "roof": { "shape": "flat", "block": "Wood_Plank_Oak" },
+  "openings": [
+    { "type": "skylight", "wall": "north", "offset": 1, "block": "Glass_Clear" }
+  ]
+}

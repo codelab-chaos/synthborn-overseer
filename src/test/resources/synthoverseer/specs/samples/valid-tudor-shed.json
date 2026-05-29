@@ -1,0 +1,25 @@
+{
+  "name": "tudor_garden_shed",
+  "style": {
+    "label": "Tudor Garden Shed",
+    "description": "Small shed with softwood plank walls braced by deadwood beam corners and a steep peaked roof in dark hide. Single south door, two small east/west windows for light.",
+    "vibe_tags": ["rustic", "timber_framed", "cozy", "agrarian"]
+  },
+  "footprint": { "length": 4, "width": 3 },
+  "height": 3,
+  "walls": {
+    "primary": "Wood_Softwood_Planks",
+    "accent": "Wood_Deadwood_Beam"
+  },
+  "floor": "Wood_Softwood_Planks",
+  "roof": {
+    "shape": "gabled",
+    "block": "Cloth_Roof_Hide_Flat",
+    "pitch_blocks": 2
+  },
+  "openings": [
+    { "type": "door",   "wall": "south", "offset": 1, "size": 1, "y_from_floor": 0, "block": "Furniture_Crude_Door" },
+    { "type": "window", "wall": "east",  "offset": 1, "size": 1, "y_from_floor": 1, "block": "Furniture_Village_Window" },
+    { "type": "window", "wall": "west",  "offset": 1, "size": 1, "y_from_floor": 1, "block": "Furniture_Village_Window" }
+  ]
+}

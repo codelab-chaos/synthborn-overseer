@@ -1,0 +1,18 @@
+{
+  "name": "broken_no_primary_wall",
+  "style": {
+    "label": "Tudor Garden Shed",
+    "description": "Missing the required walls.primary field — should be rejected with a clear path to walls.primary.",
+    "vibe_tags": ["rustic"]
+  },
+  "footprint": { "length": 4, "width": 3 },
+  "height": 3,
+  "walls": {
+    "accent": "Wood_Trunk_Oak"
+  },
+  "floor": "Wood_Plank_Oak",
+  "roof": {
+    "shape": "flat",
+    "block": "Wood_Plank_Oak"
+  }
+}

@@ -72,7 +72,7 @@ public final class ScanTerrainTool implements Tool {
     public static final String NAME = "scan_terrain";
 
     public static final int DEFAULT_RADIUS = 24;
-    public static final int MAX_RADIUS = 48;
+    public static final int MAX_RADIUS = 96;
     private static final long WORLD_HOP_TIMEOUT_MS = 15_000L;
 
     private static final String DESCRIPTION =

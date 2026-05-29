@@ -138,8 +138,8 @@ public final class PlotGrid {
                 // Probe the cellSize × cellSize block centred on (worldCenterX, worldCenterZ).
                 int halfSide = cellSize / 2;
                 int buildableCount = 0;
-                int sumY = 0;
                 int observed = 0;
+                int minTopY = Integer.MAX_VALUE;
                 int minX = worldCenterX - halfSide;
                 int maxX = worldCenterX + halfSide - 1;
                 int minZ = worldCenterZ - halfSide;
@@ -150,13 +150,17 @@ public final class PlotGrid {
                                 byPos.get(packPos(wx, wz));
                         if (bc != null) {
                             buildableCount++;
-                            sumY += bc.topY();
                             observed++;
+                            if (bc.topY() < minTopY) minTopY = bc.topY();
                         }
                     }
                 }
                 if (buildableCount < minBuildable) continue; // skip non-buildable plot
-                int worldCenterY = observed > 0 ? sumY / observed : area.anchor()[1];
+                // Anchor the plot Y to the LOWEST top-block in its footprint, then +1 so
+                // the prefab origin sits one block above the lowest ground. Using min (not
+                // average) prevents the prefab from floating over dips on uneven terrain —
+                // the prefab's own foundation/walls tuck into small bumps instead.
+                int worldCenterY = observed > 0 ? minTopY + 1 : area.anchor()[1];
                 double ratio = (double) buildableCount / (cellSize * cellSize);
 
                 // Sector: centre cell tagged "central"; everything else by atan2 octant.

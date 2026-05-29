@@ -86,9 +86,9 @@
     },
     "approximate_radius": {
       "type": "integer",
-      "description": "Half-side of the village's square footprint, in blocks. Bounded by scan_terrain's max=48. Small villages 8-16, hamlets 16-24, towns 24-40. Hard caps are about token budget + scan cost; the compiler may shrink the effective radius if buildable area is smaller.",
+      "description": "Half-side of the village's square footprint, in blocks. Bounded by scan_terrain's max=96. Small villages 16-32, hamlets 32-56, towns 56-96. Hard caps are about token budget + scan cost; the compiler may shrink the effective radius if buildable area is smaller.",
       "minimum": 8,
-      "maximum": 48
+      "maximum": 96
     },
     "central_feature": {
       "type": "object",

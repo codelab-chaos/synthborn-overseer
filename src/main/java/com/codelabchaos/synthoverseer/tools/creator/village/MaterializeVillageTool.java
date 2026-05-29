@@ -163,7 +163,11 @@ public final class MaterializeVillageTool implements Tool {
         int ax = plan.anchorPosition()[0];
         int ay = plan.anchorPosition()[1];
         int az = plan.anchorPosition()[2];
-        int radius = Math.min(plan.approximateRadius(), TerrainScanner.WORLD_Y_MAX);
+        // Clamp to the scanner's horizontal cap, not WORLD_Y_MAX (vertical). The schema
+        // already caps approximate_radius at 96 (same as scan_terrain), so this is a
+        // defence-in-depth guard rather than a clip we expect to fire.
+        int radius = Math.min(plan.approximateRadius(),
+                com.codelabchaos.synthoverseer.tools.scan.ScanTerrainTool.MAX_RADIUS);
         TerrainScanner.RawScan raw = TerrainScanner.scan(world, ax, ay, az, radius);
         VillageTerrainPreScanner.BuildableArea area =
                 VillageTerrainPreScanner.extract(raw, nameRegistry::name);
@@ -221,6 +225,18 @@ public final class MaterializeVillageTool implements Tool {
             }
             if (rp.placement.isCentralFeature()) centralPlaced = true;
             else buildingsPlaced++;
+
+            // Log per-placement coords so we can verify spread without re-querying the
+            // journal. Shows up as one line per building/central in the server log.
+            int[] o = rp.placement.worldOrigin();
+            int ox = plan.anchorPosition()[0];
+            int oz = plan.anchorPosition()[2];
+            int dx = o[0] - ox;
+            int dz = o[2] - oz;
+            int dist = Math.abs(dx) + Math.abs(dz);
+            LOG.info("[materialize_village] placed role=" + rp.placement.role()
+                    + " at=(" + o[0] + "," + o[1] + "," + o[2] + ")"
+                    + " offset=(" + dx + "," + dz + ") manhattan=" + dist);
 
             // Journal entry — same shape as place_prefab / materialize_building. No
             // per-cell snapshot for villages (volumes get large); LIFO /undo is enough.

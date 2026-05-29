@@ -88,7 +88,11 @@ public final class ExecCommandTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(NAME, true);
+        // Default-deny — flipped from true→false 2026-05-29 while we work on the world-edit
+        // tool surface (M6). The raw exec_command is too easy for the LLM to wander into
+        // world-mutating commands the typed tools don't cover (e.g. /give, /tp). Turn back on
+        // with overseer.tool.exec_command.enabled=true once we have a per-command allowlist.
+        return config.isToolEnabled(NAME, false);
     }
 
     @Override

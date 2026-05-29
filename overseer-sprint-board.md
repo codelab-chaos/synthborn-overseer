@@ -1210,6 +1210,81 @@ Deferred to follow-ups:
 - Existing-structure heuristic refinement (current STRUCTURE classifier is prefix-based; misses non-authored placed blocks)
 - Multi-anchor request shape (LLM calls scan_terrain twice if it needs region-scale coverage)
 
+#### Story M5.2: Sonar Stitching — Wide-Area Awareness Without Mega-Scans (backlog, 2026-05-29)
+
+Status: Backlog. Carved out during the M5.1/Epic-D ground-test session when the sonar caps came up.
+
+`query_surroundings` is structurally cheap (BFS bounded by `MAX_OPEN_VOXELS = 10_000`) but a single call's payload is still O(reachable air × ~12 bytes). Bumping the budget is a payload trade, not a CPU one. The right way to widen awareness is **stitching**: have the LLM (or a thin server-side helper) issue N sonar queries at offset centres and merge the results into one coherent envelope.
+
+Motivation:
+
+- Player asks "what's around me?" in open terrain → today's single-scan output is already dominated by the ground disc and pins the budget early. Stitching lets the LLM combine e.g. 5 scans (player + 4 offsets) into a coverage equivalent to one r=50 scan, but with the boundary list paid in proportional chunks.
+- Village planning wants r~64 awareness; a single mega-scan would push 50 KB JSON in open scenes. Stitching trades a little orchestration cost for a much friendlier payload curve and natural deduplication at chunk boundaries.
+- The mechanism is the same one the LLM uses ad-hoc today when it calls `query_surroundings` twice — we just make it first-class so the result is one merged envelope rather than two parallel ones the LLM has to reconcile in-context.
+
+Acceptance:
+
+- Either: an LLM-facing `query_surroundings_wide` tool that takes a list of centres + per-centre radius (or one centre + a tiling spec) and returns a single merged envelope; OR: a documented LLM pattern (in `creator-primer.md`) showing how to fan out + merge from existing `query_surroundings` calls. Pick based on whether the LLM can reliably stitch on its own or whether merging in-server is cheaper than the round trips.
+- Stitched output dedupes boundary cells by absolute world position (a cell observed by two adjacent scans appears once), unions `open_bbox`, accumulates `notable_boundary`, sums `unloaded_chunks` / `open_voxels`, and surfaces a per-centre breakdown so the LLM can tell which scan saw what.
+- One shared chunk cache across all queries in a stitched call (today every `query_surroundings` invocation re-resolves chunk lookups). Should not regress single-query latency.
+- Cost ceiling per stitched call: bounded by N × `MAX_OPEN_VOXELS` and N × scan timeout — the wrapper enforces a sensible N (≤ 9 for a 3×3 tiling).
+
+Implementation sketch:
+
+- Pure merge utility on top of `SonarResults` — given a list of (centre, result) pairs, produce one merged `SonarResults` keyed by absolute world coords with relative coords back-resolved against the primary centre.
+- World-thread hop runs all sub-scans in sequence sharing a single chunk cache and unloaded-set, so cross-chunk reads cost O(1) the second time they land in the same chunk.
+- Per-centre offsets default to a fixed-spacing tiling (e.g. ±r along x/z) so the LLM doesn't have to pick coords; advanced callers can pass explicit centres.
+- Boundary-cell dedup uses absolute (`cx + dx`, `cy + dy`, `cz + dz`) — already trivially comparable.
+
+Out of scope for this story:
+
+- Compressing the boundary list itself (floor-disc summarisation, RLE planes, etc.). That's a separate optimisation orthogonal to stitching — file separately if/when stitched payloads still feel heavy after this lands.
+- Cross-tool stitching with `scan_terrain` (different data shape; if it matters, file separately).
+
+Risks / things to watch:
+
+- LLM may over-call the stitching tool when single-scan would do. Description should bias toward "use plain `query_surroundings` first; stitch only when you genuinely need wide-area awareness."
+- 9 sequential scans on the world thread is non-trivial; if profiling shows >1s wall-clock for a 3×3 tiling we may need to chunk scans across multiple ticks or move to an async wrapper.
+
+#### Story M5.3: Runtime Tool Mechanics Test Suite (backlog, 2026-05-29)
+
+Status: Backlog. Carved out after a `/os what's around me?` round-trip returned `boundary=5` from a `radius=16` sonar call — the tool worked, the schema validated, the unit tests passed, but the *actual runtime output* was useless. The current test layer pins contracts (name, description keywords, schema shape) and pure logic (BFS bounds against synthetic grids) but doesn't catch "tool runs in the real world and emits a shape that doesn't actually help the caller."
+
+Scope (in):
+
+- Drive each tool from a slash command that runs INSIDE a real Hytale server session, with the player as a real entity in the live world. No emulation, no synthetic scenes — the whole point is to catch geometry/state issues that fixture data hides.
+- Assert on the tool's returned data structure: required fields present, field types correct, field counts in expected ranges for the live geometry around the player ("if standing on terrain at default radius, boundary count > N"; "if calling scan_terrain with default radius, ≥ 1 buildable patch per cardinal sector").
+- Pass/fail surfaced to the player chat and the server log, so a single command answers "are my tools healthy in this world right now?"
+
+Scope (out):
+
+- LLM interactions. We're not testing prompt → tool-call → reply correctness; that's a different layer (Story TBD when we have stable enough mechanics to test against). These tests invoke tools directly via the registry, the way `/os-test-village` invokes `materialize_village` today.
+- Synthetic / emulated world fixtures. `SonarScalingBenchmark` already covers algorithmic scaling against synthetic grids; this layer is specifically for "does it return useful data in a real world?"
+- Performance benchmarking. Latency tracking is a separate concern.
+
+Acceptance:
+
+- New slash command `/os-test-tools [scope]` where `scope` is one of `surroundings`, `terrain`, `prefab`, `creator`, `all`. Default `all`.
+- For each registered tool that's safe to invoke in a live world (read-only or trivially reversible), run it with sensible default args (current player as origin where applicable), parse the JSON response, run a shape+sanity check, and report a per-tool pass/fail to chat with a one-line summary plus a server-log line with full detail.
+- Sanity checks should be conservative — they catch broken-but-running cases ("returned an empty boundary in clear outdoor terrain", "scan_terrain emitted zero buildable patches in a grassland save") without false-positiving on legit edge cases ("standing on a 1×1 pillar over lava is allowed to return nothing"). Expected ranges informed by what we observe at the dev save; tests document the assumed scene.
+- Write-tools (`place_blocks`, `place_prefab`, `materialize_*`, `route_path`) are runnable only when an `--apply` flag is passed; default skips them or runs in a `dry-run` mode that exercises the compile/resolve phases without writing.
+- Each tool's check lives next to the tool source (e.g. `SurroundingsToolRuntimeCheck` near `SurroundingsTool`) so the contract and the check evolve together. Central runner discovers them via a small registry — same shape as `Tool` discovery in `SynthOverseerPlugin.setup()`.
+
+Implementation sketch:
+
+- `RuntimeToolCheck` interface: `String toolName()`, `CheckResult run(ToolCallContext ctx, Map<String,Object> args)`. Lives in a new `tools/runtime/` package.
+- `OsTestToolsCommand` slash command — same plumbing as `OsTestVillageCommand` (player context → tool registry lookup → invoke). Iterates the check registry, accumulates results, posts a chat summary plus a structured per-tool log.
+- Per-tool checks are short — example for `query_surroundings`: invoke with default args, parse JSON, assert `boundary.length >= 50 || hit_radius_cap || unloaded_chunks > 0`. The assertion is "the tool produced something useful for the geometry it was called against" — if the player is genuinely in a sealed 1×1 box, the cap or unloaded surface will explain why; if they're outdoors and the count is still tiny, the test fails.
+- Output format mirrors the materialize-village response shape so future automation can RCON-invoke and parse: `{ok, scope, checks:[{tool, ok, summary, detail?}], elapsed_ms}`.
+
+Risks / things to watch:
+
+- Sanity-check thresholds drift as we change defaults (today's threshold "boundary>50 at default radius" becomes wrong if we change DEFAULT_RADIUS later). Mitigation: each check encodes its assumptions inline, and the threshold is reviewed when the underlying constant moves. Treating the check itself as a contract that has to be updated alongside code changes is the whole point of this layer.
+- False positives in unusual save geometries. Mitigation: checks should look for "tool reported why it produced little" (radius cap hit, all chunks unloaded, no central feature, etc.) and accept those as not-a-bug. Only a silent low-information output should fail.
+- Doesn't catch LLM-interaction problems (the actual sonar incident: LLM picked radius=16 when it should have picked 64). That's an explicit non-goal of this story — the LLM-tool-interaction tests come later, on top of this layer.
+
+Related: [[sprint-board:Story 4.X]] `/os-test-village` is the existing precedent for "call the tool directly from a slash command with hardcoded args to validate mechanics without paying for an LLM round-trip." This story generalises that pattern across the whole tool registry.
+
 ### Epic D: Village Layer
 
 Once buildings work, the same authoring pattern scales up. The plugin's compiler does more spatial work; the LLM's intent vocabulary changes from openings to roles + relative positions.
@@ -1342,6 +1417,181 @@ These are explicitly NOT in M4 v1, but are sketched in `overseer-the-creator.md`
 - Symmetry / rotation / palette-substitute variation generators (Phase 6).
 - `/os ui` catalog browser with per-entry preview / rate / comment (Phase 8).
 - `RegionTheme` cross-village composition (Phase 9, far future).
+
+---
+
+## Milestone 6: World Editing (renovation, move, ghost preview, persistent undo)
+
+Carved out 2026-05-29 during the post-Epic-D dev session. The world-write surface today is rich for *placing new things* (place_blocks, place_prefab, materialize_building, materialize_village, route_path) but thin for *changing existing things*: no replace, no clear/fill, no move, no copy, no terrain-leveling. The undo journal is in-memory only — server restart loses it. And every write commits immediately with no preview-then-confirm loop, which makes the LLM either over-confident ("just do it") or over-cautious ("scan first, then ask, then place").
+
+M6 turns the Overseer from a *builder* into a *renovator and director*: edit what's there, see what's about to happen before it happens, undo across sessions.
+
+**Story dependency chain** (rebalanced 2026-05-29 after the move/copy region indicator discussion):
+
+1. **M6.1** — cell-level read + edit primitives. No preview needed (small, immediately-visible writes).
+2. **M6.2** — Ghost Preview Mode + volume outline rendering. **Foundation for region operations** — copy/move/paste must NOT ship without it, because the LLM picking the wrong source region without a visible volume indicator turns into "Overseer ate my house" the first time it misinterprets a player's verbal description.
+3. **M6.3** — `move_volume` (requires M6.2 — the source bbox must be visualised as a ghost outline before the move commits).
+4. **M6.4** — `copy_region` / `paste_region` (requires M6.2 — both the source-capture region AND the destination paste origin must be ghost-previewed).
+5. **M6.5** — `flatten_area` (composite of M6.1; uses ghost preview from M6.2 for large bboxes).
+6. **M6.6** — persistent placement journal (infrastructure, parallel-developable with the above).
+7. **M6.7** — renovation primer that teaches the LLM when to reach for which tool, including when to default to ghost mode.
+
+### Story M6.1: Block-level read + edit primitives (backlog, 2026-05-29)
+
+Status: Backlog. Highest-leverage single batch — four small tools that together unlock the entire renovation scenario class.
+
+The four tools share a chunk-write/read path (same as `place_blocks`) and journal every write so existing `undo_last_placement` / `remove_placement` work on them for free:
+
+- **`block_at(x, y, z)`** — single-point inspector. Returns `{id, x, y, z, chunk_loaded}`. ~50 bytes. Today the LLM uses `query_surroundings` (8+ KB) or `prospect_blocks` (cube scan) to answer "what's at this spot?" — both massive overkill. Read-only, no journal entry.
+
+- **`fill_volume({min, max}, block_id)`** — write every cell in an inclusive bbox to one block id. Bounded by volume cap (suggest ≤ 4,096 cells = 16×16×16 to start) and chunk-touch count. Journals one entry per call with full pre-state for undo.
+
+- **`clear_volume({min, max})`** — sugar for `fill_volume(..., "Air")` — distinct tool so the LLM doesn't have to remember the Air id and so we can apply different sanity checks (refuse to clear bedrock, refuse on world-edge, etc.).
+
+- **`replace_blocks({min, max}, from_block, to_block)`** — swap one id for another across a bbox. Skips cells that don't match `from_block`. Same volume cap as fill. The "renovate this house's walls from dirt to stone" tool.
+
+Acceptance:
+
+- All four tools live in `tools/place/` next to `PlaceBlocksTool`. Same world-thread hop pattern, same chunk-write primitives, same journal append.
+- `block_at` returns in <5ms; `fill_volume`/`clear_volume`/`replace_blocks` complete in <50ms at the 4,096-cell cap on a representative save.
+- LLM-facing descriptions: clear about volume caps + that writes are journalable. `replace_blocks` description should call out the renovation use case explicitly (the LLM has to learn to reach for it instead of undo-and-replace).
+- Tests pin the schema shape and bbox validation (rejects volumes > cap, rejects unloaded-chunk targets, normalises min/max). Mechanics tested in real Hytale via [[Story M5.3 runtime tool tests]].
+
+Risks:
+
+- Pre-state snapshot for fill/replace at 4,096 cells = up to 4,096 × ~4 bytes of pre-state in the journal entry. Acceptable for in-memory; would need compression once M6.5 ships persistent journal.
+- Refusal cases: bedrock, world-edge, claimed-region writes. v1 just attempts and lets the chunk-write fail; v2 adds proactive refusals.
+
+### Story M6.2: Ghost Preview Mode + volume outline (backlog, 2026-05-29)
+
+Status: Backlog. **Foundation for all region-scope tools** (M6.3 move, M6.4 copy/paste, M6.5 flatten). Promoted from late-stage UX polish to a prerequisite after the dev-session discussion confirmed: shipping copy/move without a visible volume indicator is unsafe — the LLM mis-interpreting "copy that house" and grabbing the wrong region is the single highest-impact failure mode in the toolset.
+
+**Goal:** before any non-trivial write or region-scope read commits, show the player exactly which voxels will be affected as a transparent/outlined "ghost" they can rotate around, then confirm, adjust, or dismiss. Closes the loop where the LLM has to guess right the first time or commit-then-undo.
+
+**Two-step protocol:**
+
+1. Every write tool can be invoked with `mode: "ghost"` (or via a wrapper `preview_<tool>`). Instead of committing, it stores the planned writes in a per-player **GhostStore** keyed by a new `ghost_id`, and asks Hytale to render the ghost.
+2. `manifest_ghost(ghost_id)` writes the captured plan for real (and journals it). `adjust_ghost(ghost_id, delta)` translates the ghost by an offset. `dismiss_ghost(ghost_id)` clears it.
+
+**Terminology — settled:** v1 uses **`manifest_ghost` / `dismiss_ghost`** as the ghost-to-real and ghost-to-cancelled verbs. Distinct from the existing `materialize_building` / `materialize_village` verbs (which compile a typed spec into placements) so the LLM keeps the two mental models separated. Magical/directorial voice fits the Overseer's character. The rename is a one-day refactor if a future test session pushes back.
+
+**Rendering — both layers baseline (not stretch):**
+
+- **Layer 1 — placeholder block fill** at every cell the ghost would touch. v1 uses a visually distinct id (suggest a glass variant tinted via the Overseer's particle system if Hytale supports per-block tinting). Lets the player see the actual shape, slot by slot.
+- **Layer 2 — blue glowy volume outline** along the ghost's bbox. Baseline, not stretch, because region operations (copy/move/paste) are useless without it — the LLM telling the player "copying a 12×8×6 region from (X,Y,Z) to (X',Y',Z')" is unverifiable without seeing the bbox in-world. Research spike likely lands on `ApplyEffectInteraction` / `EntityEffect` / particle emitters; if Hytale doesn't expose a clean outline API, fall back to a thin shell of placeholder blocks around the bbox perimeter.
+
+**Volume-indicator use cases beyond pure ghost-mode writes:**
+
+- `copy_region`'s SOURCE selection — outline the captured bbox before the player confirms. Without this, "copy that house over there" is a leap of faith.
+- `paste_region`'s DESTINATION origin — outline where the captured volume will land before commit.
+- `move_volume`'s source AND destination simultaneously (different outline colours: source highlight + destination ghost).
+- `flatten_area`'s target Y plane — outline the cells that'll be filled-up vs cleared-down.
+
+For these read-or-select cases, the same outline machinery is reused without a pending-write payload — call them "selection ghosts" if it helps the docs.
+
+**LLM-facing conversation flow:**
+
+```
+player: build me a Tudor shed here
+overseer: [creates ghost-7 with 5×4 shed at (X,Y,Z) — outline + placeholder blocks visible in-world]
+         "ghost-7 ready — 5×4 shed at (X,Y,Z). 'confirm', 'adjust 2 east', or 'dismiss'"
+player: nah, 3 to the north
+overseer: [adjust_ghost('ghost-7', [0,0,-3])]
+         "shifted. confirm?"
+player: yes
+overseer: [manifest_ghost('ghost-7')]
+         "manifested. journal id 42."
+```
+
+**Acceptance:**
+
+- Every write tool accepts `mode: "ghost"`; calling without the flag preserves today's commit-immediately behaviour, so no contract break.
+- `manifest_ghost`, `adjust_ghost`, `dismiss_ghost` round-trip cleanly.
+- Volume outline visible in-world at any ghost's bbox (selection or pending-write).
+- Ghosts auto-expire after N minutes (suggest 10) so abandoned previews don't accumulate.
+- Player-visible chat hint when a ghost is pending: "you have 1 pending ghost (ghost-7). say 'confirm', 'dismiss', or 'show'."
+- Ghost rendering works even when the player walks away from the bbox (outline persists until confirm/dismiss/expire).
+- Multiple ghosts per player allowed (player can stack a region-copy ghost AND a build ghost mid-conversation); each has its own id.
+
+**Risks / open questions:**
+
+- Server-side placeholder-block rendering may interact weirdly with persistence (do the placeholder blocks get saved to disk?). v1 must write them to memory-only chunk state if Hytale supports that, or clear them on shutdown.
+- Outline-rendering API may not exist at the fidelity we want; v1 spike confirms before scoping. Acceptable fallback: thin shell of placeholder blocks around the bbox perimeter (12-edge wireframe). Less pretty but functional.
+- Multiple players + overlapping ghosts → potential visual interference. v1: each player only sees their own ghosts. Stretch: shared ghosts for collaborative build sessions.
+
+### Story M6.3: `move_volume` — translate a region of blocks (backlog, 2026-05-29)
+
+**Depends on M6.2** (must show source bbox AND destination bbox as ghost outlines before the move commits — otherwise the LLM misinterpreting "move that house" is unrecoverable). Status: Backlog. The "move this entire house 2 voxels to the right" tool the player asked for during the post-restart dev session.
+
+`move_volume({src_min, src_max}, delta)` reads the block grid in the source bbox, places it at `src + delta`, and clears the source. Atomic-feeling from the player's perspective: the structure appears at the new location while the old location turns to air, in one journal entry.
+
+Implementation notes:
+
+- Read pass over `src_min..src_max` builds an in-memory `Map<Vector3i, (blockId, blockType)>` of every non-air cell. Skip air so the move doesn't overwrite arbitrary stuff in the destination with air gaps.
+- Write pass: for each captured cell, set `dst = src + delta`. Then walk the source bbox and set every non-air cell to Air. Order matters when src ∩ dst is non-empty (intersection case) — for v1, refuse moves where `|delta| < bbox_size_along_that_axis` to avoid the overlap headache. Document the refusal.
+- Block-entities (chests with contents, candle states, sign text): v1 best-effort — capture via `chunk.getBlockComponentEntity`, replay at destination if the SDK supports re-attachment; otherwise warn in the response that contents may have been lost. Track a follow-up if the SDK doesn't expose clean copy.
+- Volume cap: same 4,096-cell ceiling as fill/clear/replace to start. Most "move my house" calls fit.
+- Journal entry: one entry, type `move_volume`, payload = src bbox + delta + pre-state of destination cells (so undo restores BOTH the destination clear AND the source's original contents).
+
+Acceptance:
+
+- "move my house 2 east" works: player builds something, `move_volume({src_min, src_max}, [2, 0, 0])`, structure shifts cleanly, source clears.
+- Overlapping moves (`|delta|` < bbox extent) return a structured error rather than corrupting state.
+- Single undo restores the world exactly (block-entities permitting).
+
+Risks:
+
+- Block-entity preservation is the main unknown. Story includes a research spike: confirm `chunk.getBlockComponentEntity` / set roundtrip works for chests, signs, candles, doors. If it doesn't cleanly, document the limitation and ship without it.
+
+### Story M6.4: `copy_region` / `paste_region` (backlog, 2026-05-29)
+
+**Depends on M6.2** — both source selection AND paste origin must be ghost-previewed before commit. "Copy that house and paste it over there" is unverifiable without a visible source outline + destination outline; without ghost mode, the LLM picking the wrong source bbox is the highest-impact failure case in the toolset. Status: Backlog. Once M6.3 `move_volume` lands, copy/paste is largely the same code with the source-clear pass removed.
+
+- `copy_region({min, max})` → returns a `clipboard_id` (per-player, TTL-stored). Shows a "selection ghost" outline of the captured bbox so the player can confirm BEFORE the clipboard is finalised.
+- `paste_region(clipboard_id, origin)` → shows a ghost of the captured volume at the destination origin; `manifest_ghost` commits.
+- Same block-entity caveats as `move_volume`.
+
+Lower priority than M6.3 because the "I want a copy of this" need is also served by `save_prefab` (which captures a region as a prefab in the catalog and can be re-placed forever). The point of `copy_region` is the *ephemeral* case — "duplicate this once, right now" — without polluting the saved-prefab list.
+
+### Story M6.5: `flatten_area` — composite leveling tool (backlog, 2026-05-29)
+
+Status: Backlog. Builds on M6.1 (`fill_volume`) + existing `scan_terrain`. Uses M6.2 ghost preview to outline the target Y plane before commit (the player needs to see which cells will be filled-up vs cleared-down).
+
+Reads the heightmap over a bbox, picks a target Y (player position by default, or LLM-supplied), then:
+- For cells with top Y above target → `fill_volume(above_target, "Air")`
+- For cells with top Y below target → fill column up to target with the dominant terrain material of the surrounding area
+
+Volume cap drives the bbox cap. Most useful as a pre-build prep step ("level this hill so I can plant a hamlet here").
+
+Risks: picking the "right" fill material is ambiguous in mixed biomes. v1: copy the dominant top-block id from the scan; v2: gradient/blend at edges.
+
+### Story M6.6: Persistent placement journal (backlog, 2026-05-29)
+
+Status: Backlog. Infrastructure pass, not a single tool. Parallel-developable with M6.1-M6.5 (no story-level dependency on ghost mode).
+
+Today's `PlacementJournal` is `Map<UUID, List<Entry>>` in-memory. Server restart = full reset, no undo across sessions. We persist by writing one BSON sidecar per player under the save directory:
+
+```
+<save>/synthoverseer/journals/<playerUuid>.journal.bson
+```
+
+Append-on-write, full-rewrite on undo/remove (or compaction-on-load if the file gets long). Schema-versioned so we can evolve. Loaded lazily on first `list_placements` / `undo_last_placement` call per session.
+
+Acceptance:
+
+- Restart the server with N pending placements → `list_placements` still returns them; `undo_last_placement` still reverts the most recent.
+- Disk format is documented in `docs/synthoverseer-journal-format.md` so a future repair tool can grok it.
+- File-size cap per player (e.g. 5 MB) with oldest-entry eviction so a worst-case griefer can't fill a disk.
+
+Risks:
+
+- Pre-state snapshots from M6.1/M6.2 can be large (4,096 cells × full block info ≈ tens of KB per entry). Disk-cost-per-entry needs measurement; compression (zstd?) likely required for the bigger entries.
+
+### Story M6.7: Renovation primer for the LLM (backlog, 2026-05-29)
+
+Status: Backlog. Documentation / prompt-engineering pass once M6.1-M6.5 ship.
+
+Today's `creator-primer.md` teaches the LLM the build flow (propose → materialize → revise). After renovation tools land we need an analogous primer for the edit flow: "to change an existing structure, prefer `replace_blocks` over undo+rebuild," "use `block_at` before any single-cell decision," "any region-scope tool (`copy_region`, `move_volume`, `paste_region`) MUST be ghost-previewed first — the player needs to see the source/destination bboxes before committing," "`move_volume` overlapping moves are rejected — chain two moves or use clear+place." Otherwise the LLM keeps reaching for `place_blocks` and `undo_last_placement` even after better tools exist.
 
 ---
 

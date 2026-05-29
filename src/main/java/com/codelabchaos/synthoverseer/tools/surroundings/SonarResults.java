@@ -41,28 +41,24 @@ import java.util.List;
  *   "boundary": [
  *     [3, 0, 0],
  *     [3, 1, 0],
+ *     {"at": [5, -2, 3], "id": "Ore_Copper"},
  *     [3, 2, 0],
+ *     {"at": [0, 0, 4], "id": "Wood_Trunk_Oak"},
  *     ...
  *   ],
- *   "notable_boundary": [
- *     {"at": [5, -2, 3], "id": "Ore_Copper"},
- *     {"at": [0, 0, 4], "id": "Wood_Trunk_Oak"}
- *   ],
+ *   "notable_count": 2,
  *   "hit_radius_cap": false,
  *   "unloaded_chunks": 0
  * }
  * }</pre>
  *
- * <p>{@code boundary} entries are {@code [dx, dy, dz]} triples (relative to player). Notable
- * boundary blocks ALSO appear in {@code notable_boundary} with their full id — that way the
- * LLM can both see "there's a wall here" (from the position) and "this wall has copper ore"
- * (from the notable list). The position array stays as compact int triples so the LLM gets a
- * dense spatial map without per-voxel name overhead.
+ * <p>{@code boundary} is a mixed array: non-notable cells emit as compact {@code [dx,dy,dz]}
+ * triples (the common case — anonymous wall/floor/ceiling cells) and notable cells emit as
+ * {@code {"at":[dx,dy,dz],"id":"..."}} objects (ore, wood-trunk, chest, bench, door, plant,
+ * fluid). Single array, no cross-referencing, dense in the common case. {@code notable_count}
+ * surfaces the named-cell count up-front so the LLM can scan-summarise without iterating.
  */
 public final class SonarResults {
-
-    /** Notable-block at a boundary position (with id). */
-    public record NotableBoundary(int dx, int dy, int dz, @Nonnull String id) {}
 
     /**
      * Per-ray hit record for the camera-view grid. {@code d} is the Euclidean ray distance
@@ -97,9 +93,13 @@ public final class SonarResults {
     private int openMinX = Integer.MAX_VALUE, openMinY = Integer.MAX_VALUE, openMinZ = Integer.MAX_VALUE;
     private int openMaxX = Integer.MIN_VALUE, openMaxY = Integer.MIN_VALUE, openMaxZ = Integer.MIN_VALUE;
 
-    // Boundary lists.
+    // Boundary cells (one entry per solid voxel adjacent to explored air). Notable cells
+    // (ore / wood-trunk / chest / bench / door / plant / fluid) carry their id inline;
+    // non-notable cells emit as compact [dx,dy,dz] triples in the JSON output to keep
+    // the common case cheap.
     private final List<int[]> boundary = new ArrayList<>(256);
-    private final List<NotableBoundary> notableBoundary = new ArrayList<>(16);
+    private final List<String> boundaryIds = new ArrayList<>(256); // parallel; null for non-notable
+    private int notableCount = 0;
 
     // Optional camera-view bundle.
     private CameraView camera;
@@ -126,7 +126,10 @@ public final class SonarResults {
     public void recordBoundary(int dx, int dy, int dz, @Nonnull String blockName) {
         boundary.add(new int[]{dx, dy, dz});
         if (isNotable(blockName)) {
-            notableBoundary.add(new NotableBoundary(dx, dy, dz, blockName));
+            boundaryIds.add(blockName);
+            notableCount++;
+        } else {
+            boundaryIds.add(null);
         }
     }
 
@@ -165,22 +168,23 @@ public final class SonarResults {
             b.append("\"max\":[").append(openMaxX).append(',').append(openMaxY).append(',').append(openMaxZ).append("]},");
         }
 
+        // Boundary is a mixed array: non-notable cells emit as compact [dx,dy,dz] triples,
+        // notable cells emit as {"at":[dx,dy,dz],"id":"..."} objects. Single array, no
+        // cross-referencing needed.
         b.append("\"boundary\":[");
         for (int i = 0; i < boundary.size(); i++) {
             if (i > 0) b.append(',');
             int[] c = boundary.get(i);
-            b.append('[').append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
+            String id = boundaryIds.get(i);
+            if (id == null) {
+                b.append('[').append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
+            } else {
+                b.append("{\"at\":[").append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
+                b.append(",\"id\":\"").append(escape(id)).append("\"}");
+            }
         }
         b.append("],");
-
-        b.append("\"notable_boundary\":[");
-        for (int i = 0; i < notableBoundary.size(); i++) {
-            if (i > 0) b.append(',');
-            NotableBoundary n = notableBoundary.get(i);
-            b.append("{\"at\":[").append(n.dx()).append(',').append(n.dy()).append(',').append(n.dz()).append(']');
-            b.append(",\"id\":\"").append(escape(n.id())).append("\"}");
-        }
-        b.append("],");
+        b.append("\"notable_count\":").append(notableCount).append(',');
 
         b.append("\"hit_radius_cap\":").append(hitRadiusCap).append(',');
         b.append("\"unloaded_chunks\":").append(unloadedChunks);

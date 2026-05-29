@@ -79,7 +79,10 @@ public final class ListCommandsTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(NAME, true);
+        // Default-deny — flipped from true→false 2026-05-29 alongside exec_command. Without
+        // exec_command, listing commands is misleading (the LLM sees options it can't invoke).
+        // Turn back on with overseer.tool.list_commands.enabled=true.
+        return config.isToolEnabled(NAME, false);
     }
 
     @Override

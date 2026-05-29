@@ -170,22 +170,22 @@ public final class OsTestVillageCommand extends AbstractWorldCommand {
                         "Bundled grassland buildings around a stone well.",
                         List.of("rustic", "agrarian", "historical")),
                 new int[]{ax, ay, az},
-                30,
+                64,
                 new VillagePlan.CentralFeature(VillagePlan.CentralKind.WELL,
                         "Monuments/Incidental/Grasslands/Wells/Well_01"),
                 List.of(
                         new VillagePlan.Building("main_house",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_001",
-                                "central", VillagePlan.Facing.CENTRAL, 8),
+                                "central", VillagePlan.Facing.CENTRAL, 16),
                         new VillagePlan.Building("barn",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_002",
-                                "NE", VillagePlan.Facing.CENTRAL, 8),
+                                "NE", VillagePlan.Facing.CENTRAL, 16),
                         new VillagePlan.Building("smithy",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_003",
-                                "edge", VillagePlan.Facing.CENTRAL, 8),
+                                "edge", VillagePlan.Facing.CENTRAL, 16),
                         new VillagePlan.Building("coop",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_004",
-                                "main_house", VillagePlan.Facing.CENTRAL, 4)),
+                                "main_house", VillagePlan.Facing.CENTRAL, 8)),
                 new VillagePlan.Paths(VillagePlan.PathKind.AUTO, "Rubble_Stone"));
     }
 
@@ -197,11 +197,11 @@ public final class OsTestVillageCommand extends AbstractWorldCommand {
                 new VillagePlan.StyleTheme("Test Watchpost",
                         "Single watch building near the village radius edge.",
                         List.of("military", "fortified")),
-                new int[]{ax, ay, az}, 24,
+                new int[]{ax, ay, az}, 48,
                 null,
                 List.of(new VillagePlan.Building("watchpost",
                         "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_001",
-                        "edge", VillagePlan.Facing.CENTRAL, 4)),
+                        "edge", VillagePlan.Facing.CENTRAL, 8)),
                 null);
     }
 
@@ -213,16 +213,16 @@ public final class OsTestVillageCommand extends AbstractWorldCommand {
                 new VillagePlan.StyleTheme("Test Dyad",
                         "Two buildings + central monument for path-routing inspection.",
                         List.of("historical", "rural")),
-                new int[]{ax, ay, az}, 24,
+                new int[]{ax, ay, az}, 56,
                 new VillagePlan.CentralFeature(VillagePlan.CentralKind.MONUMENT,
                         "Monuments/Incidental/Grasslands/Wells/Well_01"),
                 List.of(
                         new VillagePlan.Building("north_house",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_001",
-                                "N", VillagePlan.Facing.CENTRAL, 4),
+                                "N", VillagePlan.Facing.CENTRAL, 16),
                         new VillagePlan.Building("south_house",
                                 "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_002",
-                                "S", VillagePlan.Facing.CENTRAL, 4)),
+                                "S", VillagePlan.Facing.CENTRAL, 16)),
                 new VillagePlan.Paths(VillagePlan.PathKind.AUTO, "Soil_Pebbles"));
     }
 
@@ -234,7 +234,7 @@ public final class OsTestVillageCommand extends AbstractWorldCommand {
                 new VillagePlan.StyleTheme("Test Minimal",
                         "Just one building. Smallest viable village for sanity checks.",
                         List.of("minimal")),
-                new int[]{ax, ay, az}, 16,
+                new int[]{ax, ay, az}, 24,
                 null,
                 List.of(new VillagePlan.Building("only_house",
                         "Monuments/Incidental/Grasslands/Houses/Plains/Incidental_Grasslands_Plains_001",

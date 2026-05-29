@@ -276,6 +276,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new SavePrefabTool(currentSpecStore, savedPrefabCatalog),
                 new ListSavedPrefabsTool(savedPrefabCatalog),
                 new RatePrefabTool(savedPrefabCatalog),
+                // list_commands + exec_command stay REGISTERED but are default-disabled —
+                // their enabled() methods default to false now, so they're hidden from the
+                // LLM tool advertisement until someone sets overseer.tool.list_commands.enabled=true
+                // (and same for exec_command). Re-enable per-tool via config; no code change
+                // needed when we're ready to bring them back with a per-command allowlist.
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))

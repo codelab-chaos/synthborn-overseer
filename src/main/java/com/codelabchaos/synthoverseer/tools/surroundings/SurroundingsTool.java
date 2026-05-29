@@ -67,10 +67,22 @@ public final class SurroundingsTool implements Tool {
 
     public static final String NAME = "query_surroundings";
 
-    private static final int HARD_MAX_RADIUS = 25;
-    private static final int DEFAULT_RADIUS = 12;
+    // BFS work is bounded by MAX_OPEN_VOXELS — increasing HARD_MAX_RADIUS only extends the
+    // crawler's REACH, not its work. Empirical benchmark (SonarScalingBenchmark) confirms
+    // r=128 in open scenes costs the same as r=25 (cap pins visited cells in <1ms). We raise
+    // the radius cap to match scan_terrain so village-scale awareness is reachable. The voxel
+    // budget is doubled (5k→10k) — enough to USE the larger reach in tight scenes without
+    // ballooning the open-scene JSON payload. Truly wide-area awareness goes through
+    // multiple stitched queries, not a single mega-scan (see sprint backlog: sonar stitching).
+    private static final int HARD_MAX_RADIUS = 96;
+    // Default radius bumped from 12 → 64. The old default produced a Manhattan diamond
+    // ≤16 in each direction — on flat terrain that's a tiny ground disc with almost no
+    // useful boundary detail. 64 lets the LLM see player-scale surroundings out of the
+    // box; the BFS budget still bounds work, so picking a default closer to the cap
+    // costs almost nothing in confined scenes (they stop at walls long before the cap).
+    private static final int DEFAULT_RADIUS = 64;
     /** Crawler budget — stops the BFS if open space is huge (e.g. open plain). */
-    private static final int MAX_OPEN_VOXELS = 5000;
+    private static final int MAX_OPEN_VOXELS = 10000;
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     // Camera-view defaults. Coarse on purpose — 9×5 = 45 rays keeps payload ~1 KB.
@@ -102,8 +114,11 @@ public final class SurroundingsTool implements Tool {
                     + "\"properties\":{"
                     + "\"radius\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":" + HARD_MAX_RADIUS
                     + ",\"description\":\"Manhattan-distance cap from scan centre (default "
-                    + DEFAULT_RADIUS + ", max " + HARD_MAX_RADIUS + "). Bigger = more boundary "
-                    + "detail in caves; in open space the crawler budget caps the scan.\"},"
+                    + DEFAULT_RADIUS + ", max " + HARD_MAX_RADIUS + "). The BFS visited-cell "
+                    + "budget bounds work, not radius — bigger radius is cheap. Use the default "
+                    + "for typical 'what's around me' questions; bump higher (80-96) for "
+                    + "village-scale awareness or wide outdoor scans; only drop below default "
+                    + "if you specifically want a tight indoor scan.\"},"
                     + "\"camera_distance\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":"
                     + HARD_MAX_CAMERA_DISTANCE + ",\"description\":\"How far each camera-view "
                     + "ray marches in blocks (default " + DEFAULT_CAMERA_DISTANCE + ", max "

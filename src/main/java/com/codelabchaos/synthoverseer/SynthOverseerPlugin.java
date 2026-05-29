@@ -19,7 +19,10 @@ import com.codelabchaos.synthoverseer.llm.StubLlmClient;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
 import com.codelabchaos.synthoverseer.tools.creator.BlockRoleCatalog;
+import com.codelabchaos.synthoverseer.tools.creator.CurrentSpecStore;
 import com.codelabchaos.synthoverseer.tools.creator.ListBlockRolesTool;
+import com.codelabchaos.synthoverseer.tools.creator.MaterializeBuildingTool;
+import com.codelabchaos.synthoverseer.tools.creator.ProposeBuildingTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
@@ -201,6 +204,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // replace this with an auto-harvest + operator overrides; loader API is stable.
         BlockRoleCatalog blockRoleCatalog = BlockRoleCatalog.load();
 
+        // Per-player active BuildingSpec store for the M4 design loop (Story 4.5).
+        // Shared between propose_building (writes) and revise_spec / materialize_building
+        // / save_prefab (reads). In-memory only with a 30-minute TTL since last touch.
+        CurrentSpecStore currentSpecStore = new CurrentSpecStore();
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
@@ -214,6 +222,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new UndoLastPlacementTool(placementJournal),
                 new RemovePlacementTool(placementJournal),
                 new ListBlockRolesTool(blockRoleCatalog),
+                new ProposeBuildingTool(currentSpecStore),
+                new MaterializeBuildingTool(currentSpecStore, placementJournal),
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))

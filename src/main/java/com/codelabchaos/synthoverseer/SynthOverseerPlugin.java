@@ -40,6 +40,10 @@ import com.codelabchaos.synthoverseer.tools.builder.RunBuilderCommandTool;
 import com.codelabchaos.synthoverseer.tools.crafting.BenchRecipesTool;
 import com.codelabchaos.synthoverseer.tools.crafting.CraftableFromInventoryTool;
 import com.codelabchaos.synthoverseer.tools.crafting.LookupRecipeTool;
+import com.codelabchaos.synthoverseer.tools.worldstate.GetTimeTool;
+import com.codelabchaos.synthoverseer.tools.worldstate.GetWeatherTool;
+import com.codelabchaos.synthoverseer.tools.worldstate.SetTimeTool;
+import com.codelabchaos.synthoverseer.tools.worldstate.TeleportPlayerTool;
 import com.codelabchaos.synthoverseer.tools.creator.village.CurrentVillageStore;
 import com.codelabchaos.synthoverseer.tools.memory.ForgetTool;
 import com.codelabchaos.synthoverseer.tools.memory.ListMemoriesTool;
@@ -63,7 +67,13 @@ import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.place.RemovePlacementTool;
+import com.codelabchaos.synthoverseer.tools.place.UndoLastNPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
+import com.codelabchaos.synthoverseer.tools.highlight.ClearHighlightTool;
+import com.codelabchaos.synthoverseer.tools.highlight.HighlightRegistry;
+import com.codelabchaos.synthoverseer.tools.highlight.HighlightVolumeTool;
+import com.codelabchaos.synthoverseer.tools.highlight.ListHighlightsTool;
+import com.codelabchaos.synthoverseer.tools.lidar.LidarSphereTool;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.prefab.PrefabDetailsTool;
 import com.codelabchaos.synthoverseer.tools.prefab.SearchPrefabsTool;
@@ -114,6 +124,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private PromptPipeline pipeline;
     private CurrentVillageStore currentVillageStore;
     private PlacementJournal placementJournal;
+    private HighlightRegistry highlightRegistry;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -238,7 +249,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new PlayerInfoProvider(),
                 new CreatorPrimerProvider(),
                 new SavedPrefabContextProvider(savedPrefabCatalog),
-                new MemoryIndexProvider(memoryStore)
+                new MemoryIndexProvider(memoryStore),
+                // Sparse always-on lidar (45° resolution, ~34 rays, ~2KB/turn) — gives the
+                // LLM constant compass + elevation awareness without needing a tool call.
+                new com.codelabchaos.synthoverseer.context.providers.LidarContextProvider()
         );
         contextRegistry = new ContextRegistry(providers);
         promptBuilder = new PromptBuilder(contextRegistry);
@@ -269,6 +283,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // (writes) and ListPlacementsTool / UndoLastPlacementTool (reads + pop). In-memory
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
         placementJournal = new PlacementJournal();
+
+        // Per-player active-highlight tracker — backs highlight_volume + list_highlights +
+        // clear_highlight. Cap of 6 with FIFO eviction so the world never accumulates
+        // dozens of markers. In-memory only; restart clears all highlights.
+        highlightRegistry = new HighlightRegistry();
 
         // Structural role catalog for M4. Story 4.10: auto-harvest from the live
         // BlockType registry, then merge operator overrides from
@@ -301,7 +320,20 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new PrefabDetailsTool(prefabCatalog),
                 new ListPlacementsTool(placementJournal),
                 new UndoLastPlacementTool(placementJournal),
+                new UndoLastNPlacementsTool(placementJournal),
                 new RemovePlacementTool(placementJournal),
+                // Highlight tools — non-destructive particle pulses at the corners of a bbox
+                // for the "select that house over there?" / "show me what you mean" flow.
+                // Per-player active-highlight registry with FIFO eviction at cap = 6, 10-color
+                // override palette + auto-rotation.
+                new HighlightVolumeTool(this, placementJournal, highlightRegistry),
+                new ListHighlightsTool(highlightRegistry),
+                new ClearHighlightTool(highlightRegistry),
+                // Full-sphere voxel lidar (2026-05-30). Complements query_surroundings (BFS
+                // sonar): BFS samples nearby reachable surfaces densely; lidar gives uniform
+                // 360°x180° coverage out to 128 blocks. Default 5° resolution = 2700 rays
+                // / ~35ms; LLM can dial denser for scrutiny.
+                new LidarSphereTool(),
                 new ListBlockRolesTool(blockRoleCatalog),
                 new ProposeBuildingTool(currentSpecStore),
                 new ReviseSpecTool(currentSpecStore),
@@ -323,6 +355,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new LookupRecipeTool(),
                 new BenchRecipesTool(),
                 new CraftableFromInventoryTool(),
+                // World-state verbs (B-1.5, 2026-05-29). Structured-API path via
+                // WorldTimeResource / WeatherResource / Teleport+PendingTeleport — no
+                // slash-command dispatch. Read tools default-on, write tools default-deny.
+                new GetTimeTool(),
+                new SetTimeTool(),
+                new GetWeatherTool(),
+                new TeleportPlayerTool(),
                 // BuilderTools bridge (M8, 2026-05-29). Single dispatcher + browser; the
                 // catalog itself lives in the bundled JSON resource. Dispatcher is
                 // default-deny via its own enabled() override — flip with

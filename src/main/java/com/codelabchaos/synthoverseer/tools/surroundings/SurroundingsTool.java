@@ -74,20 +74,33 @@ public final class SurroundingsTool implements Tool {
     // budget is doubled (5k→10k) — enough to USE the larger reach in tight scenes without
     // ballooning the open-scene JSON payload. Truly wide-area awareness goes through
     // multiple stitched queries, not a single mega-scan (see sprint backlog: sonar stitching).
-    private static final int HARD_MAX_RADIUS = 96;
-    // Default radius bumped from 12 → 64. The old default produced a Manhattan diamond
-    // ≤16 in each direction — on flat terrain that's a tiny ground disc with almost no
-    // useful boundary detail. 64 lets the LLM see player-scale surroundings out of the
-    // box; the BFS budget still bounds work, so picking a default closer to the cap
-    // costs almost nothing in confined scenes (they stop at walls long before the cap).
+    /**
+     * Manhattan-distance cap for the BFS. Bumped 96 → 128 (2026-05-30) — in confined scenes
+     * the BFS hits walls long before the cap matters, so a higher ceiling costs nothing
+     * there but unlocks 128-block awareness in caves / closed structures. Open-terrain
+     * scans still bottleneck on {@link #MAX_OPEN_VOXELS} below.
+     */
+    private static final int HARD_MAX_RADIUS = 128;
+    /** Default — players see ~64 blocks in any direction. */
     private static final int DEFAULT_RADIUS = 64;
-    /** Crawler budget — stops the BFS if open space is huge (e.g. open plain). */
-    private static final int MAX_OPEN_VOXELS = 10000;
+    /**
+     * Crawler budget — stops the BFS if open space is huge (e.g. open plain). Each visited
+     * cell costs one {@code chunk.getBlock()} call (~2.3μs even with chunk caching), and
+     * the world thread budget is ~16ms per tick — so this is the perf ceiling, not a data
+     * limit. Bumps: 10k → 30k → 60k (2026-05-30). To go higher we need an async BFS
+     * refactor (load chunks on world thread, BFS off-thread) so we don't hitch the server.
+     */
+    private static final int MAX_OPEN_VOXELS = 60000;
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
-    // Camera-view defaults. Coarse on purpose — 9×5 = 45 rays keeps payload ~1 KB.
-    private static final int CAMERA_COLS = 9;
-    private static final int CAMERA_ROWS = 5;
+    /**
+     * Camera-view grid. Bumped 9×5 → 15×9 (2026-05-30) — same reasoning as the BFS bump.
+     * The camera lidar was the LLM's load-bearing signal for "what am I looking at?" and 45
+     * rays under-sampled busy scenes. 15×9 = 135 rays, still well under one tick at the
+     * default 16m range with chunk caching.
+     */
+    private static final int CAMERA_COLS = 15;
+    private static final int CAMERA_ROWS = 9;
     private static final int CAMERA_FOV_DEG = 90;
     private static final int DEFAULT_CAMERA_DISTANCE = 16;
     private static final int HARD_MAX_CAMERA_DISTANCE = 32;
@@ -219,17 +232,32 @@ public final class SurroundingsTool implements Tool {
                                      int cameraDistance,
                                      boolean useOverride,
                                      int overrideX, int overrideY, int overrideZ) {
+        // BFS centre — where the air-flood explores from. For remote scans, this is the
+        // LLM-supplied override; for default scans, the player's voxel position.
         int cx, cy, cz;
-        Rotation3f rotation;
-        double eyePosX, eyePosZ;
+        // Camera lidar origin + rotation — when a player exists, we ALWAYS read these from
+        // their transform so the camera grid stays useful even on remote-coord scans.
+        // (Before 2026-05-30 the lidar was 'skipped (remote scan)' whenever the LLM passed
+        // explicit center coords, which lost the most valuable signal — the LLM's good
+        // answers consistently came from the camera grid hits.)
+        Rotation3f rotation = null;
+        double cameraEyeX = 0, cameraEyeY = 0, cameraEyeZ = 0;
         if (useOverride) {
-            // Remote scan — no player perspective, so no rotation / no camera-view later.
             cx = overrideX;
             cy = overrideY;
             cz = overrideZ;
-            rotation = null;
-            eyePosX = cx;
-            eyePosZ = cz;
+            // Try to read the player's transform anyway for the camera lidar — only the BFS
+            // pivots on the override.
+            if (playerEntity != null) {
+                TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
+                if (transform != null) {
+                    Vector3d pos = transform.getPosition();
+                    rotation = transform.getRotation();
+                    cameraEyeX = pos.x;
+                    cameraEyeY = pos.y + 1.6;
+                    cameraEyeZ = pos.z;
+                }
+            }
         } else {
             if (playerEntity == null) {
                 return "{\"error\":\"no player ref for default-centre scan\"}";
@@ -243,17 +271,10 @@ public final class SurroundingsTool implements Tool {
             cy = (int) Math.floor(pos.y);
             cz = (int) Math.floor(pos.z);
             rotation = transform.getRotation();
-            eyePosX = pos.x;
-            eyePosZ = pos.z;
+            cameraEyeX = pos.x;
+            cameraEyeY = pos.y + 1.6;
+            cameraEyeZ = pos.z;
         }
-
-        // Eye height: player's reported position is feet-level in most voxel games;
-        // we add +1.6 to march rays from approximately the head, so "looking ahead"
-        // means the ray starts at the player's eye line rather than ankle. For remote
-        // scans (no rotation) these aren't used — buildCameraView is skipped below.
-        double eyeX = eyePosX;
-        double eyeY = (double) cy + 1.6;
-        double eyeZ = eyePosZ;
 
         SonarResults summary = new SonarResults(cx, cy, cz, radius);
 
@@ -353,7 +374,7 @@ public final class SurroundingsTool implements Tool {
         if (rotation != null) {
             // Runs after BFS so we share the chunk cache (most rays hit the same chunks).
             SonarResults.CameraView cam = buildCameraView(world, names, chunkCache, unloadedSeen,
-                    eyeX, eyeY, eyeZ, rotation, cameraDistance);
+                    cameraEyeX, cameraEyeY, cameraEyeZ, rotation, cameraDistance);
             summary.setCameraView(cam);
             SonarResults.RayHit centerHit = cam.grid()[CAMERA_ROWS / 2][CAMERA_COLS / 2];
             centerDesc = (centerHit == null)

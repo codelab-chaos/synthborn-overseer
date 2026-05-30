@@ -56,15 +56,19 @@ public final class RunBuilderCommandTool implements Tool {
     private static final long DISPATCH_TIMEOUT_MS = 15_000L;
 
     private static final String DESCRIPTION =
-            "Dispatch a Hytale BuilderTools command (fillblocks / clearblocks / replace / "
+            "Dispatch a catalog-known Hytale console command on behalf of the calling player. "
+                    + "Coverage spans (1) BuilderTools — fillblocks / clearblocks / replace / "
                     + "copy / cut / paste / move / flip / rotate / hollow / stack / wall / "
-                    + "pos1 / pos2 / undo / redo / deselect) on behalf of the calling player. "
-                    + "The command's effects join Hytale's BuilderTools undo stack so /undo "
-                    + "(or /osu) reverts them. Call list_builder_commands first to learn the "
-                    + "args for a specific command. Common workflow for region edits: pos1, "
-                    + "pos2, then fillblocks/clearblocks/replace/copy/move. Requires the "
-                    + "player to have the hytale:WorldEditor permission group — same as "
-                    + "typing the command manually.";
+                    + "pos1 / pos2 / undo / redo / deselect (volume edits join Hytale's undo "
+                    + "stack so /undo or /osu reverts), AND (2) world-state verbs — warp go|"
+                    + "set|list|remove, weather set|get|reset, gamemode, give, heal, kill, "
+                    + "whereami, sleep, spawn, inventory clear|backpack|see, player stats "
+                    + "get|set|settomax|add|reset|dump, player effect apply|clear, sound 2d|3d. "
+                    + "Call list_builder_commands first to discover args + permission group for "
+                    + "a specific command. Required permission varies (hytale:WorldEditor / "
+                    + "hytale:Builder / hytale:Adventurer / anyone) — surfaced per-command in "
+                    + "the catalog. Hytale's CommandManager refuses if the player lacks the "
+                    + "matching group and we return that as a structured error.";
 
     private final BuilderCommandsCatalog catalog;
 

@@ -3,6 +3,8 @@ package com.codelabchaos.synthoverseer.tools.creator;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
+import com.codelabchaos.synthoverseer.tools.place.ground.GroundSurveyHelpers;
+import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
@@ -95,31 +97,44 @@ public final class MaterializeBuildingTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 12_000L;
 
     private static final String DESCRIPTION =
-            "Place the player's active BuildingSpec into the world. Call this after "
-                    + "propose_building has stored a spec. Defaults the origin to the calling "
-                    + "player's position (rounded down to the block they're standing on) so "
-                    + "you don't have to compute coordinates. Pass origin_x/origin_y/origin_z "
-                    + "(all three required if any) to override. Geometry is validated and "
-                    + "block ids are resolved before any block is written; failures surface "
-                    + "as ok:false. The placement is undoable via undo_last_placement or "
-                    + "Hytale's native /undo. This tool ONLY runs if there's an active spec "
-                    + "for the calling player (TTL: 30 min since last propose/revise).";
+            "Place the player's active BuildingSpec into the world. Call after "
+                    + "propose_building has stored a spec. Default placement: the SW corner of "
+                    + "the floor lands at the player's (x,z), and Y is GROUND-SNAPPED — a "
+                    + "footprint survey finds the ground and sets origin_y so the floor sits "
+                    + "exactly on the terrain. On uneven ground the 'auto' slope_strategy "
+                    + "REFUSES steep spots (Y span >= 4) and returns the terrain profile; "
+                    + "retry with slope_strategy='min' to cut into the hill, 'max' to float "
+                    + "the low side, or 'median' for a midpoint. Pass place_in_air=true OR "
+                    + "an explicit origin_x/y/z triple to skip ground-snap. The placement is "
+                    + "undoable via undo_last_placement or Hytale's native /undo. Only runs "
+                    + "if there's an active spec for the caller (TTL: 30 min).";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
                     + "\"properties\":{"
                     + "\"origin_x\":{\"type\":\"integer\",\"description\":\"World X for the "
                     + "SW corner of the floor. If any of origin_x/y/z is set, all three must "
-                    + "be — otherwise the player's current position is used.\"},"
+                    + "be — otherwise the player's X/Z is used and Y is ground-snapped.\"},"
                     + "\"origin_y\":{\"type\":\"integer\",\"description\":\"World Y for the "
-                    + "floor surface. The floor occupies this Y; walls rise above.\"},"
+                    + "floor surface. The floor occupies this Y; walls rise above. Only "
+                    + "honored when all three origin_x/y/z are supplied.\"},"
                     + "\"origin_z\":{\"type\":\"integer\",\"description\":\"World Z for the "
-                    + "SW corner of the floor.\"}"
+                    + "SW corner of the floor.\"},"
+                    + "\"place_in_air\":{\"type\":\"boolean\",\"description\":\"Skip ground-snap "
+                    + "and use the player's exact Y. Default false.\"},"
+                    + "\"ground_snap\":{\"type\":\"boolean\",\"description\":\"Auto-snap the "
+                    + "floor to surveyed ground at (x,z). Default true. Ignored when "
+                    + "place_in_air=true or an explicit origin triple is supplied.\"},"
+                    + "\"slope_strategy\":{\"type\":\"string\",\"enum\":[\"auto\",\"flat\",\"min\",\"max\",\"median\"],"
+                    + "\"description\":\"How to pick ground Y when the footprint spans uneven "
+                    + "terrain. 'auto' (default) refuses span>=4; 'min' cuts into the hill; "
+                    + "'max' floats the low side; 'median' uses the midpoint.\"}"
                     + "},"
                     + "\"required\":[]}";
 
     private final CurrentSpecStore specStore;
     private final PlacementJournal journal;
+    private final BlockNameRegistry names = new BlockNameRegistry();
 
     public MaterializeBuildingTool(@Nonnull CurrentSpecStore specStore,
                                    @Nonnull PlacementJournal journal) {
@@ -145,9 +160,13 @@ public final class MaterializeBuildingTool implements Tool {
         Integer oy = optionalInt(args, "origin_y");
         Integer oz = optionalInt(args, "origin_z");
         boolean originProvided = ox != null && oy != null && oz != null;
+        boolean placeInAir = boolArg(args, "place_in_air", false);
+        boolean groundSnap = boolArg(args, "ground_snap", true);
+        String slopeStrategy = stringArg(args, "slope_strategy", "auto");
 
         World world = context.world();
         Store<EntityStore> store = context.store();
+        final BuildOptions opts = new BuildOptions(placeInAir, groundSnap, slopeStrategy);
 
         CompletableFuture<String> resultFuture = new CompletableFuture<>();
         world.execute(() -> {
@@ -156,7 +175,8 @@ public final class MaterializeBuildingTool implements Tool {
                         playerEntity, store, world,
                         originProvided ? ox : null,
                         originProvided ? oy : null,
-                        originProvided ? oz : null));
+                        originProvided ? oz : null,
+                        opts));
             } catch (Throwable t) {
                 resultFuture.completeExceptionally(t);
             }
@@ -174,7 +194,8 @@ public final class MaterializeBuildingTool implements Tool {
     private String placeOnWorldThread(@Nonnull Ref<EntityStore> playerEntity,
                                       @Nonnull Store<EntityStore> store,
                                       @Nonnull World world,
-                                      Integer overrideX, Integer overrideY, Integer overrideZ) {
+                                      Integer overrideX, Integer overrideY, Integer overrideZ,
+                                      @Nonnull BuildOptions opts) {
         PlayerRef sender = store.getComponent(playerEntity, PlayerRef.getComponentType());
         if (sender == null) {
             return error("caller has no PlayerRef component — cannot place as that sender");
@@ -191,6 +212,10 @@ public final class MaterializeBuildingTool implements Tool {
         }
 
         int originX, originY, originZ;
+        // Track for the result envelope so the LLM can see what happened.
+        GroundSurveyHelpers.TerrainProfile profile = null;
+        String appliedStrategy = "none";
+
         if (overrideX != null && overrideY != null && overrideZ != null) {
             originX = overrideX;
             originY = overrideY;
@@ -202,9 +227,60 @@ public final class MaterializeBuildingTool implements Tool {
             }
             Vector3d pos = transform.getPosition();
             originX = (int) Math.floor(pos.x);
-            originY = (int) Math.floor(pos.y);
             originZ = (int) Math.floor(pos.z);
+            int playerFloorY = (int) Math.floor(pos.y);
+
+            if (opts.placeInAir() || !opts.groundSnap()) {
+                originY = playerFloorY;
+            } else {
+                // Survey the spec's footprint at (originX, originZ). BuildingSpec footprint:
+                // length = X-axis size, width = Z-axis size, SW corner at origin.
+                int sizeX = spec.footprint().length();
+                int sizeZ = spec.footprint().width();
+                profile = GroundSurveyHelpers.surveyFootprint(world, originX, originZ, sizeX, sizeZ, names);
+                if (profile == null) {
+                    return error("footprint " + sizeX + "x" + sizeZ
+                            + " exceeded survey cap — retry with place_in_air=true");
+                }
+                if (profile.columnsScanned() == 0) {
+                    return error("every column in the target footprint is in an unloaded chunk");
+                }
+                String requested = opts.slopeStrategy().toLowerCase();
+                int chosenY;
+                switch (requested) {
+                    case "min" -> { chosenY = profile.minY(); appliedStrategy = "min"; }
+                    case "max" -> { chosenY = profile.maxY(); appliedStrategy = "max"; }
+                    case "median" -> { chosenY = profile.medianY(); appliedStrategy = "median"; }
+                    case "flat" -> {
+                        if (profile.span() > 1) {
+                            return "{\"ok\":false,\"error\":\"slope_strategy='flat' refused: footprint span="
+                                    + profile.span() + " (Y " + profile.minY() + ".." + profile.maxY()
+                                    + "). Retry with 'min'/'max'/'median' or pick a flatter spot.\""
+                                    + ",\"terrain_profile\":" + renderProfile(profile) + "}";
+                        }
+                        chosenY = profile.medianY();
+                        appliedStrategy = "flat";
+                    }
+                    default -> {
+                        if (profile.span() <= 1) { chosenY = profile.medianY(); appliedStrategy = "auto:flat"; }
+                        else if (profile.span() <= 3) { chosenY = profile.minY(); appliedStrategy = "auto:gentle_slope"; }
+                        else {
+                            return "{\"ok\":false,\"error\":\"steep terrain (span="
+                                    + profile.span() + ", Y " + profile.minY() + ".." + profile.maxY()
+                                    + "). Retry with slope_strategy='min' to cut into the hill, "
+                                    + "'max' to float the low side, or 'median' for a midpoint.\""
+                                    + ",\"terrain_profile\":" + renderProfile(profile) + "}";
+                        }
+                    }
+                }
+                // SpecCompiler convention: floor occupies originY, walls rise above. So we
+                // want the floor sitting at the chosen ground Y → originY = chosenY.
+                originY = chosenY;
+            }
         }
+        // Capture for the result envelope.
+        final GroundSurveyHelpers.TerrainProfile profileFinal = profile;
+        final String appliedStrategyFinal = appliedStrategy;
 
         // Compile — SpecCompiler enforces footprint/height/world-Y/block-count caps.
         List<BlockPlacement> placements;
@@ -260,14 +336,59 @@ public final class MaterializeBuildingTool implements Tool {
                 + (build.skippedCount() > 0 ? " skipped=" + build.skippedCount() : "")
                 + " elapsed=" + elapsedMs + "ms");
 
-        return buildOkResponse(spec, originX, originY, originZ, build, elapsedMs, journalId);
+        return buildOkResponse(spec, originX, originY, originZ, build, elapsedMs, journalId,
+                profileFinal, appliedStrategyFinal);
+    }
+
+    /** Compact JSON envelope for the terrain profile — used both in success + refusal paths. */
+    @Nonnull
+    private static String renderProfile(@Nonnull GroundSurveyHelpers.TerrainProfile p) {
+        StringBuilder b = new StringBuilder(256);
+        b.append('{');
+        b.append("\"origin\":[").append(p.originX()).append(',').append(p.originZ()).append(']');
+        b.append(",\"size\":[").append(p.sizeX()).append(',').append(p.sizeZ()).append(']');
+        b.append(",\"min_y\":").append(p.minY());
+        b.append(",\"max_y\":").append(p.maxY());
+        b.append(",\"median_y\":").append(p.medianY());
+        b.append(",\"modal_y\":").append(p.modalY());
+        b.append(",\"mean_y\":").append(p.meanY());
+        b.append(",\"span\":").append(p.span());
+        b.append(",\"variance\":").append(p.yVariance());
+        b.append(",\"columns_scanned\":").append(p.columnsScanned());
+        b.append(",\"columns_unloaded\":").append(p.columnsUnloaded());
+        b.append(",\"suggested_strategy\":\"").append(p.suggestedStrategy()).append('"');
+        b.append(",\"top_blocks\":{");
+        int n = 0;
+        for (var e : p.topBlockHistogram().entrySet()) {
+            if (n >= 6) break;
+            if (n > 0) b.append(',');
+            b.append('"').append(esc(e.getKey())).append("\":").append(e.getValue());
+            n++;
+        }
+        b.append('}');
+        b.append(",\"corners\":[");
+        String[] labels = { "SW", "SE", "NW", "NE" };
+        int ci = 0;
+        for (var c : p.corners()) {
+            if (ci > 0) b.append(',');
+            b.append("{\"label\":\"").append(labels[Math.min(ci, labels.length - 1)]).append('"');
+            b.append(",\"x\":").append(c.x()).append(",\"z\":").append(c.z());
+            b.append(",\"y\":").append(c.y());
+            b.append(",\"top_block\":\"").append(esc(c.topBlock())).append('"');
+            b.append('}');
+            ci++;
+        }
+        b.append("]}");
+        return b.toString();
     }
 
     @Nonnull
     private static String buildOkResponse(@Nonnull BuildingSpec spec,
                                           int originX, int originY, int originZ,
                                           @Nonnull PrefabHelper.BuildResult build,
-                                          long elapsedMs, long journalId) {
+                                          long elapsedMs, long journalId,
+                                          GroundSurveyHelpers.TerrainProfile profile,
+                                          @Nonnull String appliedStrategy) {
         String summary = "Materialised '" + spec.name() + "' at ("
                 + originX + "," + originY + "," + originZ + ") — "
                 + build.placedCount() + " blocks"
@@ -292,6 +413,10 @@ public final class MaterializeBuildingTool implements Tool {
             }
             b.append(']');
         }
+        if (profile != null) {
+            b.append(",\"applied_strategy\":\"").append(esc(appliedStrategy)).append('"');
+            b.append(",\"terrain_profile\":").append(renderProfile(profile));
+        }
         b.append('}');
         return b.toString();
     }
@@ -315,6 +440,28 @@ public final class MaterializeBuildingTool implements Tool {
         }
         return null;
     }
+
+    private static boolean boolArg(@Nonnull Map<String, Object> args, @Nonnull String key, boolean fallback) {
+        Object v = args.get(key);
+        if (v == null) return fallback;
+        if (v instanceof Boolean b) return b;
+        if (v instanceof String s) {
+            String t = s.trim().toLowerCase();
+            if (t.equals("true") || t.equals("1") || t.equals("yes")) return true;
+            if (t.equals("false") || t.equals("0") || t.equals("no")) return false;
+        }
+        return fallback;
+    }
+
+    @Nonnull
+    private static String stringArg(@Nonnull Map<String, Object> args, @Nonnull String key, @Nonnull String fallback) {
+        Object v = args.get(key);
+        if (v instanceof String s && !s.isBlank()) return s.trim();
+        return fallback;
+    }
+
+    /** Parsed-and-clamped arg bundle handed to {@link #placeOnWorldThread}. */
+    private record BuildOptions(boolean placeInAir, boolean groundSnap, @Nonnull String slopeStrategy) {}
 
     @Nonnull
     private static String joinIds(@Nonnull List<String> ids) {

@@ -3,6 +3,9 @@ package com.codelabchaos.synthoverseer.tools.place;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
+import com.codelabchaos.synthoverseer.tools.place.ground.GroundSurveyHelpers;
+import com.codelabchaos.synthoverseer.tools.place.ground.PrefabFoundationDetector;
+import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
@@ -77,6 +80,8 @@ public final class PlacePrefabTool implements Tool {
 
     private final com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog catalog;
     private final PlacementJournal journal;
+    /** Local cache for block-id → name resolution used by ground-survey + foundation detect. */
+    private final BlockNameRegistry names = new BlockNameRegistry();
 
     public PlacePrefabTool(@Nonnull com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog catalog,
                            @Nonnull PlacementJournal journal) {
@@ -88,12 +93,19 @@ public final class PlacePrefabTool implements Tool {
             "Place a single Hytale prefab in the world. Choose from the 7,825 built-in "
                     + "Hytale prefabs (cave formations, dungeon rooms, trees, rocks, plants, "
                     + "and biome-themed buildings under Monuments/Incidental) or any prefab "
-                    + "you saved previously. Browse the catalog at docs/hytale-prefabs.md "
-                    + "(grouped by category) or via search_prefabs once that tool is wired. "
-                    + "The id is the path under _Assets/Server/Prefabs/ minus the "
-                    + ".prefab.json extension — e.g. \"Trees/Wisteria/Stage_1/Wisteria_Stage1_001\". "
-                    + "Default placement is at the player's position; dx/dy/dz offsets shift "
-                    + "from there (clamped to +/-" + MAX_OFFSET + ").";
+                    + "you saved previously. The id is the path under _Assets/Server/Prefabs/ "
+                    + "minus the .prefab.json suffix. By default the prefab is GROUND-SNAPPED "
+                    + "to the terrain at the target (x,z): a footprint survey finds the ground "
+                    + "Y, foundation depth is auto-detected from the prefab's bottom layers, "
+                    + "and the prefab is sunk by that depth so its visible base sits at ground "
+                    + "level. Pass place_in_air=true to skip all of this and place at the "
+                    + "player's exact Y. Override bury_depth (0..5) when the auto-detect "
+                    + "guesses wrong. dx/dz offsets shift the X/Z target from the player "
+                    + "(clamped to +/-" + MAX_OFFSET + "); dy is honored only when "
+                    + "place_in_air=true. On steep terrain (Y span >= 4 across the footprint) "
+                    + "the default 'auto' slope_strategy REFUSES the placement and returns the "
+                    + "terrain profile — retry with slope_strategy='min' to cut into the hill "
+                    + "or 'max' to float the low side.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -104,9 +116,23 @@ public final class PlacePrefabTool implements Tool {
                     + "\"dx\":{\"type\":\"integer\",\"description\":\"X offset from the "
                     + "player's position; capped at +/-" + MAX_OFFSET + ". Default 0.\"},"
                     + "\"dy\":{\"type\":\"integer\",\"description\":\"Y offset from the "
-                    + "player's position; capped at +/-" + MAX_OFFSET + ". Default 0.\"},"
+                    + "player's position; capped at +/-" + MAX_OFFSET + ". ONLY honored when "
+                    + "place_in_air=true. Default 0.\"},"
                     + "\"dz\":{\"type\":\"integer\",\"description\":\"Z offset from the "
-                    + "player's position; capped at +/-" + MAX_OFFSET + ". Default 0.\"}"
+                    + "player's position; capped at +/-" + MAX_OFFSET + ". Default 0.\"},"
+                    + "\"place_in_air\":{\"type\":\"boolean\",\"description\":\"Skip ground-snap. "
+                    + "Place at the player's exact Y (+dy). Default false.\"},"
+                    + "\"ground_snap\":{\"type\":\"boolean\",\"description\":\"Auto-snap the prefab's "
+                    + "visible base to the surveyed ground at the target (x,z). Default true. "
+                    + "Ignored when place_in_air=true.\"},"
+                    + "\"bury_depth\":{\"type\":\"integer\",\"description\":\"Override the "
+                    + "auto-detected foundation depth (0..5). Use this when the prefab still "
+                    + "looks too high or too sunk after a default placement. -1 = auto-detect "
+                    + "(default).\"},"
+                    + "\"slope_strategy\":{\"type\":\"string\",\"enum\":[\"auto\",\"flat\",\"min\",\"max\",\"median\"],"
+                    + "\"description\":\"How to pick ground Y when the footprint spans uneven "
+                    + "terrain. 'auto' (default) refuses steep spots; 'min' cuts into the hill; "
+                    + "'max' floats the low side; 'median'/'flat' use the median Y.\"}"
                     + "},"
                     + "\"required\":[\"prefab_id\"]}";
 
@@ -136,14 +162,20 @@ public final class PlacePrefabTool implements Tool {
         int dx = clampOffset(intArg(args, "dx", 0));
         int dy = clampOffset(intArg(args, "dy", 0));
         int dz = clampOffset(intArg(args, "dz", 0));
+        boolean placeInAir = boolArg(args, "place_in_air", false);
+        boolean groundSnap = boolArg(args, "ground_snap", true);
+        int buryOverride = intArg(args, "bury_depth", -1);
+        String slopeStrategy = stringArg(args, "slope_strategy", "auto");
 
         World world = context.world();
         Store<EntityStore> store = context.store();
+        final PlacementOptions opts = new PlacementOptions(dx, dy, dz,
+                placeInAir, groundSnap, buryOverride, slopeStrategy);
 
         CompletableFuture<String> result = new CompletableFuture<>();
         world.execute(() -> {
             try {
-                result.complete(placeOnWorldThread(playerEntity, store, world, prefabId, dx, dy, dz));
+                result.complete(placeOnWorldThread(playerEntity, store, world, prefabId, opts));
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }
@@ -158,13 +190,13 @@ public final class PlacePrefabTool implements Tool {
         }
     }
 
-    /** Runs on the world thread. Reads player pos, looks up prefab, places. */
+    /** Runs on the world thread. Reads player pos, looks up prefab, ground-snaps, places. */
     @Nonnull
     private String placeOnWorldThread(@Nonnull Ref<EntityStore> playerEntity,
                                       @Nonnull Store<EntityStore> store,
                                       @Nonnull World world,
                                       @Nonnull String prefabId,
-                                      int dx, int dy, int dz) {
+                                      @Nonnull PlacementOptions opts) {
         PlayerRef sender = store.getComponent(playerEntity, PlayerRef.getComponentType());
         if (sender == null) {
             return "{\"error\":\"caller has no PlayerRef component — cannot place as that sender\"}";
@@ -174,22 +206,118 @@ public final class PlacePrefabTool implements Tool {
             return "{\"error\":\"player has no TransformComponent — cannot determine position\"}";
         }
         Vector3d pos = transform.getPosition();
-        int targetX = (int) Math.floor(pos.x) + dx;
-        int targetY = (int) Math.floor(pos.y) + dy;
-        int targetZ = (int) Math.floor(pos.z) + dz;
+        int targetX = (int) Math.floor(pos.x) + opts.dx();
+        int targetZ = (int) Math.floor(pos.z) + opts.dz();
+        int playerFloorY = (int) Math.floor(pos.y);
 
         BlockSelection selection = resolvePrefab(prefabId);
         if (selection == null) {
             return "{\"error\":\"prefab '" + escapeJson(prefabId) + "' not found in asset store or server-saved catalog\"}";
         }
 
-        // Snapshot the bounding box BEFORE placing so remove_placement can restore arbitrary
-        // entries N turns later. The catalog gives us the footprint relative to the prefab's
-        // anchor; absolute box = [target + min, target + max].
+        // Ground-snap pipeline. Reads the prefab's bbox (from the catalog if indexed, else
+        // from the selection itself), surveys the footprint at (targetX, targetZ), picks a
+        // ground Y per slope_strategy, auto-detects foundation depth, and lowers the anchor
+        // so the visible base sits at ground level.
+        //
+        // place_in_air=true → skip all of this, use the player's exact Y (legacy behavior).
+        // ground_snap=false → also skip; legacy behavior.
         String bareIdForCatalog = prefabId.endsWith(".prefab.json")
                 ? prefabId.substring(0, prefabId.length() - ".prefab.json".length())
                 : prefabId;
         com.codelabchaos.synthoverseer.tools.prefab.PrefabCatalog.Entry catEntry = catalog.get(bareIdForCatalog);
+
+        int targetY;
+        // Ground-snap result fields (populated only when ground-snap runs).
+        GroundSurveyHelpers.TerrainProfile profile = null;
+        int chosenGroundY = Integer.MIN_VALUE;
+        String appliedStrategy = "none";
+        int appliedBuryDepth = 0;
+        int prefabMinY = 0;
+
+        if (opts.placeInAir() || !opts.groundSnap()) {
+            targetY = playerFloorY + opts.dy();
+        } else {
+            int[] prefabMin;
+            int[] prefabSize;
+            if (catEntry != null && catEntry.footprint() != null
+                    && catEntry.footprint().min() != null && catEntry.footprint().size() != null) {
+                prefabMin = catEntry.footprint().min();
+                prefabSize = catEntry.footprint().size();
+            } else if (selection.hasSelectionBounds()) {
+                Vector3i mn = selection.getSelectionMin();
+                Vector3i mx = selection.getSelectionMax();
+                prefabMin = new int[] { mn.x, mn.y, mn.z };
+                prefabSize = new int[] { mx.x - mn.x + 1, mx.y - mn.y + 1, mx.z - mn.z + 1 };
+            } else {
+                return "{\"error\":\"prefab has no bbox metadata — cannot ground-snap. Retry with place_in_air=true.\"}";
+            }
+            prefabMinY = prefabMin[1];
+            int footprintWorldX = targetX + prefabMin[0];
+            int footprintWorldZ = targetZ + prefabMin[2];
+
+            profile = GroundSurveyHelpers.surveyFootprint(world,
+                    footprintWorldX, footprintWorldZ, prefabSize[0], prefabSize[2], names);
+            if (profile == null) {
+                return "{\"error\":\"footprint " + prefabSize[0] + "x" + prefabSize[2]
+                        + " exceeded survey cap — retry with place_in_air=true or a smaller prefab\"}";
+            }
+            if (profile.columnsScanned() == 0) {
+                return "{\"error\":\"every column in the target footprint is in an unloaded chunk\"}";
+            }
+
+            // Pick ground Y per requested strategy. 'auto' falls through the span cascade.
+            String requested = opts.slopeStrategy().toLowerCase();
+            switch (requested) {
+                case "min" -> { chosenGroundY = profile.minY(); appliedStrategy = "min"; }
+                case "max" -> { chosenGroundY = profile.maxY(); appliedStrategy = "max"; }
+                case "median" -> { chosenGroundY = profile.medianY(); appliedStrategy = "median"; }
+                case "flat" -> {
+                    if (profile.span() > 1) {
+                        return "{\"ok\":false,\"error\":\"slope_strategy='flat' refused: footprint span="
+                                + profile.span() + " (Y " + profile.minY() + ".." + profile.maxY()
+                                + "). Retry with 'min'/'max'/'median' or pick a flatter spot.\""
+                                + ",\"terrain_profile\":" + renderProfile(profile) + "}";
+                    }
+                    chosenGroundY = profile.medianY();
+                    appliedStrategy = "flat";
+                }
+                default -> {
+                    // 'auto' cascade
+                    if (profile.span() <= 1) { chosenGroundY = profile.medianY(); appliedStrategy = "auto:flat"; }
+                    else if (profile.span() <= 3) { chosenGroundY = profile.minY(); appliedStrategy = "auto:gentle_slope"; }
+                    else {
+                        return "{\"ok\":false,\"error\":\"steep terrain (span="
+                                + profile.span() + ", Y " + profile.minY() + ".." + profile.maxY()
+                                + "). Retry with slope_strategy='min' to cut into the hill, "
+                                + "'max' to float the low side, or 'median' for a midpoint.\""
+                                + ",\"terrain_profile\":" + renderProfile(profile) + "}";
+                    }
+                }
+            }
+
+            // Foundation depth — auto-detect from the prefab's bottom layers unless overridden.
+            if (opts.buryDepthOverride() >= 0) {
+                appliedBuryDepth = Math.min(opts.buryDepthOverride(), PrefabFoundationDetector.MAX_LAYERS_CHECKED);
+            } else {
+                try {
+                    appliedBuryDepth = PrefabFoundationDetector.detect(selection, names);
+                } catch (Throwable t) {
+                    LOG.log(Level.FINE, "[place_prefab] foundation detect threw — defaulting to 0", t);
+                    appliedBuryDepth = 0;
+                }
+            }
+
+            // Anchor Y = (ground - bury) - prefab_min_y so the bbox bottom lands exactly at
+            // (ground - bury). For prefabs whose anchor sits above the bbox bottom (min_y<0),
+            // this lifts the anchor accordingly so the lowest block lands on the ground.
+            targetY = chosenGroundY - appliedBuryDepth - prefabMinY;
+        }
+
+        // Snapshot the bounding box BEFORE placing so remove_placement can restore arbitrary
+        // entries N turns later. The catalog gives us the footprint relative to the prefab's
+        // anchor; absolute box = [target + min, target + max]. (bareIdForCatalog + catEntry
+        // are already resolved above for ground-snap.)
         int snapMinX = targetX, snapMinY = targetY, snapMinZ = targetZ;
         int snapDimX = 0, snapDimY = 0, snapDimZ = 0;
         int[] snapshotBlocks = null;
@@ -255,14 +383,66 @@ public final class PlacePrefabTool implements Tool {
             LOG.log(Level.WARNING, "[place_prefab] journal append failed (non-fatal)", t);
         }
 
-        StringBuilder b = new StringBuilder(224);
+        StringBuilder b = new StringBuilder(384);
         b.append("{\"placed\":true");
         b.append(",\"prefab_id\":\"").append(escapeJson(prefabId)).append('"');
         b.append(",\"origin\":[").append(targetX).append(',').append(targetY).append(',').append(targetZ).append(']');
         b.append(",\"elapsed_ms\":").append(elapsedMs);
         if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
         b.append(",\"restorable\":").append(snapshotBlocks != null);
+        if (profile != null) {
+            b.append(",\"ground_y\":").append(chosenGroundY);
+            b.append(",\"applied_strategy\":\"").append(escapeJson(appliedStrategy)).append('"');
+            b.append(",\"bury_depth\":").append(appliedBuryDepth);
+            b.append(",\"prefab_min_y\":").append(prefabMinY);
+            b.append(",\"terrain_profile\":").append(renderProfile(profile));
+        }
         b.append('}');
+        return b.toString();
+    }
+
+    /** Compact JSON envelope for the terrain profile — used both in success + refusal paths. */
+    @Nonnull
+    private static String renderProfile(@Nonnull GroundSurveyHelpers.TerrainProfile p) {
+        StringBuilder b = new StringBuilder(256);
+        b.append('{');
+        b.append("\"origin\":[").append(p.originX()).append(',').append(p.originZ()).append(']');
+        b.append(",\"size\":[").append(p.sizeX()).append(',').append(p.sizeZ()).append(']');
+        b.append(",\"min_y\":").append(p.minY());
+        b.append(",\"max_y\":").append(p.maxY());
+        b.append(",\"median_y\":").append(p.medianY());
+        b.append(",\"modal_y\":").append(p.modalY());
+        b.append(",\"mean_y\":").append(p.meanY());
+        b.append(",\"span\":").append(p.span());
+        b.append(",\"variance\":").append(p.yVariance());
+        b.append(",\"columns_scanned\":").append(p.columnsScanned());
+        b.append(",\"columns_unloaded\":").append(p.columnsUnloaded());
+        b.append(",\"suggested_strategy\":\"").append(p.suggestedStrategy()).append('"');
+        b.append(",\"elapsed_ms\":").append(p.elapsedMs());
+        // Top-block histogram — first 6 entries (already sorted descending).
+        b.append(",\"top_blocks\":{");
+        int n = 0;
+        for (var e : p.topBlockHistogram().entrySet()) {
+            if (n >= 6) break;
+            if (n > 0) b.append(',');
+            b.append('"').append(escapeJson(e.getKey())).append("\":").append(e.getValue());
+            n++;
+        }
+        b.append('}');
+        // Corners — SW / SE / NW / NE — labelled.
+        b.append(",\"corners\":[");
+        String[] labels = { "SW", "SE", "NW", "NE" };
+        int ci = 0;
+        for (var c : p.corners()) {
+            if (ci > 0) b.append(',');
+            b.append("{\"label\":\"").append(labels[Math.min(ci, labels.length - 1)]).append('"');
+            b.append(",\"x\":").append(c.x()).append(",\"z\":").append(c.z());
+            b.append(",\"y\":").append(c.y());
+            b.append(",\"top_block\":\"").append(escapeJson(c.topBlock())).append('"');
+            b.append('}');
+            ci++;
+        }
+        b.append("]}");
         return b.toString();
     }
 
@@ -381,6 +561,33 @@ public final class PlacePrefabTool implements Tool {
         }
         return fallback;
     }
+
+    private static boolean boolArg(@Nonnull Map<String, Object> args, @Nonnull String key, boolean fallback) {
+        Object v = args.get(key);
+        if (v == null) return fallback;
+        if (v instanceof Boolean b) return b;
+        if (v instanceof String s) {
+            String t = s.trim().toLowerCase();
+            if (t.equals("true") || t.equals("1") || t.equals("yes")) return true;
+            if (t.equals("false") || t.equals("0") || t.equals("no")) return false;
+        }
+        return fallback;
+    }
+
+    @Nonnull
+    private static String stringArg(@Nonnull Map<String, Object> args, @Nonnull String key, @Nonnull String fallback) {
+        Object v = args.get(key);
+        if (v instanceof String s && !s.isBlank()) return s.trim();
+        return fallback;
+    }
+
+    /** Parsed-and-clamped arg bundle handed to {@link #placeOnWorldThread}. */
+    private record PlacementOptions(
+            int dx, int dy, int dz,
+            boolean placeInAir,
+            boolean groundSnap,
+            int buryDepthOverride,
+            @Nonnull String slopeStrategy) {}
 
     @Nonnull
     private static String safeUsername(@Nonnull PlayerRef pr) {

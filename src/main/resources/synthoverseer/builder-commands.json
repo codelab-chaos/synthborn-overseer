@@ -1,8 +1,8 @@
 {
-  "_doc": "Curated catalog of Hytale BuilderTools commands the Overseer can dispatch. v1 = 17 commands covering selection / volume writes / clipboard / transform / undo/redo / shape builders — the 'make me a thing' loop. The dispatcher refuses any command not in this catalog, and we maintain an explicit UI-safety policy (see _ui_safety_policy below).",
-  "_format": "Each command has: name, category, description, params (ordered list of {name,type,required,desc}), tags (capability filters), examples (concrete usage as JSON args). The dispatcher constructs the command line as '<name> <param1> <param2>...' joined by spaces.",
-  "_permission_note": "All commands require the hytale:WorldEditor permission group. The dispatcher does not check this at validation time; Hytale's CommandManager refuses at dispatch time and we surface that as a structured error.",
-  "_ui_safety_policy": "Commands that open dialogs, toggle HUDs, or otherwise alter the player's interface state are EXCLUDED from this catalog — the Overseer dispatches these without the player expecting a popup, which interrupts gameplay flow. Explicitly excluded examples: /buildertoolslegend, /ui-gallery, /commands, /help, /viewport. Re-evaluate any new entry against this rule before adding.",
+  "_doc": "Curated catalog of Hytale console commands the Overseer dispatches via run_builder_command. Covers (1) BuilderTools — selection / volume writes / clipboard / transform / undo/redo / shape builders for the 'make me a thing' loop, AND (2) world-state verbs — warps / weather / time / spawn / sounds / gamemode / give / heal / kill / sleep / inventory / player stats+effects / whereami. The dispatcher refuses any command not in this catalog; UI-safety policy below.",
+  "_format": "Each command has: name, category, description, params (ordered list of {name,type,required,desc}), tags (capability filters), examples (concrete usage as JSON args). The dispatcher constructs the command line as '<name> <param1> <param2>...' joined by spaces. Nested subcommands use space-separated names (e.g. 'warp go', 'player stats add').",
+  "_permission_note": "Commands span multiple permission groups: hytale:WorldEditor (BuilderTools, weather, sound, player stats/effects), hytale:Builder (gamemode, give, heal, inventory, spawn), hytale:Adventurer (whereami), or anyone (warp). Each entry carries a 'permission' field. The dispatcher does NOT enforce these — Hytale's CommandManager refuses at dispatch time and we surface that as a structured error. Operators must grant the calling player the matching group for the command to succeed.",
+  "_ui_safety_policy": "Commands that open dialogs, toggle HUDs, or otherwise alter the player's interface state are EXCLUDED from this catalog — the Overseer dispatches these without the player expecting a popup, which interrupts gameplay flow. Explicitly excluded examples: /buildertoolslegend, /ui-gallery, /commands, /help, /viewport, /editprefab (opens editor UI). Re-evaluate any new entry against this rule before adding.",
   "_tags_glossary": {
     "requires-selection": "Caller must have set pos1 AND pos2 before this command works. Selection commands themselves don't carry this tag.",
     "writes-blocks": "Modifies world blocks (not just selection state). Reversible via /undo or /osu.",
@@ -12,9 +12,14 @@
     "reversible-via-undo": "Joins Hytale's BuilderTools undo stack; /undo or /osu reverts.",
     "no-args": "Takes no arguments; dispatch with args={}.",
     "selection-op": "Manipulates the active selection itself (does not write blocks).",
-    "history-op": "Pops or pushes the engine's edit history."
+    "history-op": "Pops or pushes the engine's edit history.",
+    "world-state": "Mutates global world state (time, weather, spawn) rather than per-player or block state.",
+    "player-state": "Mutates the calling player's state (stats, effects, inventory, gamemode, position).",
+    "teleports": "Moves the player. Pair with cooldown awareness if the LLM is calling repeatedly.",
+    "writes-inventory": "Adds or removes items from a player's inventory.",
+    "read-only": "Pure read; no side effects."
   },
-  "version": 2,
+  "version": 3,
   "commands": [
     {
       "name": "pos1",
@@ -202,6 +207,289 @@
         {"count": 4, "direction": "+y"},
         {"count": 3, "direction": "+x"}
       ]
+    },
+
+    {
+      "name": "warp go",
+      "category": "warp",
+      "description": "Teleport the calling player to a named warp. Pairs with 'warp set' (define a bookmark at current position) and 'warp list' (discover available names). Most natural way to do 'take me to the lava cave' if the player has bookmarked it. Permission: anyone.",
+      "params": [
+        {"name": "name", "type": "string", "required": true, "desc": "Warp name (case-sensitive)"}
+      ],
+      "tags": ["teleports", "player-state"],
+      "examples": [{"name": "home"}, {"name": "lava_cave"}]
+    },
+    {
+      "name": "warp set",
+      "category": "warp",
+      "description": "Bookmark the calling player's current position as a named warp the player can return to with 'warp go <name>'. Overwrites silently if the name already exists. Permission: anyone.",
+      "params": [
+        {"name": "name", "type": "string", "required": true, "desc": "Warp name to assign"}
+      ],
+      "tags": ["world-state"],
+      "examples": [{"name": "home"}, {"name": "forest_camp"}]
+    },
+    {
+      "name": "warp list",
+      "category": "warp",
+      "description": "List every warp the calling player has set. Pair with 'warp go' for teleport. Permission: anyone.",
+      "params": [],
+      "tags": ["read-only", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "warp remove",
+      "category": "warp",
+      "description": "Delete a previously-set warp. Irreversible. Permission: anyone.",
+      "params": [
+        {"name": "name", "type": "string", "required": true, "desc": "Warp name to remove"}
+      ],
+      "tags": ["world-state"],
+      "examples": [{"name": "old_camp"}]
+    },
+
+    {
+      "name": "weather set",
+      "category": "weather",
+      "description": "Force a global weather state (e.g. 'rain', 'clear', 'storm'). Overrides natural weather until reset. Use 'weather reset' to restore engine-driven weather. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "type", "type": "string", "required": true, "desc": "Weather type name (engine-defined; common: 'clear', 'rain', 'storm')"}
+      ],
+      "tags": ["world-state"],
+      "examples": [{"type": "rain"}, {"type": "clear"}]
+    },
+    {
+      "name": "weather get",
+      "category": "weather",
+      "description": "Read the current weather state as a chat message. For structured data prefer the get_weather tool, which returns forced-vs-natural distinction and the per-environment map. Permission: hytale:WorldEditor.",
+      "params": [],
+      "tags": ["read-only", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "weather reset",
+      "category": "weather",
+      "description": "Clear any forced weather and let the engine drive weather naturally again. Permission: hytale:WorldEditor.",
+      "params": [],
+      "tags": ["world-state", "no-args"],
+      "examples": [{}]
+    },
+
+    {
+      "name": "gamemode",
+      "category": "player",
+      "description": "Change the calling player's game mode (survival / creative / adventure / spectator). Alias: 'gm'. Permission: hytale:Builder.",
+      "params": [
+        {"name": "mode", "type": "string", "required": true, "desc": "Game mode (engine accepts: survival, creative, adventure, spectator)"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"mode": "creative"}, {"mode": "survival"}]
+    },
+    {
+      "name": "give",
+      "category": "player",
+      "description": "Give the calling player an item (or stack) by Hytale item id. Quantity defaults to 1 if omitted. Pair with lookup_recipe / craftable_from_inventory for id discovery. Use 'give armor' for armor slots specifically. Permission: hytale:Builder.",
+      "params": [
+        {"name": "item", "type": "string", "required": true, "desc": "Hytale item id (snake_case, e.g. 'Tool_Pickaxe_Iron', 'Ingredient_Fibre')"},
+        {"name": "quantity", "type": "integer", "required": false, "desc": "Stack size (default 1, max varies by item)"}
+      ],
+      "tags": ["player-state", "writes-inventory"],
+      "examples": [
+        {"item": "Tool_Pickaxe_Crude"},
+        {"item": "Ingredient_Fibre", "quantity": 8}
+      ]
+    },
+    {
+      "name": "give armor",
+      "category": "player",
+      "description": "Give the calling player an armor item, auto-equipping the matching slot. Permission: hytale:Builder.",
+      "params": [
+        {"name": "item", "type": "string", "required": true, "desc": "Armor item id"}
+      ],
+      "tags": ["player-state", "writes-inventory"],
+      "examples": [{"item": "Armor_Cloth_Hood"}]
+    },
+    {
+      "name": "heal",
+      "category": "player",
+      "description": "Restore the calling player to max health and stamina. No args. Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["player-state", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "kill",
+      "category": "player",
+      "description": "Kill the calling player (causes a respawn at the current spawn point). Destructive. Permission: hytale:WorldEditor.",
+      "params": [],
+      "tags": ["player-state", "destructive", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "whereami",
+      "category": "player",
+      "description": "Print the calling player's current world / coordinates to chat. Permission: hytale:Adventurer (effectively open).",
+      "params": [],
+      "tags": ["read-only", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "sleep",
+      "category": "player",
+      "description": "Trigger the sleep mechanic for the calling player. Skips to morning when the bed-sleep conditions are met. Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["player-state", "world-state", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "spawn",
+      "category": "player",
+      "description": "Teleport the calling player to the world spawn point. Use 'spawn set' to redefine where spawn is. Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["teleports", "player-state", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "spawn set",
+      "category": "player",
+      "description": "Set the per-player spawn point to the player's current position. Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["player-state", "world-state", "no-args"],
+      "examples": [{}]
+    },
+
+    {
+      "name": "inventory clear",
+      "category": "player",
+      "description": "Clear the calling player's inventory (held + hotbar + storage + utility + tools + backpack). Destructive — items vanish, not dropped. Alias 'inv clear'. Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["player-state", "writes-inventory", "destructive", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "inventory backpack",
+      "category": "player",
+      "description": "Open the calling player's backpack inventory (UI-adjacent). Permission: hytale:Builder.",
+      "params": [],
+      "tags": ["player-state", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "inventory see",
+      "category": "player",
+      "description": "Inspect another player's inventory in chat. Permission: hytale:Builder.",
+      "params": [
+        {"name": "player", "type": "string", "required": true, "desc": "Target player username"}
+      ],
+      "tags": ["read-only"],
+      "examples": [{"player": "Steve"}]
+    },
+
+    {
+      "name": "player stats get",
+      "category": "stats",
+      "description": "Read the calling player's value for a named stat. Common stats: health, stamina, hunger. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "stat", "type": "string", "required": true, "desc": "Stat name (e.g. 'health', 'stamina')"}
+      ],
+      "tags": ["read-only", "player-state"],
+      "examples": [{"stat": "health"}]
+    },
+    {
+      "name": "player stats set",
+      "category": "stats",
+      "description": "Set a named stat to an absolute value. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "stat", "type": "string", "required": true, "desc": "Stat name"},
+        {"name": "value", "type": "number", "required": true, "desc": "New value"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"stat": "health", "value": 100}]
+    },
+    {
+      "name": "player stats settomax",
+      "category": "stats",
+      "description": "Restore the named stat to its maximum value (equivalent to /heal for that stat only). Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "stat", "type": "string", "required": true, "desc": "Stat name to restore"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"stat": "stamina"}]
+    },
+    {
+      "name": "player stats add",
+      "category": "stats",
+      "description": "Add a delta to the named stat (negative deltas subtract). Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "stat", "type": "string", "required": true, "desc": "Stat name"},
+        {"name": "delta", "type": "number", "required": true, "desc": "Amount to add (can be negative)"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"stat": "health", "delta": -20}]
+    },
+    {
+      "name": "player stats reset",
+      "category": "stats",
+      "description": "Reset the named stat to its default starting value. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "stat", "type": "string", "required": true, "desc": "Stat name to reset"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"stat": "hunger"}]
+    },
+    {
+      "name": "player stats dump",
+      "category": "stats",
+      "description": "Dump the calling player's full stats block to chat. Useful for the LLM to discover which stat names exist. Permission: hytale:WorldEditor.",
+      "params": [],
+      "tags": ["read-only", "no-args"],
+      "examples": [{}]
+    },
+
+    {
+      "name": "player effect apply",
+      "category": "effects",
+      "description": "Apply a status effect to the calling player by effect id (engine-defined; e.g. 'NightVision', 'Speed', 'Poison'). Optional duration in seconds. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "effect", "type": "string", "required": true, "desc": "Effect id"},
+        {"name": "duration", "type": "integer", "required": false, "desc": "Duration in seconds (engine default if omitted)"}
+      ],
+      "tags": ["player-state"],
+      "examples": [
+        {"effect": "NightVision"},
+        {"effect": "Speed", "duration": 60}
+      ]
+    },
+    {
+      "name": "player effect clear",
+      "category": "effects",
+      "description": "Remove a specific status effect from the calling player. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "effect", "type": "string", "required": true, "desc": "Effect id to remove"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"effect": "Poison"}]
+    },
+
+    {
+      "name": "sound 2d",
+      "category": "sound",
+      "description": "Play a 2D (UI-style, non-positional) sound event for the calling player. Sound ids are engine-defined (e.g. 'UI/Click', 'Music/Combat'). Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "id", "type": "string", "required": true, "desc": "Sound event id"}
+      ],
+      "tags": ["player-state"],
+      "examples": [{"id": "UI/Notification"}]
+    },
+    {
+      "name": "sound 3d",
+      "category": "sound",
+      "description": "Play a 3D positional sound event at the calling player's position. Falls off with distance. Permission: hytale:WorldEditor.",
+      "params": [
+        {"name": "id", "type": "string", "required": true, "desc": "Sound event id"}
+      ],
+      "tags": ["world-state"],
+      "examples": [{"id": "Ambient/Wind_Heavy"}]
     }
   ]
 }

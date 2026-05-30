@@ -134,6 +134,14 @@ public final class PlacementJournal {
         return stack.pop();
     }
 
+    /** Look at the newest entry without removing it. Null if empty. */
+    @Nullable
+    public synchronized Entry peekLast(@Nonnull UUID playerUuid) {
+        Deque<Entry> stack = byPlayer.get(playerUuid);
+        if (stack == null || stack.isEmpty()) return null;
+        return stack.peek();
+    }
+
     /** Remove a specific entry by journal id. Returns true if it was removed. */
     public synchronized boolean removeById(@Nonnull UUID playerUuid, long entryId) {
         Deque<Entry> stack = byPlayer.get(playerUuid);

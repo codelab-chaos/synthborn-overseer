@@ -55,7 +55,9 @@ public final class BuilderCommandsCatalog {
             @Nonnull String name,
             @Nonnull String category,
             @Nonnull String description,
-            @Nonnull List<Param> params) {
+            @Nonnull List<Param> params,
+            @Nonnull List<String> tags,
+            @Nonnull List<String> exampleArgsJson) {
 
         /** Param lookup by name. Null if no such param. */
         @Nullable
@@ -70,6 +72,11 @@ public final class BuilderCommandsCatalog {
             List<String> out = new ArrayList<>(params.size());
             for (Param p : params) if (p.required) out.add(p.name);
             return out;
+        }
+
+        /** Convenience: true if this command has the given tag. */
+        public boolean hasTag(@Nonnull String tag) {
+            return tags.contains(tag);
         }
     }
 
@@ -186,7 +193,56 @@ public final class BuilderCommandsCatalog {
                 params.add(new Param(pName, pType, required, pDesc == null ? "" : pDesc));
             }
         }
-        return new Command(name.toLowerCase(Locale.ROOT), category, description, params);
+
+        // Tags — capability filters (e.g. "requires-selection", "writes-blocks"). Optional;
+        // missing array means no tags.
+        List<String> tags = new ArrayList<>();
+        Object tagsObj = raw.get("tags");
+        if (tagsObj instanceof List<?> tagList) {
+            for (Object t : tagList) {
+                if (t instanceof String s) tags.add(s);
+            }
+        }
+
+        // Examples — concrete args objects. We stash each as a tiny JSON string so the LLM
+        // can render them straight into its tool-call args without re-encoding.
+        List<String> exampleJsons = new ArrayList<>();
+        Object examplesObj = raw.get("examples");
+        if (examplesObj instanceof List<?> exList) {
+            for (Object ex : exList) {
+                if (ex instanceof Map<?, ?> exMap) {
+                    exampleJsons.add(renderArgsJson(exMap));
+                }
+            }
+        }
+
+        return new Command(name.toLowerCase(Locale.ROOT), category, description,
+                params, tags, exampleJsons);
+    }
+
+    /** Render a simple args object as compact JSON. Handles strings, numbers, booleans. */
+    @Nonnull
+    private static String renderArgsJson(@Nonnull Map<?, ?> args) {
+        StringBuilder b = new StringBuilder(64);
+        b.append('{');
+        boolean first = true;
+        for (Map.Entry<?, ?> e : args.entrySet()) {
+            if (!first) b.append(',');
+            first = false;
+            b.append('"').append(e.getKey()).append("\":");
+            Object v = e.getValue();
+            if (v instanceof String s) {
+                b.append('"').append(s.replace("\"", "\\\"")).append('"');
+            } else if (v instanceof Number || v instanceof Boolean) {
+                b.append(v);
+            } else if (v == null) {
+                b.append("null");
+            } else {
+                b.append('"').append(v.toString().replace("\"", "\\\"")).append('"');
+            }
+        }
+        b.append('}');
+        return b.toString();
     }
 
     @Nullable

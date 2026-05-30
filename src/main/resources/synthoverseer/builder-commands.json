@@ -1,135 +1,206 @@
 {
-  "_doc": "Curated catalog of Hytale BuilderTools commands the Overseer can dispatch on behalf of the player. v1 = ~17 commands covering selection, volume writes, clipboard, transform, undo/redo, and shape builders — the 'create buildings / villages / landscapes' workflow. Sound/combat/inventory/admin commands deliberately excluded; add them here when a use case emerges.",
-  "_format": "Each command has: name (Hytale slash-command name without leading '/'), category, description (LLM-facing), and params (ordered list of {name, type, required, desc} that the dispatcher uses to format the command line). The runtime command line is constructed as: '<name> <param1Value> <param2Value> ...' joined by spaces. Optional params are emitted only when supplied.",
+  "_doc": "Curated catalog of Hytale BuilderTools commands the Overseer can dispatch. v1 = 17 commands covering selection / volume writes / clipboard / transform / undo/redo / shape builders — the 'make me a thing' loop. The dispatcher refuses any command not in this catalog, and we maintain an explicit UI-safety policy (see _ui_safety_policy below).",
+  "_format": "Each command has: name, category, description, params (ordered list of {name,type,required,desc}), tags (capability filters), examples (concrete usage as JSON args). The dispatcher constructs the command line as '<name> <param1> <param2>...' joined by spaces.",
   "_permission_note": "All commands require the hytale:WorldEditor permission group. The dispatcher does not check this at validation time; Hytale's CommandManager refuses at dispatch time and we surface that as a structured error.",
-  "version": 1,
+  "_ui_safety_policy": "Commands that open dialogs, toggle HUDs, or otherwise alter the player's interface state are EXCLUDED from this catalog — the Overseer dispatches these without the player expecting a popup, which interrupts gameplay flow. Explicitly excluded examples: /buildertoolslegend, /ui-gallery, /commands, /help, /viewport. Re-evaluate any new entry against this rule before adding.",
+  "_tags_glossary": {
+    "requires-selection": "Caller must have set pos1 AND pos2 before this command works. Selection commands themselves don't carry this tag.",
+    "writes-blocks": "Modifies world blocks (not just selection state). Reversible via /undo or /osu.",
+    "reads-selection": "Reads the current selection bounds without modifying blocks.",
+    "affects-clipboard": "Writes or reads the per-player clipboard.",
+    "destructive": "Clears or overwrites significant amounts of world state; pair with caution.",
+    "reversible-via-undo": "Joins Hytale's BuilderTools undo stack; /undo or /osu reverts.",
+    "no-args": "Takes no arguments; dispatch with args={}.",
+    "selection-op": "Manipulates the active selection itself (does not write blocks).",
+    "history-op": "Pops or pushes the engine's edit history."
+  },
+  "version": 2,
   "commands": [
     {
       "name": "pos1",
       "category": "selection",
-      "description": "Set the FIRST corner of the world-editor selection. Pair with pos2 to define a bounding box for fillblocks / clearblocks / replace / copy / cut / move / hollow / stack. Coords are world space (absolute integers).",
+      "description": "Set the FIRST corner of the world-editor selection. Pair with pos2 to define a bounding box. Required before fillblocks / clearblocks / replace / copy / cut / move / hollow / stack / wall.",
       "params": [
-        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
-        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
-        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+        {"name": "x", "type": "integer", "required": true, "desc": "World X (absolute integer)"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y (absolute integer)"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z (absolute integer)"}
+      ],
+      "tags": ["selection-op"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7}
       ]
     },
     {
       "name": "pos2",
       "category": "selection",
-      "description": "Set the SECOND corner of the world-editor selection. Use after pos1 to define the bbox.",
+      "description": "Set the SECOND corner of the world-editor selection. Use after pos1 to define the bounding box. Most other commands need both pos1 AND pos2 set.",
       "params": [
         {"name": "x", "type": "integer", "required": true, "desc": "World X"},
         {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
         {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ],
+      "tags": ["selection-op"],
+      "examples": [
+        {"x": -230, "y": 72, "z": 3}
       ]
     },
     {
       "name": "deselect",
       "category": "selection",
-      "description": "Clear the current world-editor selection. Use between unrelated region ops so a stale bbox doesn't get reused.",
-      "params": []
+      "description": "Clear the current world-editor selection. Use between unrelated region ops so a stale bbox doesn't get reused by accident. Cheap and safe.",
+      "params": [],
+      "tags": ["selection-op", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "fillblocks",
       "category": "write",
-      "description": "Fill every cell of the current pos1..pos2 selection with one block id. Always overwrites — existing blocks are replaced. The undo stack covers this so /undo (or /osu) reverts it. Block ids are Hytale snake_case (e.g. 'Rock_Stone', 'Wood_Trunk_Oak', 'Soil_Grass').",
+      "description": "Fill every cell of the current pos1..pos2 selection with one block id. ALWAYS OVERWRITES — existing blocks are replaced. Block ids are Hytale snake_case (e.g. 'Rock_Stone', 'Wood_Trunk_Oak', 'Soil_Grass'). Reversible via undo. Typical 'build me a 10x10 floor of stone' usage.",
       "params": [
-        {"name": "block", "type": "string", "required": true, "desc": "Block id to fill with"}
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to fill the selection with"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "destructive"],
+      "examples": [
+        {"block": "Rock_Stone"},
+        {"block": "Wood_Softwood_Planks"}
       ]
     },
     {
       "name": "clearblocks",
       "category": "write",
-      "description": "Set every cell of the current pos1..pos2 selection to Empty (air). Equivalent to fillblocks with the air block id but explicit and safer. Reversible via undo.",
-      "params": []
+      "description": "Set every cell of the current pos1..pos2 selection to Empty (air). Equivalent to fillblocks with the air id but safer and clearer in intent. Reversible via undo. Use to dig out an area before building, or to demolish a structure.",
+      "params": [],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "destructive", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "replace",
       "category": "write",
-      "description": "Replace every occurrence of one block id with another inside the current pos1..pos2 selection. Cells that don't match 'from' are left alone. The renovation primitive — use for 'change all the dirt walls to stone' rather than undoing and rebuilding.",
+      "description": "Replace every occurrence of one block id with another inside the current pos1..pos2 selection. Cells that don't match 'from_block' are left alone. The renovation primitive — use for 'change all the dirt walls to stone' instead of clearing and rebuilding.",
       "params": [
         {"name": "from_block", "type": "string", "required": true, "desc": "Block id to match"},
         {"name": "to_block", "type": "string", "required": true, "desc": "Block id to substitute"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"from_block": "Soil_Dirt", "to_block": "Rock_Stone"},
+        {"from_block": "Wood_Trunk_Oak", "to_block": "Wood_Softwood_Planks"}
       ]
     },
     {
       "name": "hollow",
       "category": "write",
-      "description": "Hollow out the interior of the current pos1..pos2 selection — keep the outer shell, set the interior to Empty. Useful for turning a solid cube into a room with walls/floor/ceiling.",
-      "params": []
+      "description": "Hollow out the interior of the current pos1..pos2 selection — keep the outer shell, set the interior to Empty. Turns a solid cube into a room with walls/floor/ceiling in one step. Reversible via undo.",
+      "params": [],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "copy",
       "category": "clipboard",
-      "description": "Copy the contents of the current pos1..pos2 selection into the player's clipboard. Paste later at a new origin with the paste command. Clipboard survives until cleared or overwritten by another copy.",
-      "params": []
+      "description": "Copy the contents of the current pos1..pos2 selection into the player's clipboard. Source world is NOT modified. Paste later with the paste command to duplicate the region.",
+      "params": [],
+      "tags": ["requires-selection", "affects-clipboard", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "cut",
       "category": "clipboard",
-      "description": "Like copy, but also clears the source region to Empty. Useful for relocating a structure in one step.",
-      "params": []
+      "description": "Like copy, but ALSO clears the source region to Empty. Useful for relocating a structure in one step: cut → move player → paste. Reversible via undo.",
+      "params": [],
+      "tags": ["requires-selection", "writes-blocks", "affects-clipboard", "reversible-via-undo", "destructive", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "paste",
       "category": "clipboard",
       "description": "Paste the clipboard contents into the world. Without args, anchors at the player's current pos1 (or current standing position depending on Hytale's mode). Reversible via undo.",
-      "params": []
+      "params": [],
+      "tags": ["writes-blocks", "affects-clipboard", "reversible-via-undo", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "move",
       "category": "transform",
-      "description": "Translate the contents of the current pos1..pos2 selection by (dx, dy, dz) blocks. The source cells become Empty; the destination cells get the moved contents. The 'move this whole house 2 east' tool.",
+      "description": "Translate the contents of the current pos1..pos2 selection by (dx, dy, dz) blocks. The source cells become Empty; destination cells receive the moved contents. The 'shift this whole house 2 east' tool. Reversible via undo.",
       "params": [
         {"name": "dx", "type": "integer", "required": true, "desc": "Translation along +X"},
         {"name": "dy", "type": "integer", "required": true, "desc": "Translation along +Y"},
         {"name": "dz", "type": "integer", "required": true, "desc": "Translation along +Z"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"dx": 2, "dy": 0, "dz": 0},
+        {"dx": 0, "dy": 4, "dz": 0}
       ]
     },
     {
       "name": "flip",
       "category": "transform",
-      "description": "Mirror the contents of the current pos1..pos2 selection along an axis (x, y, or z). Useful for symmetry — flip a built house to its mirror image.",
+      "description": "Mirror the contents of the current pos1..pos2 selection along an axis (x, y, or z). Useful for symmetry — flip a built house to its mirror image. Reversible via undo.",
       "params": [
         {"name": "axis", "type": "string", "required": true, "desc": "Axis to mirror across: 'x', 'y', or 'z'"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"axis": "x"},
+        {"axis": "z"}
       ]
     },
     {
       "name": "rotate",
       "category": "transform",
-      "description": "Rotate the contents of the current pos1..pos2 selection by 90 / 180 / 270 degrees around the vertical (Y) axis. Useful for re-orienting a structure to face a different direction.",
+      "description": "Rotate the contents of the current pos1..pos2 selection by 90 / 180 / 270 degrees around the vertical (Y) axis. Useful for re-orienting a structure to face a different direction. Reversible via undo.",
       "params": [
         {"name": "degrees", "type": "integer", "required": true, "desc": "Rotation angle: 90, 180, or 270"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"degrees": 90},
+        {"degrees": 180}
       ]
     },
     {
       "name": "undo",
       "category": "history",
-      "description": "Undo the most recent BuilderTools edit (LIFO). Covers fillblocks, clearblocks, replace, copy/cut/paste, move, flip, rotate, hollow, stack — every command in this catalog that writes to the world. Survives across restarts (engine-managed stack).",
-      "params": []
+      "description": "Undo the most recent BuilderTools edit (LIFO). Covers fillblocks / clearblocks / replace / copy / cut / paste / move / flip / rotate / hollow / stack / wall — every write command in this catalog. The engine's stack survives server restarts. Prefer /osu (Overseer slash command) when iterating mid-session — same effect, no LLM round-trip.",
+      "params": [],
+      "tags": ["history-op", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "redo",
       "category": "history",
-      "description": "Re-apply the most recently undone BuilderTools edit. Pair with undo for 'oops, no, actually keep that' flows.",
-      "params": []
+      "description": "Re-apply the most recently undone BuilderTools edit. Pair with undo for 'wait, actually keep that' flows.",
+      "params": [],
+      "tags": ["history-op", "no-args"],
+      "examples": [{}]
     },
     {
       "name": "wall",
       "category": "shape",
-      "description": "Build a wall along the perimeter of the current pos1..pos2 selection out of the given block id. Sets the outer ring of cells to the block while leaving the interior alone.",
+      "description": "Build a wall along the PERIMETER of the current pos1..pos2 selection out of the given block id. Sets the outer ring of cells to the block and leaves the interior alone. Useful for room walls / fences / boundaries. Reversible via undo.",
       "params": [
         {"name": "block", "type": "string", "required": true, "desc": "Block id for the wall"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"block": "Rock_Stone"},
+        {"block": "Wood_Trunk_Oak"}
       ]
     },
     {
       "name": "stack",
       "category": "shape",
-      "description": "Stack N copies of the current pos1..pos2 selection along a direction. Useful for repeating a column / pillar / wall section. Direction is the axis (+x/-x/+y/-y/+z/-z).",
+      "description": "Stack N copies of the current pos1..pos2 selection along a direction. Useful for repeating a column / pillar / wall section. Direction is the axis with sign. Reversible via undo.",
       "params": [
         {"name": "count", "type": "integer", "required": true, "desc": "Number of stacked copies (1-32)"},
         {"name": "direction", "type": "string", "required": true, "desc": "Stack direction: '+x', '-x', '+y', '-y', '+z', '-z'"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"count": 4, "direction": "+y"},
+        {"count": 3, "direction": "+x"}
       ]
     }
   ]

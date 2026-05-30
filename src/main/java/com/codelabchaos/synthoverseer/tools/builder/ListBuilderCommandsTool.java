@@ -34,6 +34,11 @@ public final class ListBuilderCommandsTool implements Tool {
                     + "\"properties\":{"
                     + "\"category\":{\"type\":\"string\",\"description\":\"Optional filter: "
                     + "selection, write, clipboard, transform, history, or shape.\"},"
+                    + "\"tag\":{\"type\":\"string\",\"description\":\"Optional capability "
+                    + "filter. Common: requires-selection (needs pos1+pos2 first), "
+                    + "writes-blocks (modifies world), reversible-via-undo (/undo reverts), "
+                    + "destructive (overwrites significant state), affects-clipboard, "
+                    + "selection-op, history-op, no-args.\"},"
                     + "\"substring\":{\"type\":\"string\",\"description\":\"Optional "
                     + "case-insensitive substring match against name or description.\"}},"
                     + "\"required\":[]}";
@@ -53,9 +58,14 @@ public final class ListBuilderCommandsTool implements Tool {
     public String execute(@Nonnull ToolCallContext context, @Nonnull Map<String, Object> args) {
         String category = args.get("category") instanceof String c ? c : null;
         String substring = args.get("substring") instanceof String s ? s : null;
+        String tag = args.get("tag") instanceof String t ? t : null;
         List<Command> hits = catalog.filter(category, substring);
+        if (tag != null && !tag.isBlank()) {
+            String tagLower = tag.trim().toLowerCase();
+            hits.removeIf(c -> !c.tags().stream().anyMatch(x -> x.equalsIgnoreCase(tagLower)));
+        }
 
-        StringBuilder b = new StringBuilder(512);
+        StringBuilder b = new StringBuilder(1024);
         b.append("{\"ok\":true,\"total\":").append(catalog.size()).append(",\"matched\":")
                 .append(hits.size()).append(",\"commands\":[");
         boolean firstCmd = true;
@@ -65,7 +75,14 @@ public final class ListBuilderCommandsTool implements Tool {
             b.append("{\"name\":\"").append(escape(c.name()))
                     .append("\",\"category\":\"").append(escape(c.category()))
                     .append("\",\"description\":\"").append(escape(c.description()))
-                    .append("\",\"params\":[");
+                    .append("\",\"tags\":[");
+            boolean firstTag = true;
+            for (String t : c.tags()) {
+                if (!firstTag) b.append(',');
+                firstTag = false;
+                b.append('"').append(escape(t)).append('"');
+            }
+            b.append("],\"params\":[");
             boolean firstParam = true;
             for (Param p : c.params()) {
                 if (!firstParam) b.append(',');
@@ -74,6 +91,13 @@ public final class ListBuilderCommandsTool implements Tool {
                         .append("\",\"type\":\"").append(escape(p.type()))
                         .append("\",\"required\":").append(p.required())
                         .append(",\"desc\":\"").append(escape(p.description())).append("\"}");
+            }
+            b.append("],\"examples\":[");
+            boolean firstEx = true;
+            for (String ex : c.exampleArgsJson()) {
+                if (!firstEx) b.append(',');
+                firstEx = false;
+                b.append(ex); // already JSON-encoded
             }
             b.append("]}");
         }

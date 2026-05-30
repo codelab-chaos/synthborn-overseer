@@ -112,725 +112,74 @@ One table owns both capability status and story traceability. Add rows when `cap
 
 ---
 
-## Milestone 0: Plugin Foundation
+## Milestone 0: Plugin Foundation — **Closed**
 
-Goal: A compiling, deployable plugin scaffold that loads cleanly into the test save and is ready to accept feature work.
+Goal: compiling/deployable scaffold loading cleanly into the test save.
 
-Milestone exit criteria:
+- **0.1 Plugin Skeleton** — Closed. Manifest + `build.gradle.kts` + `SynthOverseerPlugin` setup/start/shutdown. Boot log: `Enabled plugin com.codelabchaos:SynthOverseer`.
+- **0.2 OverseerConfig** — Closed. Immutable record (`baseUrl`/`apiKey`/`model`/`timeoutMs`/`contextOverrides`) with sys-prop → env → default precedence. 9 tests.
+- **0.3 LlmClient + StubLlmClient** — Closed. Interface, validated record DTOs, stub for keyless dev. 7 tests.
+- **0.4 Threading Scaffold** — Folded into 1.1.
+- **0.5 JSON config file** — Closed. `<save>/mods/synthoverseer/overseer-config.json` (opt-in). Per-save `dev-server.json` for cross-tool config. **Known limitation:** numeric `timeout-ms` in JSON unread (string-only); use quoted string or env var.
 
-- `gradlew build` produces a jar; `gradlew deploy` drops it into the configured save.
-- Server boots without errors and logs `Enabled plugin com.codelabchaos:SynthOverseer`.
-- Config is loadable from system properties, env vars, and a JSON file.
-- A stub LLM client returns a recognizable placeholder so plumbing is testable without keys.
-- A daemon-thread executor exists for off-world-thread work.
-
-### Story 0.1: Plugin Skeleton
-
-Status: Closed
-
-As the SynthOverseer plugin, I need a build/manifest/main-class skeleton that compiles and loads against the running Hytale server.
-
-Acceptance:
-
-- `manifest.json` declares `com.codelabchaos:SynthOverseer` with the `ServerVersion` range matching the running server (`>=0.5.0 <0.6.0`).
-- `build.gradle.kts` mirrors SynthRCON: fat-jar task + `deploy` task that copies into `<save>/mods/`.
-- `SynthOverseerPlugin extends JavaPlugin` with `setup/start/shutdown` no-op hooks (just `getLogger()` entries for now).
-- Root `settings.gradle.kts` includes the project.
-
-Delivered:
-
-- `mods/SynthOverseer/{build.gradle.kts, settings.gradle.kts, manifest.json}` plus gradle wrapper copied from SynthRCON.
-- `SynthOverseerPlugin` class with `setup/start/shutdown` hooks logging at `INFO`.
-- Live-verified: boot log shows `Enabled plugin com.codelabchaos:SynthOverseer`, no version-mismatch warnings.
-
-### Story 0.2: OverseerConfig
-
-Status: Closed
-
-As the plugin, I need an immutable runtime configuration that resolves values in a documented precedence order so tests can stub each layer.
-
-Acceptance:
-
-- `OverseerConfig` is a record-like immutable value object with `baseUrl`, `apiKey`, `model`, `timeoutMs`, plus a `contextOverrides` map.
-- Resolution order: system property → env var → default. (`<save>/mods/.../overseer-config.json` layered in by Story 0.5.)
-- `PropertyReader` interface + `SystemPropertyReader` + `MapPropertyReader` for test stubbing.
-- Unit-test coverage for: precedence, blank-handling, stub-mode detection, timeout parsing, context-override parsing, immutability.
-
-Delivered:
-
-- All of the above. 9 JUnit tests pass.
-
-### Story 0.3: LlmClient Interface + StubLlmClient
-
-Status: Closed
-
-As the plugin, I need a substitutable LLM client interface so the wiring is testable without network or an API key.
-
-Acceptance:
-
-- `LlmClient.chat(ChatRequest) -> ChatResponse` interface.
-- `ChatRequest`, `ChatResponse`, `ChatMessage` are records with compact-constructor validation (matches SynthUnits record style).
-- `LlmClientException` runtime exception for transport/protocol errors.
-- `StubLlmClient` returns a deterministic advisory message naming `OVERSEER_LLM_BASE_URL` and `OVERSEER_LLM_MODEL` so operators see what to set.
-- `SynthOverseerPlugin.setup()` loads config and instantiates the stub when in stub mode.
-
-Delivered:
-
-- `llm/{LlmClient, StubLlmClient, ChatRequest, ChatMessage, ChatResponse, LlmClientException}.java` shipped. 7 JUnit tests pass.
-
-### Story 0.4: Threading Scaffold
-
-Status: Closed (folded into 1.1)
-
-As the plugin, I need a daemon executor named `Overseer-LLM` so LLM calls run off the world thread.
-
-Notes:
-
-- Folded into 1.1 — the executor only earns its keep once there is a real HTTP call to put on it.
-
-### Story 0.5: JSON Config File Alongside Jar
-
-Status: Closed
-
-As an operator, I want to deploy configuration as a JSON file the plugin reads at startup, so I don't have to set environment variables on a hosted server.
-
-Acceptance:
-
-- `<save>/mods/synthoverseer/overseer-config.json` (opt-in). Plugin reads it on `setup()`.
-- Schema mirrors property names with `overseer.` prefix stripped: `llm.{base-url,model,api-key,timeout-ms}`, `context.<name>.enabled`.
-- Resolution order: system property → env var → file → default.
-- Deploy task drops `overseer-config.example.json` alongside the jar; never overwrites the real config.
-- Malformed file produces a warning, not a crash.
-- 11 unit tests cover file parsing, missing-file fallback, malformed JSON fallback, source precedence.
-
-Delivered:
-
-- `config/{ConfigFileSource, JsonConfigFileSource}.java` + `overseer-config.example.json` in repo + gradle deploy task ships both example and real file.
-- Per-save `<save>/dev-server.json` introduced for cross-tool config (`tools/server/start-server.js`, `stop-server.js`, `tools/rcon/synth-rcon.js`).
-
-Known limitation: numeric `timeout-ms` in JSON isn't read yet (`getString` route only); use a quoted string or env var until tracked fix lands.
+<!-- legacy removed -->
 
 ---
 
-## Milestone 1: v0 /os In-Game
+## Milestone 1: v0 /os In-Game — **Closed (1.4, 1.6 open)**
 
-Goal: A player connected via Direct Connect can type `/os <prompt>` in chat and receive an LLM reply, against either a real configured endpoint or the stub.
+Goal: `/os <prompt>` returns LLM reply in chat against real endpoint or stub.
 
-Milestone exit criteria:
+- **1.1 OpenAiClient + Executor** — Closed. JDK `HttpClient`, no-deps JSON, real-vs-stub auto-select, daemon `Overseer-LLM` executor. 8 unit + 1 integration test. Live OpenRouter verified.
+- **1.2 PromptBuilder v0** — Partial. Static system prompt inline in `OsCommand`. Reopened as Story 2.1.
+- **1.3 `/os <prompt>`** — Closed. `OsCommand extends AbstractWorldCommand`, world-thread→executor→world.execute reply path. Live-verified.
+- **1.4 Startup Health Check** — **Open**. Cosmetic; not blocking M4.
+- **1.5 `/os status`** — Closed. Short-circuits LLM call, shows mode/url/model/key/timeout/overrides.
+- **1.6 README Config Surface** — **Open**. Docs polish.
 
-- `/os <prompt>` registered as a player command, returns LLM reply in chat.
-- `/os status` returns current configuration without making an LLM call.
-- World thread never blocks on the HTTP call.
-- Real `OpenAiClient` and stub interchange cleanly based on configuration.
-- End-to-end verified against OpenRouter in chat.
-
-### Story 1.1: OpenAiClient HTTP + Executor
-
-Status: Closed
-
-As the plugin, I need a real OpenAI-compatible HTTP client and a daemon executor to run it on, so LLM calls work without freezing the world thread.
-
-Acceptance:
-
-- `OpenAiClient` implements `LlmClient` using Java built-in `java.net.http.HttpClient`. No external deps.
-- Tiny no-deps JSON parser/encoder for request/response.
-- `OpenAiClient.fromConfig(config) -> Optional<LlmClient>` factory; `Optional.empty()` if in stub mode.
-- Plugin chooses real-vs-stub via `OpenAiClient.fromConfig(config).orElseGet(StubLlmClient::new)`.
-- Single-threaded daemon `ScheduledExecutorService` named `Overseer-LLM` created in `setup()`, shut down in `shutdown()`.
-- Unit tests via in-process `HttpServer.create(...)` (no network).
-- Opt-in integration test gated by `-Poverseer.it=true`, reads `OVERSEER_LLM_*` env vars, actually hits the configured endpoint.
-
-Delivered:
-
-- 8 unit tests (in-process HTTP) + 1 integration test (live OpenRouter, opt-in).
-- Live round-trip verified.
-
-### Story 1.2: PromptBuilder + Baseline Context
-
-Status: Partial (closed for v0; reopened as Story 2.1 with proper interface)
-
-As the plugin, I need a static system prompt prepended to the user's prompt so the LLM behaves like an overseer.
-
-Acceptance for v0 (this story):
-
-- Static system prompt baked into `OsCommand.SYSTEM_PROMPT` describing the LLM's role.
-- No context-provider interface yet — that's deferred until a second provider exists.
-
-Delivered:
-
-- Inline static system prompt. Sufficient for chat-only v0. Story 2.1 extracts the interface properly.
-
-### Story 1.3: `/os <prompt>` Command
-
-Status: Closed
-
-As a player, I want to type `/os <prompt>` in chat and get an LLM-generated reply.
-
-Acceptance:
-
-- `OsCommand extends AbstractWorldCommand`, name `"os"`, allows extra args.
-- World-thread step: captures `CommandContext`, sends "[overseer] thinking…" immediately, submits LLM call to executor.
-- Executor step: builds prompt via `ChatRequest.singleTurn(model, SYSTEM_PROMPT, userPrompt)`, calls `llmClient.chat(...)`, hops back to world thread via `world.execute(...)`.
-- Stub replies prefixed `[overseer stub]` and gray; real replies `[overseer]` and cyan.
-- Errors prefixed `[overseer error]` and red.
-- Acceptance: a player types `/os <anything>` and gets a reply in chat within `timeout-ms`.
-
-Delivered:
-
-- `commands/OsCommand.java`. Live-verified in-game against OpenRouter with deepseek/deepseek-v4-flash.
-
-### Story 1.4: Startup Health Check
-
-Status: Open
-
-As an operator, I want to see in the boot log whether the configured LLM endpoint is reachable, so I don't first discover it's broken when a player tries `/os`.
-
-Acceptance:
-
-- In `start()` (after `setup()` so config is loaded), if not in stub mode, perform a lightweight call against the configured endpoint (probably `GET ${base-url}/models` or a small chat completion).
-- Log INFO `Overseer health check OK (model=…)` on 2xx.
-- Log WARN with the status code and a one-line hint on failure (`401 — check OVERSEER_LLM_API_KEY`, `connection refused — is LM Studio running?`).
-- Do not fail plugin start on health-check failure (cosmetic only).
-
-Implementation notes:
-
-- Call from the `Overseer-LLM` executor so a slow endpoint doesn't delay `start()` returning.
-- Track the last result and surface it through `/os status`.
-
-### Story 1.5: `/os status`
-
-Status: Closed
-
-As an operator, I want a subcommand that shows current configuration in chat without making an LLM call.
-
-Acceptance:
-
-- `/os status` short-circuits before any LLM call.
-- Reply lists: mode (stub|live), base-url, model, api-key (set|<unset>), timeout, context overrides.
-- Acceptance: a player runs `/os status` and sees the current state. Live-verified via RCON.
-
-Delivered:
-
-- Inline subcommand in `OsCommand.sendStatus(...)`.
-
-### Story 1.6: README Config Surface
-
-Status: Open
-
-As a fresh developer, I want a README that explains how to configure the plugin against LM Studio and OpenRouter so I can be running in under 5 minutes.
-
-Acceptance:
-
-- `mods/SynthOverseer/README.md` covers: file location, schema, env-var equivalents, example LM Studio config, example OpenRouter config, how to verify with `/os status`.
-- Cross-links to `tools/server/README.md` for the server-startup side.
+<!-- legacy removed -->
 
 ---
 
-## Milestone 2: Context-Aware /os
+## Milestone 2: Context-Aware /os — **Mostly Closed**
 
-Goal: The LLM has basic, situational awareness of the player by default (one prompt-attached provider), and can request additional information or take small, allowlisted world actions via tool calls for everything dynamic.
+Goal: player-aware default context + tool-call dynamic data. Detailed status in the Work Queue table at top; one-liners below.
 
-Design intuition (V1):
+- **2.0 Hytale UI Capabilities Spike** — Open. Outcome shipped via 2.X drawer. See `overseer-discoveries.md` + `customui-learnings.md`.
+- **2.1 ContextProvider Interface + Registry** — Closed. `ContextProvider`/`ContextRegistry`/`ContextSegment`/`PromptTemplate`/`PromptBuilder`. Templates at `resources/synthoverseer/prompts/`.
+- **2.2 PlayerInfoProvider** — Partial. Identity/world/position via JSON template. Inventory expansion (hotbar/armor/utility/tools/storage/backpack) shipped. **Open follow-ups:** field-filter, `{yaw}` placeholder.
+- **2.3 HytaleLoreProvider** — Closed. Always-on Hytale primer (~5K chars), `resources/synthoverseer/lore/hytale-primer.md`.
+- **2.4 WorldStateProvider** — Deferred while M4 ships.
+- **2.5 JourneyLogProvider** — Deferred.
+- **2.6 ToolRegistry + Tool-Call Schema** — Closed. `PromptPipeline` runs bounded MAX=5 tool-call loop. Default-deny via `overseer.tool.<name>.enabled`. 6 tests.
+- **2.7 `query_surroundings` → sonar** — Closed (resolved via Spike 3.11). BFS air-flood scanner; see `SurroundingsTool.scanOnWorldThread` + `SonarResults`.
+- **2.8 `place-block` → `place_blocks`** — Closed. Shape-based primitive, OP-gated, distance-clamped.
+- **2.X `/os ui` drawer** — In Progress. `OverseerPromptPage`, docked-right drawer, click-outside dismiss.
+- **2.X.1 / 2.X.2 HyUI drawer-tab + Ability2 keybind** — Open. **Earlier "not possible" was wrong** — `PacketWatcher` on packet id 290 works.
+- **2.X.3 HyUI dep vs in-house wrapper** — Open spike. Likely HyUI for v0.
+- **2.Y LLM pipeline decoupling + docs** — Closed. Single-call `PromptPipeline.send(...)` API.
+- **2.10–2.15 Lookup tools** — Open backlog; partially superseded by B-1 crafting + B-2 locate tools (see Builtins Unlocked below).
+- **2.16 LoreBitProvider** — Open. Probabilistic flavor (1-in-5 calls).
+- **2.17 ModdingKbProvider** — Open. Gated `docs/llm-hytale-modding-kb.md` segment.
+- **2.18 HTTP test endpoint** — Open. Port 25578, no-skew player-context verification path.
 
-- **Player info** is the only thing baked into every prompt. Identity + location + a compact inventory summary, behind a single configurable field filter so we can dial it in without proliferating providers.
-- **Everything else** — time of day, nearby entities, biome, weather, etc. — goes through tool calls. The LLM asks when it needs the data; we don't bloat every prompt's input.
-
-Milestone exit criteria:
-
-- A player can ask `"where am I?"` and `"what's in my inventory?"` and get correct, ungeneric answers without the LLM having to ask.
-- A `ContextProvider` interface exists; the prompt builder walks a registry.
-- A single `PlayerInfoProvider` ships, with a field filter (`identity` / `location` / `inventory`) and a `defaultEnabled=true` posture.
-- `LlmClient` supports OpenAI tool-call schema (request + response round-trip).
-- A `ToolRegistry` exists; the default allowlist is empty; tools are registered explicitly.
-- Two tools shipped: `query-surroundings` (read-only) and `place-block` (write, OP-gated).
-- A player can ask `"what's around me?"` and `"place a torch in front of me"` and the LLM executes the right tool.
-
-### Story 2.0: Hytale UI Capabilities Spike
-
-Status: Open
-
-Question: What UI primitives does the Hytale SDK expose for a richer `/os` experience than chat — can we render item icons, block icons, modal prompts, multi-line styled output, click-to-confirm dialogs, input fields, or scrollable lists? And what's the cheapest path from where we are today to a "prompt UI" that feels like a real GM tool?
-
-Why this matters now: every story 2.1–2.8 assumes the LLM reply is chat text. A UI surface could change all of them — context providers might render structured data instead of text, tool-call confirmations could be modal dialogs instead of chat preambles, `/os` could be opened by a key or a menu instead of typed. The spike output is a clear decision before we commit to the chat-only shape.
-
-Acceptance:
-
-- Inventory the SDK's UI surface. Sources to read:
-  - `docs/sdk-reference/llms.txt` — grep for `gui`, `ui`, `hud`, `dialog`, `widget`, `prompt`.
-  - `_references/hytale-api-handbooks/hytale-docs/src/content/docs/gui/` — official builder docs.
-  - `_references/hytale-api-handbooks/hytale-modding-handbook/docs/ui-api.md`, `ui-styling.md`.
-  - `_references/sample-mods/HyCitizens/.../ui/CitizensUI.java` — working example of a server-driven UI.
-  - `_references/hytale-mod-quickref/02-server-plugins.md` — mentions of `HyUI` bundled jar.
-  - Hytale's protocol-side updates we've already noted (`NameplateUpdate`, `CombatTextUpdate`, custom-HUD entries) for what the client can render server-side.
-- Build a one-page summary in `overseer-discoveries.md` under a new heading "Hytale UI surface (what's possible 2026-05)":
-  - For each capability, name: API class, what it shows, server- or client-driven, and the gotcha (font size limits, asset bundling, etc.).
-  - Specifically answer: can we display **item icons** and **block icons** inline? (Hytale ships these for the inventory UI; the question is whether a plugin can reuse them.)
-  - Specifically answer: can we display a **modal dialog with input field** the server triggers and reads back, or only one-way HUD updates?
-  - Specifically answer: do plugin UIs need the player's client to have a companion mod, or is the server able to push a UI definition the stock client renders?
-- Optional but encouraged: a small smoke jar that renders one icon-bearing modal on `/os ui-spike`, to verify the path end-to-end before we commit. Allowed to fail and be documented as "needs companion-client" if that's the truth.
-- Recommendation in the write-up, picking one of three:
-  - **(a) Stay chat-only** — UI primitives are too thin / cost / risk too high right now. Continue 2.1–2.8 as-is.
-  - **(b) Augment chat with UI side-effects** — `/os` still types in chat, but tool calls can pop modal confirmations or show item-icon menus. Most stories carry through; 2.6 (tool registry) absorbs a UI hook.
-  - **(c) Rebuild `/os` as a UI prompt** — open a dialog via key/menu, type prompt there, render the LLM response with icons/structure. Larger UX shift; 2.1–2.8 are reshaped before code lands.
-- The chosen direction lands as an updated `## Current Focus` paragraph in this sprint board.
-
-Implementation notes:
-
-- The smoke jar (if built) can be a throwaway under `mods/SynthOverseer/spike/` that we delete after the writeup. Don't pollute the main plugin.
-- HyCitizens' UI work is the most useful prior art in our refs — read first.
-- Time-box: this is research. If the smoke jar starts swallowing days, write up what we learned and pick the cheapest path forward.
-
-Done when:
-
-- `overseer-discoveries.md` has the "Hytale UI surface" section.
-- This sprint board's `## Current Focus` reflects the decision.
-- Stories 2.1–2.8 are either confirmed unchanged, edited to match the new direction, or replaced with UI-tier equivalents.
-
-### Story 2.1: ContextProvider Interface + Registry
-
-Status: Open
-
-As the plugin, I need a small, testable abstraction over "things to attach to the LLM prompt" so adding the next provider is a one-class change.
-
-Acceptance:
-
-- `ContextProvider` interface with:
-  - `String name()` — stable lower-kebab-case id, e.g. `"player-location"`.
-  - `boolean defaultEnabled()` — provider's opinion on whether to ship enabled.
-  - `boolean enabled(OverseerConfig config)` — final answer; honors `overseer.context.<name>.enabled` override.
-  - `ContextSegment gather(PlayerRef player, World world)` — returns the formatted block, or `null` if no signal (e.g. inventory provider with empty inventory).
-- `ContextSegment` is a record: `{ String providerName, String content, int approxTokens }`. `approxTokens` is a heuristic (chars / 4) so the prompt builder can budget later.
-- `ContextRegistry` holds providers in a deterministic order, exposes `gatherAll(player, world) -> List<ContextSegment>` honoring the enabled flag.
-- `PromptBuilder` walks the registry and formats segments as labelled blocks:
-  ```
-  [player-location] world="default", x=12.4, y=64, z=-87.2, facing=N
-  [world-time] day=3, time-of-day=18:42, phase=evening
-  ```
-- `OsCommand` builds the prompt via the builder, not via the inline static prompt.
-- Unit tests: `PromptBuilder` formats segments correctly; registry skips disabled providers; registry calls providers in declared order; absent-segment is dropped not formatted as empty.
-
-Implementation notes:
-
-- No real providers yet — this story is structural. Use a fake `TestContextProvider` in unit tests.
-- The static system prompt currently in `OsCommand` becomes a separate "prelude" string passed alongside the context segments to the builder.
-
-### Story 2.2: PlayerInfoProvider (with Field Filter)
-
-Status: Open
-
-As the LLM, I need a single block of basic player context in every prompt — who they are, where they are, what they're carrying — so the common questions answer correctly with zero tool-call round trips.
-
-Acceptance:
-
-- One `ContextProvider` named `player-info`, default-on.
-- Emits a single `[player-info]` segment built from up to three sub-fields:
-  - **identity**: `name="Gigantomancer", uuid=1b4d1f6d-...`
-  - **location**: `world="default", x=12.4, y=64, z=-87.2, facing=N`
-  - **inventory**: compact summary — `held=<id>, hotbar=[Nx <id>, ...], backpack=N/M slots`. Truncates over 8 distinct items with a `… and N more` tail. Skipped entirely when the inventory is empty.
-- Field filter via config — `overseer.context.player-info.fields` (comma-separated list). Default: all three (`identity,location,inventory`). Honored by both system properties and `overseer-config.json`.
-- Output format example with all fields enabled:
-  ```
-  [player-info]
-    name="Gigantomancer", uuid=1b4d1f6d-378b-40d8-bacb-349d35a4ee35
-    world="default", x=12.4, y=64, z=-87.2, facing=N
-    held=Tool_Hatchet_Crude, hotbar=[2× Plant_Petals_Blue, 1× Ingredient_Stick], backpack=18/24 slots
-  ```
-- If only a subset of fields is enabled, the unused lines are dropped (no empty lines).
-- If every field is disabled, the provider returns `null` (segment skipped).
-- Lives at `context/providers/PlayerInfoProvider.java`.
-- Unit tests:
-  - Each field renders correctly in isolation.
-  - The filter excludes unwanted fields.
-  - Rotation-to-facing conversion at cardinal + intercardinal angles.
-  - Inventory truncation at the threshold.
-  - Empty-inventory drops the line.
-  - All-fields-disabled returns `null`.
-- Live-verify: connect to overseer-test, run `/os where am I and what am I holding?`, confirm response references real player state.
-
-Implementation notes:
-
-- The inventory side can use `SynthInventoryContainers` / `SynthItemContainers` helpers if we can pull them in without depending on the whole SynthUnits jar. Otherwise duplicate the small read-only helpers here.
-- Field filter parsing is shared with `OverseerConfig` — add a helper `OverseerConfig.contextFieldFilter(providerName)` so future bundled providers can use the same pattern.
-
-### Story 2.6: ToolRegistry + Tool-Call Schema
-
-Status: Open
-
-As the LLM, I need to be able to request a tool call mid-response (OpenAI tool-calling format) so I can fetch information on demand or perform a small action, instead of having every possible context baked into the system prompt.
-
-Acceptance:
-
-- `Tool` interface:
-  - `String name()` — stable id like `"query-surroundings"`.
-  - `String description()` — human-readable, included in the LLM-facing tool list.
-  - `JsonObject parameterSchema()` — JSON schema for tool input.
-  - `ToolResult invoke(ToolContext ctx, JsonObject args)` — executes; returns text to feed back to the LLM.
-- `ToolRegistry` holds registered tools; default allowlist is empty.
-- `LlmClient.chat(ChatRequest)` extended to:
-  - Include `tools: [...]` in the request when the registry is non-empty.
-  - Parse `choices[0].message.tool_calls[]` from the response.
-  - Return a `ChatResponse` that carries either content or `toolCalls` (mutually compatible).
-- New `OsCommandFlow` orchestrates the round-trip: prompt → response → if tool calls, execute each → feed tool results back as `tool` messages → ask LLM again → return final assistant message.
-- Configurable max-tool-iterations to prevent loops (default: 4).
-- No tools registered in this story. A test-only `EchoTool` registered in unit tests verifies the round-trip.
-
-Implementation notes:
-
-- Hytale's chat-message API doesn't support showing the player tool calls in flight, but the chat handler can interject `[overseer using tool: query-surroundings]` updates for visibility.
-- Tool execution runs on the `Overseer-LLM` executor, not the world thread. Tools that touch world state hop to the world thread internally via `world.execute(...)`.
-
-### Story 2.7: Tool — `query_surroundings` (voxel sphere with compression)
-
-Status: In progress (2026-05-27).
-
-As the LLM, I need a read-only tool that returns a compressed voxel snapshot in a small sphere around the player, so I can answer "what's nearby?" with concrete block grounding without blowing the prompt token budget.
-
-Acceptance:
-
-- Tool name `query_surroundings`.
-- Parameters: `{ radius: int 1..8, default 4 }`. Sphere centred on the player's current world position.
-- Output JSON shape (compressed for LLM):
-  - `center: [x, y, z]` — player world coords (rounded to int) at call time.
-  - `radius` — echo.
-  - `histogram: { "<BlockName>": count, ... }` — every distinct block type in the sphere with a count. Names go through `LabelResolver` style readability (raw block id falls back to `"block_<id>"` if no name resolved).
-  - `notable: [ { id, count, near }, ... ]` — top non-air blocks with rough compass-octant + relative-y direction (`"N 3-5"`, `"below -2 to -4"`).
-  - `y_profile` — short string per y-layer dominant block: `"+2: Air | +1: Air | 0: Air[player] | -1: Grass | -2: Dirt+Stone | -3: Stone+Ore_Copper"`.
-- Read-only, default-deny via `overseer.tool.query_surroundings.enabled=true`.
-- Bounded radius (config `overseer.tool.query_surroundings.max_radius`, default 6, hard cap 8 in code).
-- Chunks not loaded → return partial result + `unloaded_chunks: N` flag (don't force-load).
-- Player position captured on world thread; chunk reads on world thread (fast, in-memory hashmaps).
-- LLM-driven smoke: `/os what's around me?` → LLM calls `query_surroundings` → reply references concrete block types from the histogram.
-
-Out of scope for v0 (push to follow-ups):
-
-- Time of day, weather, biome — separate context providers or tools.
-- Nearby entity list — separate `query_entities` tool (different ECS query path).
-- Block-under-foot / block-in-front — derivable from histogram for now; tighten in v1 if the LLM struggles.
-
-Implementation notes:
-
-- World coord → chunk key: `com.hypixel.hytale.math.util.ChunkUtil.indexChunkFromBlock(x, z)`.
-- Chunk lookup: `world.getChunkIfLoaded(chunkKey)` (returns `null` if unloaded — count + skip).
-- Local coords inside chunk: `lx = x & 31`, `ly = y`, `lz = z & 31` (Hytale chunks are 32×32 in x/z, full height in y).
-- Block read: `chunk.getBlock(lx, ly, lz)` returns `int blockId`.
-- Int → name resolution: lazy. Populate `BlockNameRegistry` from `BlockType.getAssetStore()` (or `getAssetMap()`) at first call; fall back to `"block_<id>"` if iteration fails — the histogram is still useful with raw ids.
-- Compass octants from `dx, dz` of voxel relative to center; relative-y bucket from `dy`.
-- World-thread cost: r=4 ≈ 268 voxels, all O(1) reads, total < 5ms — safe inline. r=8 ≈ 2145 voxels, ~30-50ms — still under one tick budget.
-
-### Story 2.8: Tool — `place-block`
-
-Status: Open
-
-As the LLM, I need to be able to place a block in the world so I can fulfill requests like "put a torch here".
-
-Acceptance:
-
-- Tool name `place-block`.
-- Parameters: `{ x: int, y: int, z: int, blockId: string }`.
-- Requires the player who issued `/os` to be OP (read from `permissions.json` via `PlayerRef.hasPermission(...)`).
-- Validates `blockId` against `BlockTypeModule` (only known block ids accepted).
-- Validates the target position is within a configurable distance of the player (default 32 blocks) to prevent random-coord placements.
-- Executes on the world thread via `world.execute(() -> blockModule.setBlock(...))`.
-- Returns `{ ok: true, placedAt: [x,y,z], blockId: "..." }` on success; `{ ok: false, reason: "..." }` on failure.
-- Acceptance: `/os place a torch in front of me` → LLM resolves "in front" using context (player facing) → calls `place-block` → torch appears.
-
-Implementation notes:
-
-- "In front of me" requires the LLM to combine `query-surroundings` (or auto-attached `player-location`) with arithmetic. This is the simplest end-to-end demo of tool composition.
-- A wrong tool call shouldn't crash — invalid blockId should return a structured error the LLM can recover from.
-- Future safety hooks: dry-run preview, undo log, rate-limit per player. Out of scope for v0 of this tool but design the response to leave room.
+<!-- legacy removed -->
 
 ---
 
-## Milestone 3: GM-Tier Features (placeholder)
+## Milestone 3: GM-Tier Features + Spikes — **Closed (spikes resolved)**
 
-Not actively planned; placeholder for the "ultimate game master" brainstorm direction. Stories will be carved out as scope concretizes.
+- **3.1 Conversation Memory** — Open backlog.
+- **3.2 Per-Player Memory File** — Closed via memory subsystem (`remember`/`recall`/`list_memories`/`update_memory`/`forget` tools, MD with YAML frontmatter under `<save>/mods/synthoverseer/memories/<uuid>/`).
 
-- 3.1 Conversation Memory (per player UUID, short history)
-- 3.2 Per-Player Memory File (long-term, persisted across restarts)
-- 3.3 Ambient Watchers (tick-driven, no player sender)
-- 3.4 Privacy: `overseer.transport.allow-remote=false`
-- 3.5 Per-player Rate Limiting
-- 3.6 Streaming Responses
-- 3.7 Tool: warp-to-player
-- 3.8 Tool: give-item (admin-gated)
-- 3.9 Tool: spawn-prefab — see Spike below for the API audit and recommended first slice.
-- 3.10 Item icons / tooltips in chat — see Spike below; chat is text-only by SDK contract, but there may be HUD-overlay workarounds.
+### Spikes (all resolved or carved into M4 stories)
 
-### Spike 3.9: Prefab Capabilities (research, 2026-05-27)
+- **Spike 3.9: Prefab Capabilities** — Resolved. `PrefabStore.get()` + `BlockSelection.place(...)` confirmed. 2,455+ shipped prefabs. No SDK permission checks → ours. `PrefabPasteEvent` / `PrefabPlaceEntityEvent` available. **Realized via Story 4.4 `PrefabHelper` + 4.6/4.8.**
+- **Spike 3.10: Item Icons / Tooltips in Chat** — Resolved (negative). Chat console client-hardcoded; `Message` API text-only + style modifiers. **Viable workaround:** render icons in `/os ui` bubbles via `ItemGridSlot`. Filed as UI polish backlog.
+- **Spike 3.11: Sonar Surroundings** — Resolved (merged into Story 2.7). BFS flood-fill through air; notable categories carry full id. Live in `SurroundingsTool.scanOnWorldThread`. Facing-blindness mitigated by `scan_terrain` (M5.1).
+- **Spike 3.12: Decouple Surroundings Scanner** — Backlog. Refactor to pure `SurroundingsScanner(World, Origin, ScanOptions)`. Defer until non-player caller appears.
 
-Status: Backlog — research complete, no code yet.
-
-Question: Can the Overseer LLM drive prefab creation/placement at runtime — and if so, what's the safest first capability to ship?
-
-**Answer: yes, the SDK exposes it.** Findings preserved here so we don't re-do the audit when we pick this up.
-
-#### API surface (verified)
-
-| Operation | API | Reference |
-|---|---|---|
-| Singleton entry | `PrefabStore.get()` | `com.hypixel.hytale.server.core.prefab.PrefabStore` |
-| Load by name | `.getServerPrefab(name)` / `.getAssetPrefab()` / `.getWorldGenPrefab()` / `.getPrefabDir()` | `_references/hytale-api-handbooks/hytale-modding-handbook/docs/prefabs.md:90-112` |
-| Place in world | `BlockSelection.place(CommandSender, World, Vector3i, BlockMask)` — synchronous, returns undo-able `BlockSelection` | prefabs.md:232-246 |
-| Rotate before placing | `BlockSelection.rotate(Axis.Y, degrees)` | prefabs.md (rotation section) |
-| Save world region as prefab | `PrefabStore.saveServerPrefab(name, BlockSelection, overwrite)` (also `saveAssetPrefab`, `saveWorldGenPrefab`) — writes `.prefab.json` / `.prefab.json.lpf` | prefabs.md:115-123 |
-| Capture region (build a BlockSelection from world state) | `BlockSelection` constructor + `addBlockAtWorldPos()` | prefabs.md:158-223 |
-| Pre-veto a paste | `PrefabPasteEvent` (cancellable, `isPasteStart()`, `getPrefabId()`) | prefabs.md:454-561 |
-| Track entities spawned by paste | `PrefabPlaceEntityEvent` (non-cancellable, returns `Holder<EntityStore>`) | prefabs.md:454-561 |
-| Built-in catalog | `Assets.zip > Prefabs/` ships **2,455+** prefabs (trees, rocks, NPCs, dungeons, structures) | observed at audit time |
-
-#### Constraints worth remembering
-
-- **No SDK-shipped permission checks.** Placement just takes a `CommandSender`; rate-limit / ops-gate / region-lock are our responsibility.
-- **No sample mod uses these APIs** — we'd be early adopters. Stable API surface but not battle-tested in third-party code, so expect to file the first patterns/gotchas ourselves.
-- **Editor `.ui` pages** (`PrefabSavePage`, `PrefabBrowser`, `PrefabSpawnerSettingsPage`, `PrefabEditorSettings`, `PrefabTeleportPage`, `PrefabListPage`) drive the **player-facing** `/prefab` and `/editprefab` commands — they are NOT plugin-callable from the server side. We can't reuse those UIs programmatically.
-- **Creation from scratch** is possible but the LLM would have to author block coordinates one-by-one through `BlockSelection.addBlockAtWorldPos()`. Error-prone for first slice. **Load + place existing prefabs** is the realistic starting point.
-
-#### Recommended first slice — Tool `place_prefab`
-
-Default-deny, OP-gated, allowlist-bounded. Same shape as `npc_details` but with a write effect.
-
-Parameters:
-
-```
-place_prefab(prefab_id: string, rotation: 0|90|180|270 = 0)
-```
-
-Behavior:
-
-1. Validate `prefab_id` against `overseer.tool.place_prefab.allowlist` (config-driven glob list, e.g. `"buildings/*"`, `"trees/*"`). Default empty → tool effectively inert.
-2. Resolve via `PrefabStore.get().getServerPrefab(prefab_id)`.
-3. Rotate via `BlockSelection.rotate(Axis.Y, rotation)`.
-4. Place at the player's current position.
-5. Audit log every placement: player UUID, prefab id, position, rotation.
-6. Return `{ placed: true, prefab_id, position }` or `{ error: "..." }`.
-
-Safety layers:
-
-- Tool registry default-deny (existing pattern via `overseer.tool.place_prefab.enabled=true`).
-- OP requirement via `PlayerRef.hasPermission(...)` (consistent with Story 2.8 `place-block`).
-- Allowlist of prefab paths in config — no path traversal, no surprise dungeon spawns.
-- Player must exist + be a valid `Ref<EntityStore>` for placement (current player context).
-- Per-player rate limit (cap N placements per minute) — design now even if we don't implement v0.
-- Optionally hook `PrefabPasteEvent` as a second veto layer for cross-tool policy (e.g. "no two prefabs within 8 blocks").
-
-#### Phase-2 capabilities (after the read-mostly first slice lands)
-
-- `list_prefabs(category)` — search the catalog so the LLM can discover what's available before placing.
-- `place_at(prefab_id, x, y, z)` — explicit coords; more dangerous, needs tighter distance limits relative to the calling player.
-- `save_prefab(name, region)` — capture a region the player selected (needs UX for selection; defer until prefab placement is solid).
-
-#### Open questions to resolve when we pick this up
-
-- What's the canonical way to get the player's current position + facing direction on the world thread before submitting the paste? (Likely the same pattern as Story 2.8 `place-block`.)
-- Does `PrefabStore.getServerPrefab` throw or return null on missing id? (Affects error wrapping.)
-- How does `.place()` behave when the target region overlaps protected chunks / spawn zones / other players' claims? (Likely just places; we need to test before shipping.)
-- Time budget per `place()` — does it scale with prefab size enough to need executor-thread offload, or is the world thread always safe?
-
-#### Done-when
-
-- Story carved into Milestone 3 proper with concrete acceptance criteria + a target sprint.
-- Decision recorded: ship `place_prefab` first, or skip directly to a different prefab tool.
-- Any new gotchas discovered during early prototyping land in `overseer-discoveries.md`.
-
----
-
-### Spike 3.10: Item Icons / Tooltips in Chat (research, 2026-05-27)
-
-Status: Backlog — partial answer known; full audit pending.
-
-Question: when the Overseer mentions an item id (e.g. `Tool_Hatchet_Crude`), can we render the item's **icon** inline in the chat console alongside the display name, and can we attach a **hover tooltip** showing item details (stats, recipe, description)? Inventory and crafting UIs render icons natively — does that capability extend to chat messages?
-
-#### What we already know (from prior audits)
-
-- **Chat console is hard-coded in the client** (`_Assets/Common/UI/Noesis/` only ships `Resources.xaml` + `TestPage.xaml`; no chat XAML in the asset pack). Plugins can only **send into** it via `Message.raw(...).color(...).bold(...).italic(...).link(...)`; they can't extend or reskin it. See [`ui-basics.md`](ui-basics.md) "The four UI surfaces" and the chat-tab audit in `overseer-discoveries.md` (post-2026-05-27 entry).
-- **`Message` builder, documented surface**: `.color(hex)`, `.bold()`, `.italic()`, `.link()`. **No `.icon()`, no `.hoverText()`, no `.tooltip()` documented.** Cited in the chat-console capability audit.
-- **Icons are first-class inside CustomUIPage / CustomUIHud** via `ItemGridSlot` / `ItemStack` codecs through `UICommandBuilder.setObject(...)` (see `builders.md`). That confirms icons are a thing the client renders — just not inside the chat panel.
-- **Item ids → display names** is solved by `LabelResolver` (`Skeleton_Burnt_Praetorian` → "Burnt Skeleton Praetorian"). The next step is appending visual context to that substitution.
-
-#### Likely answer (to be confirmed)
-
-**Inline icons in the chat panel: probably no.** The official `Message` API surface is text-only + style modifiers. Hytale's chat console doesn't expose a markup escape for embedding asset icons. If a future hotfix adds something like Minecraft's hover/click events to messages, this opens up — until then, expect text-only.
-
-**Tooltips on chat text: probably no.** No hover hooks on `Message`. Links exist (`.link(...)`) but they're for URLs / commands, not arbitrary tooltip content.
-
-#### Possible workarounds to audit before giving up
-
-1. **HUD companion overlay** — a `CustomUIHud` that renders next to (or below) the chat panel, showing icons for the **last N items mentioned** by the Overseer. We'd append the item id to a server-side ring buffer per player, then `update(false, builder)` the HUD with `setObject(...)` of `ItemStack`s for the recent ids. Players see "Crude Hatchet" in chat **and** the icon in a small adjacent strip. Decoupled from the chat console; uses APIs we've already confirmed work.
-2. **Modal "details" page on `/os item <id>`** — type a follow-up command to open a CustomUIPage rendering the item icon + stats + recipe. Doesn't fix inline rendering but gives a richer view on demand. Cheap.
-3. **`/os ui` (the existing modal Overseer page)** — extend the chat-bubble row layout to inline an `ItemGridSlot` element for each item-id token in the bubble's body. This works because the page is `.ui`-driven and CAN render icons. Limitation: only visible in the `/os ui` surface, not in plain chat. But it's the closest to "icons + tooltip alongside the text" that the SDK clearly supports.
-4. **Unicode glyph fallback** — Hytale almost certainly does not ship a custom-font icon glyph set the client can render in text. But worth a 5-minute confirmation grep in `_Assets/Common/UI/` fonts before ruling out.
-5. **Protocol-level audit** — read the chat-message packet definition (somewhere under `com.hypixel.hytale.protocol.packets.chat.*` if it exists) to confirm there's no `ItemStack` / `icon` field we missed. Authoritative answer lives there, not in the Java builder API.
-
-#### Recommended slice when we pick this up
-
-**Most likely viable path**: (3) — render icons inline inside `/os ui` bubbles via `ItemGridSlot` element, with hover providing a tooltip. Keep plain `/os` (chat-only) text-only because the SDK doesn't allow more there.
-
-If audit step (5) reveals a chat-message icon field we missed: that becomes the slice instead and (3) gets parked.
-
-#### Open questions
-
-- What's the exact signature for adding an `ItemGridSlot` inline to a Group via `appendInline`? Have we seen sample mods do this? (`BarterPage.ui` / `ShopPage.ui` may have the pattern — already noted in the UI sweep.)
-- Can `ItemGridSlot` render a **just-icon** view (no count, no slot border) suitable for inline-with-text?
-- Does the SDK expose item descriptions / stats programmatically, so the LLM can author the tooltip text, OR does the client render the standard inventory tooltip automatically when hovering the slot?
-- If we go with the HUD companion overlay (option 1), where does it dock without overlapping the chat panel itself?
-
-#### Done-when
-
-- Audit answers the inline-chat question definitively (protocol packet check confirms no missed field).
-- Decision on path: (3) `/os ui` inline icons, OR (1) HUD companion overlay, OR (2) `/os item <id>` modal details page, OR a combination.
-- Spike notes graduate to a concrete story under Milestone 3 with acceptance + target sprint.
-- Findings on `Message` API limits land in `overseer-discoveries.md` so we stop wondering.
-
----
-
-### Spike 3.11: Sonar Surroundings — Structural Scan (research, 2026-05-28)
-
-Status: **Resolved — merged into Story 2.7's implementation, 2026-05-28.** What was originally a "complement" became the primary representation. Final mental model: **sonar — the scan bounces off the first hard object in every direction and returns a 3D "image" of the visible blocks.** Implementation is BFS flood-fill through air voxels, recording every solid voxel adjacent to explored air as a boundary; notable categories (ore, wood-trunk, chest, bench, door, plant, fluid) carry their full id. The histogram/octant shape Story 2.7 originally proposed was dropped during implementation. See `SurroundingsTool.scanOnWorldThread` + `SonarResults` for the running code. The notes below are kept for design provenance.
-
-**Follow-up (2026-05-28, raised after first M4 placement test):** First basalt-house placement landed off-center from where the player was facing. Root cause is *facing-blindness*, not scan size — the LLM admitted it can't read player yaw and just picked `dz=3` assuming +Z is forward. Two angles worth a future story:
-- **Bump sonar radius / default** so the LLM has more terrain context to anchor "in front of me" geometrically. Current `DEFAULT_RADIUS=12`, `HARD_MAX_RADIUS=25` in `SurroundingsTool.java:70-71`. Player's call used `radius=8`; consider whether the default should pull more, or whether the description should encourage radius=20 for placement-related queries.
-- **Expose player yaw / facing vector** (either as a context-provider field or as part of the `place_prefab` tool's own logic) so "in front of me" resolves server-side instead of being guessed. Likely the higher-leverage fix.
-
-Neither blocks M4 Phase 1 — placements work, off-center is a polish item.
-
-Question: Can we give the LLM a *structural* view of the player's surroundings — a sparse positional grid showing where solid blocks are vs air — so it can reason about shapes, paths, caves, walls, ceilings, gaps? The current `query_surroundings` is great for "what types of blocks?" but poor for "what does the space *look like*?"
-
-The promise: pack much more spatial information into the prompt by encoding **occupancy** (binary solid/air) for most voxels and only emitting full block ids for **notable** blocks. The LLM gets an "image" of the environment.
-
-#### Why this shape pays off
-
-A r=4 sphere = 268 voxels. Sending each as `"Wood_Trunk_Oak"` × 245 air × 23 misc would be ~5KB. Sending each as `1` or `0` is 268 chars, or ~67 chars bit-packed.
-
-That's a ~70× compression vs the naïve list. The LLM can:
-- Recognize a wall (vertical plane of `1`s)
-- Spot a cave opening (a tunnel of `0`s inside `1`s)
-- Find a ceiling (horizontal `1`s above the player)
-- Identify a cliff edge (a vertical drop pattern)
-
-…all from the binary occupancy pattern alone. Block-type information stays in {@code query_surroundings}; this tool is *complementary*, optimised for "what's the shape of the space?"
-
-#### Output shape candidates
-
-| Encoding | Example (r=2 sample slice) | Pros | Cons |
-|---|---|---|---|
-| **A. Coordinate list** | `[[1,0,2],[1,1,2],[1,2,2],...]` | Trivial to author/parse | Verbose for dense regions |
-| **B. Per-y-slice ASCII** | `y=0: ".....\n..#..\n.###."` | LLM-readable, visual | Encoding ambiguity (which char = air?) |
-| **C. Per-y-slice bitmask** | `y=0: "0b0010001110"` | Compact, exact | LLM has to decode mentally |
-| **D. RLE per row** | `y=0: "5.,2.1#,2.,3#,1.."` | Compact, scannable | Format quirks |
-| **E. Sparse "ones + notable"** | `{"solid_count": 36, "solid_coords": [[1,0,2],[1,1,2],...], "notable": [{"id":"Ore_Copper","at":[2,-1,1]}]}` | Sparse, names where they matter | Drops "is this contiguous?" hints |
-
-**Most LLM-friendly first cut: B (per-y-slice ASCII art) with E-style notable annotations.** ASCII layers are visually parseable, and the LLM can correlate symbols (`#` = solid, `.` = air, `O` = ore, `T` = wood-trunk, etc.) without learning a custom encoding.
-
-Sample output sketch (r=3, center is player at `[c]`):
-
-```
-y=+2: .......
-      .......
-      ...^...
-y=+1: .......     (canopy hints from notable_chars)
-      ...|...
-      ...|...
-y=0:  .#.....
-      .##.[c]..    (player at center; #=solid)
-      .###...
-y=-1: ###....
-      #######
-      #######
-y=-2: #######
-      #######
-      ##O####     (O = Ore_Copper, mapped in legend)
-```
-
-Plus a legend block:
-```
-{
-  "legend": {"#":"solid (mixed)", "T":"Wood_Trunk_*", "O":"Ore_*", "|":"vertical_obstacle"},
-  "notable_at": {"O":[[2,-2,1]]}
-}
-```
-
-#### Recommended first slice — Tool `scan_surroundings`
-
-Default-deny, paired with `query_surroundings`. Same chunk-read inner loop as that tool — different output projection.
-
-Parameters:
-```
-scan_surroundings({
-  radius: 1..8 = 5,
-  emit_notable_ids: bool = true   // pull names for ore/wood/etc; turn off for pure shape
-})
-```
-
-Behaviour:
-1. Same world-thread hop + chunk scan as `query_surroundings`.
-2. For each voxel: classify into one of `air | solid_generic | notable`. "Notable" = blocks whose id matches a configurable prefix list (`Ore_*`, `Wood_Trunk_*`, `Furniture_Chest_*`, `Bench_*`, doors, signs).
-3. For each y-layer touched, render an ASCII grid with `#` for generic solid, `.` for air, and a per-notable single-char glyph (`O`, `T`, `C`, `B`, …).
-4. Emit a `legend` mapping glyph → category and `notable_at` listing the exact positions + full ids of each notable block.
-
-Output ceiling: r=5 → 11 y-layers × 11×11 grid = 1331 chars worst case, plus legend + notable list. Still well within prompt budget.
-
-#### Open questions
-
-- **What counts as "solid"?** Use Hytale's `BlockMaterial` (we saw it in BlockType earlier — Solid / Empty / etc.) or just `id != EMPTY_ID`? Empty water vs empty air vs leaves (semi-solid) all matter for navigation.
-- **Notable categorisation** — should we hard-code the prefix list, or pull from a config-driven allowlist? Latter is more flexible but more config surface.
-- **Coordinate frame** — is `+x = east`, `+z = south`? Same convention as `query_surroundings` uses (octant labels assume this). Should verify.
-- **Player facing** — should we rotate the grid so "up" on the ASCII is "in front of the player"? Makes navigation phrasing natural ("there's a wall ahead 3 blocks") but adds rotation math.
-- **Should this replace `query_surroundings` for general use?** Probably not — histograms answer "what materials are nearby?" cheaper. Two tools, different purposes.
-
-#### Done-when
-
-- Decision on encoding (B+E hybrid is the lean, but worth a prototype test).
-- Decision on solid/air classification rule (BlockMaterial vs sentinel-id comparison).
-- Decision on rotation (player-facing vs world-aligned).
-- Story graduates to Milestone 2/3 with acceptance criteria.
-- Any insight on prompt-token cost vs structural fidelity logged in `overseer-discoveries.md`.
-
----
-
-### Spike 3.12: Decouple Surroundings Scanner from Player Dependency (refactor, 2026-05-28)
-
-Status: Backlog. Captured during the camera-view build.
-
-Context: the current `SurroundingsTool` (BFS paint-fill + camera-view raycast) reads the caller's position and rotation from `playerEntity → TransformComponent`. That hardwires "player" into a tool whose underlying capability (sense the voxels around a point in space) is useful for many other entities — NPCs perceiving their environment, animals deciding where to flee, in-world cameras or telescopes broadcasting a view, scripted "satellite passes" with no actor at all.
-
-Goal: extract the scanner so the LLM tool wraps it for player-context callers, but the same engine is reusable from NPC AI, scripted systems, or future tools.
-
-#### Proposed shape
-
-```java
-public final class SurroundingsScanner {
-    public Result scan(@Nonnull World world,
-                       @Nonnull Origin origin,        // position + rotation, caller-supplied
-                       @Nonnull ScanOptions opts);    // radius, cameraDistance, cameraGrid, etc.
-}
-```
-
-- `Origin` is a record `{ Vector3d position, Rotation3f rotation }` — no entity ref, no `Player`-specific anything.
-- `ScanOptions` is a record with sensible defaults (radius=12, camera=9×5, distance=16, FOV=90°).
-- `Result` is the existing `SonarResults`.
-
-#### Default fallback for callers without natural orientation
-
-Some callers (a "satellite pass" tool, a scripted overhead view, a top-down preview) don't have an inherent orientation. The scanner accepts `null` for rotation and falls back to a documented default: **face north (yaw=0), level pitch=0, no roll**. Callers wanting different defaults supply them explicitly.
-
-#### Refactor steps when picked up
-
-1. Lift `buildCameraView` + `marchRay` + the BFS loop out of `SurroundingsTool` into `SurroundingsScanner`. They become pure functions of `(World, Origin, ScanOptions)`.
-2. `SurroundingsTool` becomes a thin wrapper: reads player Transform, builds `Origin`, calls scanner, returns its JSON.
-3. Future callers (NPCs, telescopes, scripted observers) build their own `Origin` and call the scanner directly — no LLM, no command surface, no player dependency.
-
-#### Open questions
-
-- Where does `SurroundingsScanner` live? `tools/surroundings/` (scoped to the LLM tool), or a more shared package? Probably the latter once non-tool callers exist.
-- Should `Result.toJson()` stay on the result, or move to the tool wrapper? (Tool wrapper owns the LLM-shape contract; scanner-level callers might want the raw record.)
-- Naming: `SurroundingsScanner` vs `EnvironmentScanner` vs `VoxelScanner`. The scanner does more than voxels (camera view ≠ voxel scan), so the broader name might fit better.
-
-#### Done-when
-
-- A non-Overseer caller (test harness, NPC AI prototype, anything) can produce a `SonarResults` without invoking the tool registry or LLM pipeline.
-- The Overseer tool keeps its current behavior with the same JSON output.
-- Default-orientation behavior (north-facing) is documented and tested.
+<!-- legacy removed -->
 
 ---
 
@@ -1706,6 +1055,177 @@ The architecture flips the question from "can we register new items live?" (no, 
 ### When this becomes active
 
 M7 enters the active roadmap when M6 (renovation tools) and M5.3 (runtime tool tests) are both green. Until then, file new ideas here so they don't get lost. The dream is real — just not yet.
+
+---
+
+## Builtins Unlocked (post-extractor survey, 2026-05-29)
+
+After extending `tools/sdk/extract-sdk-reference.js` to grab the 35 `com/hypixel/hytale/builtin/*` subpackages, several first-party plugins exposed Java surfaces that close Overseer capability gaps. **Tier 1 detailed below; Tier 2-3 summarized.**
+
+### Tier 1 — build-now candidates
+
+**B-1: `crafting.BenchRecipeRegistry` → recipe-awareness tools** *(in flight)*
+- Closes "what can I craft with what I have?" / "how do I make X?" / "what recipes does this Workbench produce?"
+- Tools: `lookup_recipe(item_id, direction)`, `bench_recipes(bench_id|category|bench_type)`, `craftable_from_inventory()`
+- Surface: `CraftingRecipe.getAssetMap().getAssetMap()` returns `Map<String,CraftingRecipe>`; `BenchRequirement[]` carries `type` / `id` / `categories` / `requiredTierLevel`
+- Cost: ~1 day. Read-only.
+
+**B-2: `locate.SpiralSearchUtil` + `PrefabPatternSearchUtil` → "where's the nearest X?"**
+- Closes the unbounded-radius gap that `scan_terrain`'s sector binning can't answer.
+- Tools: `locate_feature(kind_or_pattern, max_distance)`, `locate_all(pattern, radius)`
+- Cost: ~1 day. World-thread; large radius may need watchdog or per-tick chunking.
+
+**B-3: `commandmacro.MacroCommandPlugin` + `MacroCommandBuilder` → register Overseer-defined commands**
+- Closes "the Overseer can run commands but can't teach the player a new command."
+- Tools: `define_command(name, description, params, body)`, `list_overseer_commands()`, `undefine_command(name)`
+- Persistence: per-player BSON sidecar at `<save>/synthoverseer/macros/<uuid>.bson` (reuse `PersistentSidecarStore` pattern).
+- v1 caps: 10 macros/player, body ≤ 8 commands, no conditional logic.
+- Cost: ~2 days.
+
+### Tier 2 — foundational
+
+**B-4: `asseteditor.AssetEditorPlugin` + `UndoRedoManager` + `AssetTree` → unblock M7 dream**
+- If `EditorClient` exposes a server-side write surface that doesn't require restart, M7 collapses from multi-week to 1-week sprint.
+- Spike scope (~½ day): identify write methods; verify runtime asset availability; determine writable types; confirm save-to-disk pathway.
+
+**B-5: `hytalegenerator.MaterialSet` + `BlockMask` + `PropRuntime` + `Registry` → terrain-gen primitives**
+- Tools (later): `generate_terrain(bbox, biome_or_material_set)`, `place_props(bbox, prop_set, density)`, `terrain_brush(...)`.
+- Cost: 1-2 weeks. Backlog until landscape-scale creative asks are routine.
+
+### Tier 3 follow-ups (compressed)
+
+| Package | Capability glimpse | When |
+|---|---|---|
+| `weather` | `is it raining?` / `when's morning?` enrichment | Pair with biome research |
+| `path` | engine-native pathing (nicer than `route_path`'s A*) | After M6 |
+| `fluid` | "drain this lake" / spawn/clear water-lava regions | Niche |
+| `ambience` | "make this temple feel haunted" — ambient sound zones | Creative-Overseer polish |
+| `teleport` | named warp points; pairs with memory | See Full-Extraction Survey below |
+| `mounts` / `parkour` / `mantling` | player movement — probably not Overseer-relevant | Skip |
+| `blockspawner` / `blocktick` / `randomtick` / `fallingblocks` / `blockphysics` | "make this floor collapse" / emergent content | Interesting niche |
+| `instances` / `portals` / `creativehub` / `landiscovery` | multi-world / meta | Far future |
+| `npccombatactionevaluator` / `npceditor` | "behave-like-a-guard" customisation | When NPC authoring matters |
+
+---
+
+## Full-Extraction Survey (2026-05-29)
+
+Re-ran extractor with `--full` after discovering the curated allowlist only covered ~8% of the jar. Final count: **915 packages, 4,920 classes** (after excluding `protocol/packets`, `codec/*`, `hytalegenerator` density-asset plumbing — all engine plumbing with no modder-facing API).
+
+Survey delegated to a research agent that scanned `llms.txt` + opened representative `.md`s. Findings ranked by ROI.
+
+### Tier 1 — "World-State Verbs" batch (B-1.5)
+
+All eleven share one pattern: wrap a slash command via our existing dispatcher *or* call a one-line core API. Bundled into a single sprint because they share infra.
+
+| Tool | Source | One-line use |
+|---|---|---|
+| `set_time` / `get_time` | `server.core.modules.time.commands.TimeCommand` | "skip to morning" / "what time is it?" |
+| `set_weather` / `get_weather` | `builtin.weather.commands.{WeatherCommand,WeatherSetCommand,WeatherGetCommand}` | "calm the storm" / "is it raining?" |
+| `teleport_player` | `server.core.modules.entity.teleport.Teleport.createForPlayer(...)` (structured API, *not* slash command — has `CompletableFuture` callbacks) | "take me to {coord}", "back", "top", "home", "spawn" |
+| `set_warp` / `go_warp` / `list_warps` / `remove_warp` | `builtin.teleport.commands.warp.*` | named bookmarks; pairs with `remember`/`recall` |
+| `place_map_marker` / `list_map_markers` / `remove_map_marker` | `server.core.universe.world.worldmap.markers.user.{UserMapMarker,UserMapMarkersStore,UserMarkerValidator}` | player-visible POI pins; pairs with `remember` for a complete loop |
+| `give_item` / `give_armor` | `server.core.command.commands.player.inventory.{GiveCommand,GiveArmorCommand}` | grant items in creative/test mode |
+| `clear_inventory` / `see_inventory` | same package | reset / inspect |
+| `set_player_stat` / `get_player_stat` / `restore_to_max` | `server.core.command.commands.player.stats.*` | "heal me", "what's my stamina cap?" |
+| `apply_player_effect` / `clear_player_effects` | `server.core.command.commands.player.effect.*` | "give me night vision" |
+| `set_gamemode` | `server.core.command.commands.player.GameModeCommand` | survival/creative/adventure toggle |
+| `play_sound_3d` / `play_sound_2d` | `server.core.command.commands.utility.sound.*` | LLM-driven ambience cues |
+
+**Thematic mini-arc**: `remember` (memory) + `place_map_marker` + `set_warp` + `go_warp` → complete "remember this place / pin it / go back" loop using infrastructure we already have.
+
+**Non-obvious wins flagged by survey:**
+- `Teleport.createForPlayer(...).setOnComplete(future).withoutVelocityReset()` is richer than the slash command. Use it for `teleport_player`.
+- `TeleportRecord.hasElapsedSinceLastTeleport(Duration)` gives free cooldown enforcement.
+- `UserMarkerValidator.validatePlacing(...)` returns a `PlaceResult` enum — pre-validation with reasons the LLM can relay.
+- `Whereami` + `world.commands.world.{WorldListCommand,WorldLoadCommand}` give world-discovery essentially for free.
+
+### Tier 2 — NPC Director sprint (B-NPC)
+
+`server.npc.commands` (24 classes) + `server.npc.entities.NPCEntity` let the Overseer act as a director. Re-ranked above B-3 (macros) because gameplay value is higher.
+
+| Tool | Source |
+|---|---|
+| `list_npcs_near` / `inspect_npc` | `server.npc.commands.{NPCAllCommand,NPCDumpCommand}` |
+| `spawn_npc` | `NPCSpawnCommand` (keyed by `NPCCommand.NPC_ROLE` arg) |
+| `freeze_npc` / `thaw_npc` | `NPCFreezeCommand` / `NPCThawCommand` |
+| `npc_say` | `NPCMessageCommand` |
+| `npc_attack` | `NPCAttackCommand` |
+| `npc_appearance` | `NPCAppearanceCommand` — change clothing/hat |
+| `npc_role` | `NPCRoleCommand` — change role at runtime |
+| `npc_give` | `NPCGiveCommand` |
+
+**Probe needed first** (~½ day): role/instruction shape; the `NPC_ROLE` argument is a `CommandArgument` type — map valid values from `server.npc.role.*`.
+
+**Anomaly:** `server.core.universe.world.npc` is essentially empty (one interface). The real NPC API lives at `server.npc.*` — don't be misled by the world.npc path.
+
+### Tier 2 — Quest & Reputation (B-Adventure)
+
+`builtin.adventure.*` is the **resolved anomaly** from the earlier survey — 226 classes giving us quest/faction layer.
+
+| Tool | Source |
+|---|---|
+| `start_objective` / `complete_objective` | `builtin.adventure.objectives.commands.*` |
+| `objective_history` / `objective_panel` | same package |
+| `get_reputation` / `add_reputation` / `set_reputation` | `builtin.adventure.reputation.command.*` |
+| `unlock_lore_memory` | `builtin.adventure.memories.commands.*` (Hytale's "memory of place" — distinct from our chat `remember`) |
+| `give_shop_item` / `open_shop` | `builtin.adventure.shop.{ShopAsset,GiveItemInteraction,ShopPageSupplier}` — *not* `npcshop` (empty plugin shell) |
+
+### Tier 2 — Block surgery, mounts, parkour, spawning
+
+- **Block surgery**: `world.commands.block.{BlockGet,Set,GetState,SetState,SetTicking}Command` — single-block coords work that complements bulk `place_structure`.
+- **Mounts**: `builtin.mounts.commands.{Mount,Dismount,MountCheck}Command`.
+- **Parkour checkpoints**: `builtin.parkour.commands.*`.
+- **Spawning control**: `server.spawning.commands.{Populate,Stats,Suppression,Beacons,Markers}Command` — combat session prep / quiet-area requests.
+- **Persistent block spawner**: `builtin.blockspawner.command.*` + `server.core.modules.prefabspawner.commands.PrefabSpawnerSetCommand` (has `fitHeightmap`, `inheritSeed`, `defaultWeight` — richer than `place_structure`).
+- **Sleep / bed spawn**: `builtin.beds.*` + `utility.sleep.SleepCommand` — fast-forward to morning via sleep mechanic.
+
+### Tier 3 — Stretch / admin / debug
+
+| Tool | Source | Note |
+|---|---|---|
+| `entity_clone` / `entity_remove` / `entity_count` | `command.commands.world.entity.*` | sandbox / debug; admin role |
+| `kill` / `damage` / `respawn` / `reset_player` | `command.commands.player.*` | destructive — admin only |
+| `lighting_get` / `lighting_recalc` | `utility.lighting.*` | niche debug |
+| `audio_state_set` / `music_force` / `music_clear` | `builtin.audio.commands.*` | mood control |
+| `list_paths` / `get_path` | `universe.world.path.*` | cinematic / cutscene |
+
+### Anomalies / surprises
+
+- `adventure.npcshop` is an empty plugin shell; the actual shop content lives in `adventure.shop` (`ShopAsset`, `GiveItemInteraction`, `ShopPageSupplier`).
+- `landiscovery` = one slash command + plugin toggle. Only useful for admin "broadcast my server" tool.
+- `world.npc` is essentially empty — real NPC API lives at `server.npc.*`.
+- `CannedWarpNames` in `builtin.adventure.teleporter.util` is a name-generator for chunk-anchored warps — handy if you want LLM-suggested warp names that don't collide.
+- `Teleport.createForPlayer(...)` callback API and `TeleportRecord.hasElapsedSinceLastTeleport` cooldown helper are both nicer than the slash-command path — pattern likely repeats elsewhere.
+
+### B-1.5 sprint plan (World-State Verbs)
+
+**Scope:** 11 tools, single sprint, ~2 days end-to-end. Same dispatcher pattern as our existing builder-tools bridge (`CommandManager.get().handleCommand(...)`) for slash-command-backed ones; structured-API path for `teleport_player` and `map_marker_*`.
+
+**Acceptance:**
+- All 11 tools registered with explicit `overseer.tool.<name>.enabled` flags (default-deny except 5 safe: `get_time`, `get_weather`, `whereami`, `list_warps`, `list_map_markers`).
+- `teleport_player` uses structured API with `TeleportRecord` cooldown (default 5s).
+- `place_map_marker` calls `UserMarkerValidator` and surfaces failure reasons.
+- `set_warp` + `place_map_marker` integrate with `remember` so LLM can do all three in one tool-loop ("remember this place" → marker + warp + memory).
+- `tools/overseer/verify-cases.json` adds 5 new cases.
+
+**Order within sprint:**
+1. Probe `Teleport.createForPlayer` + `UserMapMarkersStore` + `TimeCommand` signatures.
+2. Build the slash-command-backed tools first (identical pattern).
+3. Build `teleport_player` with structured API.
+4. Build `place_map_marker` family with validator integration.
+5. Wire, deploy, verify-pass.
+
+### Recommended order of operations (updated)
+
+1. **B-1 (crafting tools)** — in flight. Finish `CraftableFromInventoryTool`, wire, deploy.
+2. **B-1.5 (World-State Verbs sprint)** — 11-tool batch, ~2 days.
+3. **B-2 (locate tools)** — 1 day.
+4. **B-NPC (NPC director sprint)** — re-ranked above B-3 because gameplay value higher.
+5. **B-4 (asseteditor spike)** — ½-day, high optionality. M7 unlock if green.
+6. **B-3 (command macros)** — ~2 days.
+7. **B-Adventure (objectives + reputation)** — quest-aware Overseer.
+8. **B-5 (worldgen primitives)** — backlog.
 
 ---
 

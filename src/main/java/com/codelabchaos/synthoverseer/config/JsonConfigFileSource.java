@@ -88,6 +88,15 @@ public final class JsonConfigFileSource implements ConfigFileSource {
     }
 
     @Override
+    @Nullable
+    public Boolean getBoolean(@Nonnull String dottedKey) {
+        Object v = navigate(root, dottedKey);
+        if (v instanceof Boolean b) return b;
+        if (v instanceof String s) return Boolean.parseBoolean(s.trim());
+        return null;
+    }
+
+    @Override
     @Nonnull
     public Map<String, Boolean> contextOverrides() {
         return enabledMap("context");

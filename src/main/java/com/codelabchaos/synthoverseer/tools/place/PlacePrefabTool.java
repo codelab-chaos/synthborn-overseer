@@ -8,15 +8,12 @@ import com.codelabchaos.synthoverseer.tools.place.ground.PrefabFoundationDetecto
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
-import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.prefab.PrefabStore;
 import com.hypixel.hytale.server.core.prefab.selection.standard.BlockSelection;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
-import com.hypixel.hytale.math.util.ChunkUtil;
-import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
 
@@ -333,7 +330,7 @@ public final class PlacePrefabTool implements Tool {
             int volume = snapDimX * snapDimY * snapDimZ;
             if (snapDimX > 0 && snapDimY > 0 && snapDimZ > 0
                     && volume > 0 && volume <= PlacementJournal.MAX_SNAPSHOT_VOLUME) {
-                snapshotBlocks = captureSnapshot(world, snapMinX, snapMinY, snapMinZ,
+                snapshotBlocks = BlockSnapshots.capture(world, snapMinX, snapMinY, snapMinZ,
                         snapDimX, snapDimY, snapDimZ);
                 if (snapshotBlocks == null) {
                     LOG.warning("[place_prefab] snapshot capture returned null for prefab="
@@ -373,7 +370,7 @@ public final class PlacePrefabTool implements Tool {
                     ? catEntry.footprint().size() : null;
             java.util.UUID playerUuid = sender.getUuid();
             if (playerUuid != null) {
-                journalId = journal.append(playerUuid, bareIdForCatalog,
+                journalId = journal.append(playerUuid, "prefab", bareIdForCatalog,
                         targetX, targetY, targetZ, size,
                         snapMinX, snapMinY, snapMinZ,
                         snapDimX, snapDimY, snapDimZ,
@@ -444,57 +441,6 @@ public final class PlacePrefabTool implements Tool {
         }
         b.append("]}");
         return b.toString();
-    }
-
-    /**
-     * Read every block id in {@code [minX, minX+dimX) x [minY, minY+dimY) x [minZ, minZ+dimZ)}
-     * into a row-major int array. Must be called on the world thread (uses
-     * {@code world.getChunkIfLoaded} + {@code chunk.getBlock}).
-     *
-     * <p>Returns {@code null} if any chunk in the region isn't loaded — we'd rather skip the
-     * snapshot than capture a partial one and silently corrupt the restore later.
-     */
-    @javax.annotation.Nullable
-    private static int[] captureSnapshot(@Nonnull World world,
-                                         int minX, int minY, int minZ,
-                                         int dimX, int dimY, int dimZ) {
-        try {
-            int total = dimX * dimY * dimZ;
-            int[] out = new int[total];
-            for (int dx = 0; dx < dimX; dx++) {
-                int wx = minX + dx;
-                for (int dz = 0; dz < dimZ; dz++) {
-                    int wz = minZ + dz;
-                    long chunkKey = ChunkUtil.indexChunkFromBlock(wx, wz);
-                    WorldChunk chunk = world.getChunkIfLoaded(chunkKey);
-                    if (chunk == null) {
-                        LOG.warning("[place_prefab] snapshot abort: chunk not loaded at ("
-                                + wx + ",?," + wz + ")");
-                        return null;
-                    }
-                    int lx = wx & 31;
-                    int lz = wz & 31;
-                    for (int dy = 0; dy < dimY; dy++) {
-                        int wy = minY + dy;
-                        if (wy < 0 || wy > 255) {
-                            out[(dx * dimY + dy) * dimZ + dz] = BlockType.EMPTY_ID;
-                            continue;
-                        }
-                        int blockId;
-                        try {
-                            blockId = chunk.getBlock(lx, wy, lz);
-                        } catch (Throwable t) {
-                            blockId = BlockType.EMPTY_ID;
-                        }
-                        out[(dx * dimY + dy) * dimZ + dz] = blockId;
-                    }
-                }
-            }
-            return out;
-        } catch (Throwable t) {
-            LOG.log(Level.WARNING, "[place_prefab] captureSnapshot threw", t);
-            return null;
-        }
     }
 
     /**

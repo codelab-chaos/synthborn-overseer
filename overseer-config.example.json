@@ -5,7 +5,10 @@
     "base-url": "http://localhost:1234/v1",
     "model": "your-model-id",
     "api-key": "",
-    "timeout-ms": 30000
+    "timeout-ms": 30000,
+    "_provider-note": "OpenRouter only: pin which upstream serves the model. The KV cache is per-upstream, so letting OpenRouter load-balance mid-tool-loop causes a cache miss every provider switch. List providers in preference order; allow-fallbacks:false keeps routing inside the list. Omit both fields (or leave the list empty with allow-fallbacks:true) to keep OpenRouter's default load-balancing. Ignored by non-OpenRouter base-urls.",
+    "provider-order": [],
+    "allow-fallbacks": true
   },
   "context": {
     "player-location": { "enabled": true },

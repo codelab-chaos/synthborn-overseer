@@ -52,6 +52,7 @@ import com.codelabchaos.synthoverseer.tools.memory.RecallTool;
 import com.codelabchaos.synthoverseer.tools.memory.RememberTool;
 import com.codelabchaos.synthoverseer.tools.memory.UpdateMemoryTool;
 import com.codelabchaos.synthoverseer.context.providers.MemoryIndexProvider;
+import com.codelabchaos.synthoverseer.context.providers.RecentPlacementsProvider;
 import com.codelabchaos.synthoverseer.tools.creator.village.MaterializeVillageTool;
 import com.codelabchaos.synthoverseer.tools.creator.village.ProposeVillageTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
@@ -244,12 +245,22 @@ public class SynthOverseerPlugin extends JavaPlugin {
         //   4. SavedPrefabContextProvider — catalog-primed generation memory (Story 4.9).
         //      Compact list of top-rated saved buildings the LLM should riff on. Always-on;
         //      empty catalog produces no segment.
+        // Per-player rolling journal of every placement (blocks, prefabs, buildings, villages,
+        // paths). Shared between the placement/undo tools (writes + pop) AND the always-on
+        // RecentPlacementsProvider below, so the LLM sees its own builds each turn. Created here
+        // (ahead of the provider list) because the provider takes it as a ctor arg. In-memory
+        // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
+        placementJournal = new PlacementJournal();
+
         List<ContextProvider> providers = List.of(
                 new HytaleLoreProvider(),
                 new PlayerInfoProvider(),
                 new CreatorPrimerProvider(),
                 new SavedPrefabContextProvider(savedPrefabCatalog),
                 new MemoryIndexProvider(memoryStore),
+                // Always-on journal of what the Overseer has placed for this player — stops it
+                // denying its own builds and lets it undo/locate them without a tool call first.
+                new RecentPlacementsProvider(placementJournal),
                 // Sparse always-on lidar (45° resolution, ~34 rays, ~2KB/turn) — gives the
                 // LLM constant compass + elevation awareness without needing a tool call.
                 new com.codelabchaos.synthoverseer.context.providers.LidarContextProvider()
@@ -279,10 +290,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // when new prefabs ship.
         PrefabCatalog prefabCatalog = PrefabCatalog.load();
 
-        // Per-player rolling journal of prefab placements. Shared between PlacePrefabTool
-        // (writes) and ListPlacementsTool / UndoLastPlacementTool (reads + pop). In-memory
-        // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
-        placementJournal = new PlacementJournal();
+        // (placementJournal is created earlier, just before the context-provider list, because
+        // RecentPlacementsProvider needs it as a ctor arg.)
 
         // Per-player active-highlight tracker — backs highlight_volume + list_highlights +
         // clear_highlight. Cap of 6 with FIFO eviction so the world never accumulates
@@ -313,8 +322,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new SurroundingsTool(),
                 new ProspectBlocksTool(),
                 new ScanTerrainTool(),
-                new RoutePathTool(),
-                new PlaceBlocksTool(),
+                new RoutePathTool(placementJournal),
+                new PlaceBlocksTool(placementJournal),
                 new PlacePrefabTool(prefabCatalog, placementJournal),
                 new SearchPrefabsTool(prefabCatalog),
                 new PrefabDetailsTool(prefabCatalog),
@@ -366,7 +375,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 // catalog itself lives in the bundled JSON resource. Dispatcher is
                 // default-deny via its own enabled() override — flip with
                 // overseer.tool.run_builder_command.enabled=true.
-                new RunBuilderCommandTool(builderCatalog),
+                new RunBuilderCommandTool(builderCatalog, placementJournal),
                 new ListBuilderCommandsTool(builderCatalog),
                 // list_commands + exec_command stay REGISTERED but are default-disabled —
                 // their enabled() methods default to false now, so they're hidden from the

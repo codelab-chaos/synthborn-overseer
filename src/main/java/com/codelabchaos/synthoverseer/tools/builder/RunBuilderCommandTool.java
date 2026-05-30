@@ -4,8 +4,10 @@ import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.builder.BuilderCommandsCatalog.Command;
 import com.codelabchaos.synthoverseer.tools.builder.BuilderCommandsCatalog.Param;
+import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.server.core.command.system.CommandManager;
+import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
@@ -13,6 +15,8 @@ import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -55,6 +59,17 @@ public final class RunBuilderCommandTool implements Tool {
 
     private static final long DISPATCH_TIMEOUT_MS = 15_000L;
 
+    /**
+     * Catalog command names that actually write blocks to the world (the BuilderTools volume
+     * edits). Only these are journaled as placements — non-mutating verbs (selection, history,
+     * warp, weather, give, stats, copy-to-clipboard) must NOT pollute the recent-placements
+     * segment. Entries are non-restorable: BuilderTools owns the writes, so revert is LIFO via
+     * Hytale's {@code /undo} only, not selective {@code remove_placement}.
+     */
+    private static final Set<String> WORLD_MUTATING = Set.of(
+            "fillblocks", "clearblocks", "replace", "hollow",
+            "cut", "paste", "move", "flip", "rotate", "wall", "stack");
+
     private static final String DESCRIPTION =
             "Dispatch a catalog-known Hytale console command on behalf of the calling player. "
                     + "Coverage spans (1) BuilderTools — fillblocks / clearblocks / replace / "
@@ -71,9 +86,11 @@ public final class RunBuilderCommandTool implements Tool {
                     + "matching group and we return that as a structured error.";
 
     private final BuilderCommandsCatalog catalog;
+    private final PlacementJournal journal;
 
-    public RunBuilderCommandTool(@Nonnull BuilderCommandsCatalog catalog) {
+    public RunBuilderCommandTool(@Nonnull BuilderCommandsCatalog catalog, @Nonnull PlacementJournal journal) {
         this.catalog = catalog;
+        this.journal = journal;
     }
 
     @Override @Nonnull public String name() { return NAME; }
@@ -147,12 +164,22 @@ public final class RunBuilderCommandTool implements Tool {
             return error("no player context — run_builder_command requires an in-game caller");
         }
 
-        // Resolve the PlayerRef to use as the dispatch sender. Must happen on the world
-        // thread; we hop, hand off, and join.
+        // Resolve the PlayerRef to use as the dispatch sender, and grab the player's position
+        // in the same hop so a journaled builder edit has a sensible origin (the edit acts on
+        // the player's selection, whose region we don't track here). Must happen on the world
+        // thread; we hop, hand off, and join. pos[] writes happen-before the future completes.
+        final int[] pos = new int[3];
         CompletableFuture<PlayerRef> playerFuture = new CompletableFuture<>();
         context.world().execute(() -> {
             try {
                 PlayerRef pr = context.store().getComponent(playerEntity, PlayerRef.getComponentType());
+                TransformComponent tc = context.store().getComponent(playerEntity, TransformComponent.getComponentType());
+                if (tc != null) {
+                    var p = tc.getPosition();
+                    pos[0] = (int) Math.floor(p.x);
+                    pos[1] = (int) Math.floor(p.y);
+                    pos[2] = (int) Math.floor(p.z);
+                }
                 playerFuture.complete(pr);
             } catch (Throwable t) {
                 playerFuture.completeExceptionally(t);
@@ -189,7 +216,28 @@ public final class RunBuilderCommandTool implements Tool {
             return error("dispatch await failed: " + String.valueOf(t.getMessage()));
         }
 
-        return "{\"ok\":true,\"command\":\"" + escape(commandLine) + "\"}";
+        // Journal world-mutating builder edits so they show up in recent-placements /
+        // list_placements and the Overseer knows it ran them. Non-restorable: BuilderTools owns
+        // the write, revert is LIFO via /undo. Non-mutating verbs are deliberately not recorded.
+        long journalId = 0L;
+        if (WORLD_MUTATING.contains(cmd.name())) {
+            try {
+                UUID uuid = sender.getUuid();
+                if (uuid != null) {
+                    journalId = journal.append(uuid, "builder", commandLine,
+                            pos[0], pos[1], pos[2], null,
+                            pos[0], pos[1], pos[2], 0, 0, 0, null);
+                }
+            } catch (Throwable t) {
+                LOG.log(Level.WARNING, "[run_builder_command] journal append failed (non-fatal)", t);
+            }
+        }
+
+        StringBuilder ok = new StringBuilder(96);
+        ok.append("{\"ok\":true,\"command\":\"").append(escape(commandLine)).append('"');
+        if (journalId > 0) ok.append(",\"journal_id\":").append(journalId);
+        ok.append('}');
+        return ok.toString();
     }
 
     @Override

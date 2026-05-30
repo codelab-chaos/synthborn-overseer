@@ -3,14 +3,21 @@ package com.codelabchaos.synthoverseer.tools.scan;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.creator.BlockPlacement;
+import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
+import com.hypixel.hytale.component.Ref;
+import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
+import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -116,6 +123,13 @@ public final class RoutePathTool implements Tool {
 
     private final BlockNameRegistry nameRegistry = new BlockNameRegistry();
 
+    /** Records each routed path so it lists in list_placements and LIFO-undoes via /undo. */
+    private final PlacementJournal journal;
+
+    public RoutePathTool(@Nonnull PlacementJournal journal) {
+        this.journal = journal;
+    }
+
     @Override @Nonnull public String name() { return NAME; }
     @Override @Nonnull public String description() { return DESCRIPTION; }
     @Override @Nonnull public String parameterSchemaJson() { return SCHEMA; }
@@ -178,11 +192,13 @@ public final class RoutePathTool implements Tool {
         final String finalBlockName = blockId;
 
         World world = context.world();
+        final Ref<EntityStore> playerEntity = context.playerEntity();
+        final Store<EntityStore> store = context.store();
 
         CompletableFuture<String> future = new CompletableFuture<>();
         world.execute(() -> {
             try {
-                future.complete(routeOnWorldThread(world,
+                future.complete(routeOnWorldThread(world, playerEntity, store,
                         finalFromX, fromY, finalFromZ,
                         finalToX, toY, finalToZ,
                         finalBlockName, finalBlockId, finalBlockType, finalMaxYStep));
@@ -201,6 +217,8 @@ public final class RoutePathTool implements Tool {
 
     @Nonnull
     private String routeOnWorldThread(@Nonnull World world,
+                                      @Nullable Ref<EntityStore> playerEntity,
+                                      @Nonnull Store<EntityStore> store,
                                       int fromX, int fromY, int fromZ,
                                       int toX, int toY, int toZ,
                                       @Nonnull String blockName,
@@ -273,6 +291,25 @@ public final class RoutePathTool implements Tool {
                 + " considered=" + result.cellsConsidered()
                 + " elapsed=" + elapsedMs + "ms");
 
+        // Journal the path so it lists in list_placements and LIFO-undoes via /undo. Paths are
+        // sparse across a large bbox, so a dense block snapshot is impractical — recorded as
+        // non-restorable (snapshot null); selective remove_placement isn't offered for paths.
+        long journalId = 0L;
+        if (placed > 0 && playerEntity != null) {
+            try {
+                PlayerRef pr = store.getComponent(playerEntity, PlayerRef.getComponentType());
+                UUID uuid = (pr != null) ? pr.getUuid() : null;
+                if (uuid != null) {
+                    int[] size = { Math.abs(toX - fromX) + 1, 1, Math.abs(toZ - fromZ) + 1 };
+                    journalId = journal.append(uuid, "path", blockName + " path",
+                            fromX, fromY, fromZ, size,
+                            fromX, fromY, fromZ, 0, 0, 0, null);
+                }
+            } catch (Throwable t) {
+                LOG.log(Level.WARNING, "[route_path] journal append failed (non-fatal)", t);
+            }
+        }
+
         String summary = "Routed " + placed + " blocks of " + blockName
                 + " from (" + fromX + "," + fromY + "," + fromZ + ")"
                 + " to (" + toX + "," + toY + "," + toZ + ")."
@@ -290,6 +327,7 @@ public final class RoutePathTool implements Tool {
         if (failed > 0) b.append("\"cells_failed\":").append(failed).append(',');
         b.append("\"cells_considered\":").append(result.cellsConsidered()).append(',');
         b.append("\"elapsed_ms\":").append(elapsedMs);
+        if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
         b.append('}');
         return b.toString();
     }

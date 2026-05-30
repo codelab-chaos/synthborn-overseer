@@ -78,7 +78,7 @@ public final class OsuCommand extends AbstractWorldCommand {
             context.sendMessage(Message.raw("[/osu] journal empty — dispatching /undo anyway.")
                     .color(Color.GRAY));
         } else {
-            context.sendMessage(Message.raw("[/osu] undoing: " + top.prefabId()
+            context.sendMessage(Message.raw("[/osu] undoing: " + top.kind() + ":" + top.label()
                     + " at (" + top.originX() + "," + top.originY() + "," + top.originZ() + ")")
                     .color(Color.GRAY));
         }

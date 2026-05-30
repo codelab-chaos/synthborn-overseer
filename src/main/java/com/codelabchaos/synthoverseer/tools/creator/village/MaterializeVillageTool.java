@@ -243,7 +243,8 @@ public final class MaterializeVillageTool implements Tool {
             try {
                 long jid = journal.append(
                         playerUuid,
-                        "<village:" + plan.name() + ":" + rp.placement.role() + ">",
+                        "village",
+                        plan.name() + " · " + rp.placement.role(),
                         rp.placement.worldOrigin()[0], rp.placement.worldOrigin()[1], rp.placement.worldOrigin()[2],
                         new int[]{ rp.placement.plotCell().cellSize(), 0, rp.placement.plotCell().cellSize() },
                         rp.placement.worldOrigin()[0], rp.placement.worldOrigin()[1], rp.placement.worldOrigin()[2],

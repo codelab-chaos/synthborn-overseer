@@ -50,7 +50,8 @@ public final class UndoLastPlacementTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 32_000L;
 
     private static final String DESCRIPTION =
-            "Undo the calling player's most recent prefab placement. Wraps Hytale's native "
+            "Undo the calling player's most recent placement of any kind (block shape, prefab, "
+                    + "building, village, path, or builder edit). Wraps Hytale's native "
                     + "/undo command (which covers programmatic BlockSelection.place writes) and "
                     + "pops the corresponding entry from the placement journal so list_placements "
                     + "stays in sync. Requires the player to have the hytale:WorldEditor "
@@ -144,7 +145,8 @@ public final class UndoLastPlacementTool implements Tool {
         if (popped != null) {
             b.append(",\"undone\":{");
             b.append("\"id\":").append(popped.id());
-            b.append(",\"prefab_id\":\"").append(escape(popped.prefabId())).append('"');
+            b.append(",\"kind\":\"").append(escape(popped.kind())).append('"');
+            b.append(",\"label\":\"").append(escape(popped.label())).append('"');
             b.append(",\"origin\":[").append(popped.originX()).append(',').append(popped.originY())
                     .append(',').append(popped.originZ()).append(']');
             b.append('}');

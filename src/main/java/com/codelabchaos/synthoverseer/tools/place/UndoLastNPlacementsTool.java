@@ -56,7 +56,7 @@ public final class UndoLastNPlacementsTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 60_000L;
 
     private static final String DESCRIPTION =
-            "Undo the calling player's last N prefab placements in LIFO order (newest first). "
+            "Undo the calling player's last N placements (any kind) in LIFO order (newest first). "
                     + "Wraps Hytale's native /undo dispatched N times and pops N entries from "
                     + "the placement journal so list_placements stays in sync. Cap of "
                     + MAX_BATCH + " per call. Stops at the first /undo failure (typically when "
@@ -179,7 +179,8 @@ public final class UndoLastNPlacementsTool implements Tool {
             if (i > 0) b.append(',');
             PlacementJournal.Entry e = reverted.get(i);
             b.append("{\"id\":").append(e.id());
-            b.append(",\"prefab_id\":\"").append(escape(e.prefabId())).append('"');
+            b.append(",\"kind\":\"").append(escape(e.kind())).append('"');
+            b.append(",\"label\":\"").append(escape(e.label())).append('"');
             b.append(",\"origin\":[").append(e.originX()).append(',').append(e.originY())
                     .append(',').append(e.originZ()).append(']');
             b.append('}');

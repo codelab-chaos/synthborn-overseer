@@ -12,10 +12,19 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Per-player rolling journal of prefab placements made through {@link PlacePrefabTool}.
- * Lets {@code list_placements} answer "what did you put down?" without grepping logs,
- * lets {@code undo_last_placement} pop entries in sync with Hytale's native {@code /undo},
- * and lets {@code remove_placement} restore an arbitrary entry from its block snapshot.
+ * Per-player rolling journal of <em>every</em> world mutation the Overseer makes on a player's
+ * behalf — prefab placements ({@link PlacePrefabTool}), raw block shapes (place_blocks),
+ * materialized buildings/villages, routed paths, and builder commands. Lets
+ * {@code list_placements} answer "what did you put down?" without grepping logs, lets
+ * {@code undo_last_placement} pop entries in sync with Hytale's native {@code /undo}, lets
+ * {@code remove_placement} restore an arbitrary entry from its block snapshot, and feeds the
+ * always-on recent-placements context segment so the Overseer never denies its own builds.
+ *
+ * <p>Each entry carries a {@link Entry#kind() kind} discriminator (e.g. {@code "prefab"},
+ * {@code "blocks"}, {@code "building"}, {@code "village"}, {@code "path"}, {@code "builder"})
+ * and a human/LLM-facing {@link Entry#label() label}. Entries with a captured block snapshot
+ * are selectively restorable; entries without one (oversized regions, or opaque builder
+ * commands whose before-state we can't cheaply snapshot) still list and still LIFO-undo.
  *
  * <h2>Snapshot storage</h2>
  *
@@ -54,7 +63,8 @@ public final class PlacementJournal {
 
     public record Entry(
             long id,
-            @Nonnull String prefabId,
+            @Nonnull String kind,
+            @Nonnull String label,
             int originX, int originY, int originZ,
             int sizeX, int sizeY, int sizeZ,
             int snapMinX, int snapMinY, int snapMinZ,
@@ -82,7 +92,8 @@ public final class PlacementJournal {
      * non-restorable but still appears in {@code list_placements}).
      */
     public synchronized long append(@Nonnull UUID playerUuid,
-                                    @Nonnull String prefabId,
+                                    @Nonnull String kind,
+                                    @Nonnull String label,
                                     int originX, int originY, int originZ,
                                     @Nullable int[] size,
                                     int snapMinX, int snapMinY, int snapMinZ,
@@ -93,7 +104,7 @@ public final class PlacementJournal {
         int sx = size != null && size.length == 3 ? size[0] : 0;
         int sy = size != null && size.length == 3 ? size[1] : 0;
         int sz = size != null && size.length == 3 ? size[2] : 0;
-        stack.push(new Entry(id, prefabId, originX, originY, originZ, sx, sy, sz,
+        stack.push(new Entry(id, kind, label, originX, originY, originZ, sx, sy, sz,
                 snapMinX, snapMinY, snapMinZ, snapDimX, snapDimY, snapDimZ,
                 snapshotBlocks, System.currentTimeMillis()));
         while (stack.size() > MAX_ENTRIES_PER_PLAYER) stack.removeLast();

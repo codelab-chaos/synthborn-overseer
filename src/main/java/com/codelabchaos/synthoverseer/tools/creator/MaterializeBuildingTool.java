@@ -97,9 +97,11 @@ public final class MaterializeBuildingTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 12_000L;
 
     private static final String DESCRIPTION =
-            "Place the player's active BuildingSpec into the world. Call after "
-                    + "propose_building has stored a spec. Default placement: the SW corner of "
-                    + "the floor lands at the player's (x,z), and Y is GROUND-SNAPPED — a "
+            "Place the player's active BuildingSpec into the world. This is step 2 of the "
+                    + "build loop: call propose_building (and optionally revise_spec) FIRST to "
+                    + "author + let the player review the design, then materialize_building to "
+                    + "commit it. Default placement: the SW corner of the floor lands at the "
+                    + "player's position (x,z), and Y is GROUND-SNAPPED — a "
                     + "footprint survey finds the ground and sets origin_y so the floor sits "
                     + "exactly on the terrain. On uneven ground the 'auto' slope_strategy "
                     + "REFUSES steep spots (Y span >= 4) and returns the terrain profile; "
@@ -312,14 +314,16 @@ public final class MaterializeBuildingTool implements Tool {
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
 
         // Journal entry so list_placements / undo_last_placement see this in the player's
-        // stack. Use a synthetic "unsaved:" prefab id since we haven't gone through
-        // save_prefab yet — distinguishes Overseer-generated buildings from catalog placements.
+        // stack. kind="building" distinguishes Overseer-designed buildings (not yet through
+        // save_prefab) from catalog prefab placements. No snapshot: building footprints are
+        // large and we lean on Hytale's native /undo for these — LIFO-undo-only.
         long journalId = 0L;
         int[] size = new int[]{ spec.footprint().length(), spec.height() + roofYOffset(spec), spec.footprint().width() };
         try {
             journalId = journal.append(
                     playerUuid,
-                    "<unsaved:" + spec.name() + ">",
+                    "building",
+                    spec.name(),
                     originX, originY, originZ,
                     size,
                     originX, originY, originZ,

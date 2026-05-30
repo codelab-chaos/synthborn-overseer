@@ -66,7 +66,13 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                     + "when the question genuinely requires lookup, and prefer one tool call to "
                     + "many. Never call the same tool twice with the same arguments. If you've "
                     + "already gathered enough to answer (even partially), summarise — don't "
-                    + "keep enumerating variants.";
+                    + "keep enumerating variants. One or two scans is enough to act or ask a "
+                    + "clarifying question; don't loop scans hunting for certainty. You CANNOT "
+                    + "move, lift, or flatten existing terrain or structures in bulk — there is "
+                    + "no such tool — so if asked, say so plainly instead of scanning repeatedly. "
+                    + "When the [recent-placements] context lists something you placed, trust it: "
+                    + "undo_last_placement, remove_placement <id>, or describe it — never deny "
+                    + "having placed it.";
 
     private enum Role { USER, ASSISTANT, SYSTEM }
 

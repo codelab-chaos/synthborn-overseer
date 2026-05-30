@@ -81,7 +81,10 @@ public final class PlaceBlocksTool implements Tool {
                     + " blocks. Total blocks per call is capped at " + MAX_BLOCKS_PER_CALL
                     + " — if you need a bigger structure, split into multiple calls or use a prefab. "
                     + "Examples: a torch right in front: shape=single, dx=1; a 5-block stone wall "
-                    + "to the north: shape=wall, axis=z, length=5, height=1, dz=2.";
+                    + "to the north: shape=wall, axis=z, length=5, height=1, dz=2. "
+                    + "Every call is journaled and shows up in list_placements / the "
+                    + "recent-placements context — reversible via undo_last_placement, "
+                    + "remove_placement <id>, or Hytale's native /undo.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -106,6 +109,13 @@ public final class PlaceBlocksTool implements Tool {
                     + "direction for row/wall (default \\\"x\\\"). Wall extends along this axis × +y.\"}"
                     + "},"
                     + "\"required\":[\"block\",\"shape\"]}";
+
+    /** Records each placement so it can be listed, selectively removed, and LIFO-undone. */
+    private final PlacementJournal journal;
+
+    public PlaceBlocksTool(@Nonnull PlacementJournal journal) {
+        this.journal = journal;
+    }
 
     @Override @Nonnull public String name() { return NAME; }
     @Override @Nonnull public String description() { return DESCRIPTION; }
@@ -219,6 +229,31 @@ public final class PlaceBlocksTool implements Tool {
             return "{\"error\":\"block id resolves to UNKNOWN for '" + escapeJson(blockName) + "'\"}";
         }
 
+        // Snapshot the bounding box of the intended targets BEFORE writing, so this placement
+        // is journaled and selectively removable just like a prefab. The box is dense even if
+        // the shape is sparse within it — restoring untouched cells is a harmless no-op.
+        int sMinX = Integer.MAX_VALUE, sMinY = Integer.MAX_VALUE, sMinZ = Integer.MAX_VALUE;
+        int sMaxX = Integer.MIN_VALUE, sMaxY = Integer.MIN_VALUE, sMaxZ = Integer.MIN_VALUE;
+        for (int[] rel : relativeCoords) {
+            int wy = py + rel[1];
+            if (wy < 0 || wy > 255) continue;
+            int wx = px + rel[0], wz = pz + rel[2];
+            if (wx < sMinX) sMinX = wx; if (wx > sMaxX) sMaxX = wx;
+            if (wy < sMinY) sMinY = wy; if (wy > sMaxY) sMaxY = wy;
+            if (wz < sMinZ) sMinZ = wz; if (wz > sMaxZ) sMaxZ = wz;
+        }
+        int snapMinX = px, snapMinY = py, snapMinZ = pz, snapDimX = 0, snapDimY = 0, snapDimZ = 0;
+        int[] snapshot = null;
+        if (sMinX <= sMaxX) {
+            snapMinX = sMinX; snapMinY = sMinY; snapMinZ = sMinZ;
+            snapDimX = sMaxX - sMinX + 1; snapDimY = sMaxY - sMinY + 1; snapDimZ = sMaxZ - sMinZ + 1;
+            int volume = snapDimX * snapDimY * snapDimZ;
+            if (volume > 0 && volume <= PlacementJournal.MAX_SNAPSHOT_VOLUME) {
+                snapshot = BlockSnapshots.capture(world, snapMinX, snapMinY, snapMinZ,
+                        snapDimX, snapDimY, snapDimZ);
+            }
+        }
+
         long t0 = System.nanoTime();
         int placed = 0;
         int failed = 0;
@@ -270,13 +305,33 @@ public final class PlaceBlocksTool implements Tool {
                     + " targets were unloaded chunks or out of bounds)\"}";
         }
 
-        StringBuilder b = new StringBuilder(160);
+        // Record in the per-player journal so list_placements / undo_last_placement /
+        // remove_placement can find this build. Snapshot (if captured above) was taken pre-write.
+        long journalId = 0L;
+        try {
+            java.util.UUID uuid = (playerRef != null) ? playerRef.getUuid() : null;
+            if (uuid != null) {
+                String label = blockName + " " + shape + (placed > 1 ? " ×" + placed : "");
+                journalId = journal.append(uuid, "blocks", label,
+                        snapMinX, snapMinY, snapMinZ,
+                        new int[]{ snapDimX, snapDimY, snapDimZ },
+                        snapMinX, snapMinY, snapMinZ,
+                        snapDimX, snapDimY, snapDimZ,
+                        snapshot);
+            }
+        } catch (Throwable t) {
+            LOG.log(Level.WARNING, "[place_blocks] journal append failed (non-fatal)", t);
+        }
+
+        StringBuilder b = new StringBuilder(192);
         b.append("{\"placed\":").append(placed);
         b.append(",\"block\":\"").append(escapeJson(blockName)).append('"');
         b.append(",\"shape\":\"").append(escapeJson(shape)).append('"');
         b.append(",\"origin\":[").append(minX).append(',').append(minY).append(',').append(minZ).append(']');
         b.append(",\"end\":[").append(maxX).append(',').append(maxY).append(',').append(maxZ).append(']');
         if (failed > 0) b.append(",\"failed\":").append(failed);
+        if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
+        b.append(",\"restorable\":").append(snapshot != null);
         b.append('}');
         return b.toString();
     }

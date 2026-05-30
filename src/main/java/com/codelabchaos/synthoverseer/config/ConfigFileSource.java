@@ -32,6 +32,14 @@ public interface ConfigFileSource {
     @Nullable
     Long getLong(@Nonnull String dottedKey);
 
+    /**
+     * Read a boolean value by dotted key (e.g. {@code "llm.allow-fallbacks"}). {@code null}
+     * on miss or when the value is neither a JSON boolean nor a parseable string. Default
+     * implementation returns {@code null} so existing/anonymous sources need not override it.
+     */
+    @Nullable
+    default Boolean getBoolean(@Nonnull String dottedKey) { return null; }
+
     /** Flat map of all configured {@code context.<name>.enabled} entries, by provider name. */
     @Nonnull
     Map<String, Boolean> contextOverrides();

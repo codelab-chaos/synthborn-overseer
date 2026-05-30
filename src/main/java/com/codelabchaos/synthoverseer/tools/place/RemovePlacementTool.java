@@ -55,12 +55,16 @@ public final class RemovePlacementTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 20_000L;
 
     private static final String DESCRIPTION =
-            "Selectively remove a previously placed prefab by journal id, restoring the "
-                    + "original blocks captured at place time. Use this when the player asks "
-                    + "to remove a prefab placed several turns ago — undo_last_placement only "
-                    + "covers the most recent placement (LIFO). Call list_placements first to "
-                    + "see ids. Note: this overwrites any blocks the player placed inside the "
-                    + "bounding box after the original placement.";
+            "Selectively remove a previously placed item by journal id, restoring the "
+                    + "original blocks captured at place time. Works on restorable entries — "
+                    + "block shapes (place_blocks) and prefabs, which snapshot their footprint; "
+                    + "entries marked [lifo-only] (buildings, villages, paths, builder edits) "
+                    + "have no snapshot and can only be reverted newest-first via "
+                    + "undo_last_placement. Use this to remove something placed several turns "
+                    + "ago — undo_last_placement only covers the most recent placement (LIFO). "
+                    + "Call list_placements first to see ids and which are restorable. Note: "
+                    + "this overwrites any blocks the player placed inside the bounding box "
+                    + "after the original placement.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -210,14 +214,15 @@ public final class RemovePlacementTool implements Tool {
         boolean removedFromJournal = journal.removeById(uuid, entryId);
         String who = safeUsername(sender);
         LOG.info("[remove_placement] by=" + who + " id=" + entryId
-                + " prefab=" + entry.prefabId()
+                + " " + entry.kind() + "=" + entry.label()
                 + " restored=" + restored + " failed=" + failed
                 + " journal_removed=" + removedFromJournal
                 + " elapsed=" + elapsedMs + "ms");
 
         StringBuilder b = new StringBuilder(192);
         b.append("{\"ok\":true,\"id\":").append(entryId);
-        b.append(",\"prefab_id\":\"").append(escape(entry.prefabId())).append('"');
+        b.append(",\"kind\":\"").append(escape(entry.kind())).append('"');
+        b.append(",\"label\":\"").append(escape(entry.label())).append('"');
         b.append(",\"restored_blocks\":").append(restored);
         b.append(",\"failed\":").append(failed);
         b.append(",\"elapsed_ms\":").append(elapsedMs);

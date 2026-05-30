@@ -107,7 +107,9 @@ public final class SurroundingsTool implements Tool {
     private static final double RAY_STEP = 0.5;
 
     private static final String DESCRIPTION =
-            "Sonar-style structural scan around a 3D point. Bounces off the first hard "
+            "Use this for a DENSE, nearby (≤~20 blocks) structural read — building footprints, "
+                    + "what's immediately around me, the shape of a room or cave. "
+                    + "Sonar-style structural scan around a 3D point. Bounces off the first hard "
                     + "object in every direction and returns a 3D \"image\" of the visible "
                     + "blocks — crawlers expand through AIR only and report SOLID boundary "
                     + "blocks where they stop. Returns: open-space bounding box, boundary "
@@ -120,7 +122,9 @@ public final class SurroundingsTool implements Tool {
                     + "elsewhere. Coords are [dx,dy,dz] offsets from the scan centre; +x east, "
                     + "+y up, +z south. For finding blocks BURIED behind walls (ore deposits, "
                     + "hidden chests), use prospect_blocks instead. For wide-area surface "
-                    + "terrain (where can I build?, what's to the north?), use scan_terrain.";
+                    + "terrain (where can I build?, what's to the north?), use scan_terrain. "
+                    + "For directional distance-to-the-horizon at long range (how far to the "
+                    + "nearest wall/drop each way), use lidar_sphere.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","

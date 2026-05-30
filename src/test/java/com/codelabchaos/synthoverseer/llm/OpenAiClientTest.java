@@ -91,6 +91,31 @@ class OpenAiClientTest {
         assertTrue(body.contains("\"content\":\"hi\""));
         assertTrue(body.contains("\"temperature\":0.5"));
         assertTrue(body.contains("\"max_tokens\":64"));
+        // No provider routing unless one is supplied — keeps the body identical to pre-feature.
+        assertFalse(body.contains("\"provider\""), "one-arg encode must not emit a provider field");
+    }
+
+    @Test
+    void encodeRequestEmitsProviderRoutingWhenSupplied() {
+        ChatRequest req = ChatRequest.singleTurn("test-model", "sys", "hi");
+        String providerJson = OpenAiClient.buildProviderJson(
+                java.util.List.of("Alibaba", "SiliconFlow"), false);
+        assertNotNull(providerJson);
+        String body = OpenAiClient.encodeRequest(req, providerJson);
+        // provider object sits next to model, before messages, so the cached prefix is stable.
+        assertTrue(body.contains("\"provider\":{\"order\":[\"Alibaba\",\"SiliconFlow\"],\"allow_fallbacks\":false}"),
+                "body should carry the pinned provider order: " + body);
+        assertTrue(body.indexOf("\"provider\"") < body.indexOf("\"messages\""),
+                "provider field must precede messages to keep the cacheable prefix identical");
+    }
+
+    @Test
+    void buildProviderJsonOmittedForOpenRouterDefault() {
+        // Empty order + fallbacks allowed == OpenRouter's own default → omit the field entirely.
+        assertEquals(null, OpenAiClient.buildProviderJson(java.util.List.of(), true));
+        // allow_fallbacks=false alone is still meaningful even without an order list.
+        assertEquals("{\"allow_fallbacks\":false}",
+                OpenAiClient.buildProviderJson(java.util.List.of(), false));
     }
 
     @Test

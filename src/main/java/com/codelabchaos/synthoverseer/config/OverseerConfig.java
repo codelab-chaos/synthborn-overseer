@@ -27,6 +27,19 @@ public final class OverseerConfig {
     public static final String PROP_API_KEY = "overseer.llm.api-key";
     public static final String PROP_MODEL = "overseer.llm.model";
     public static final String PROP_TIMEOUT_MS = "overseer.llm.timeout-ms";
+    /**
+     * Comma-separated OpenRouter upstream-provider names, in preference order (e.g.
+     * {@code "Alibaba,SiliconFlow"}). Pins which upstream serves the model. Empty = let
+     * OpenRouter load-balance freely (its default). Pinning matters for prompt caching:
+     * the KV cache is per-upstream, so a provider switch mid-tool-loop is a cache miss.
+     */
+    public static final String PROP_PROVIDER_ORDER = "overseer.llm.provider-order";
+    /**
+     * Whether OpenRouter may fall back to providers outside {@link #PROP_PROVIDER_ORDER}.
+     * Defaults to {@code true} (OpenRouter's own default). Set {@code false} alongside a
+     * provider order to hard-pin the upstream so the cache prefix survives across rounds.
+     */
+    public static final String PROP_ALLOW_FALLBACKS = "overseer.llm.allow-fallbacks";
     public static final String PROP_CONTEXT_PREFIX = "overseer.context.";
     public static final String PROP_CONTEXT_SUFFIX = ".enabled";
     public static final String PROP_TOOL_PREFIX = "overseer.tool.";
@@ -43,16 +56,24 @@ public final class OverseerConfig {
     public static final String ENV_API_KEY = "OVERSEER_LLM_API_KEY";
     public static final String ENV_MODEL = "OVERSEER_LLM_MODEL";
     public static final String ENV_TIMEOUT_MS = "OVERSEER_LLM_TIMEOUT_MS";
+    public static final String ENV_PROVIDER_ORDER = "OVERSEER_LLM_PROVIDER_ORDER";
+    public static final String ENV_ALLOW_FALLBACKS = "OVERSEER_LLM_ALLOW_FALLBACKS";
+
+    /** OpenRouter's own default when no provider routing is configured. */
+    public static final boolean DEFAULT_ALLOW_FALLBACKS = true;
 
     private final String baseUrl;
     private final String apiKey;
     private final String model;
     private final long timeoutMs;
+    private final java.util.List<String> providerOrder;
+    private final boolean allowFallbacks;
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
     private final java.util.Set<String> execDenylist;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
+                           java.util.List<String> providerOrder, boolean allowFallbacks,
                            Map<String, Boolean> contextOverrides,
                            Map<String, Boolean> toolOverrides,
                            java.util.Set<String> execDenylist) {
@@ -60,6 +81,8 @@ public final class OverseerConfig {
         this.apiKey = apiKey;
         this.model = model;
         this.timeoutMs = timeoutMs;
+        this.providerOrder = java.util.List.copyOf(providerOrder);
+        this.allowFallbacks = allowFallbacks;
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
         this.execDenylist = java.util.Set.copyOf(execDenylist);
@@ -79,6 +102,26 @@ public final class OverseerConfig {
 
         String timeoutRaw = firstNonBlank(reader, file, PROP_TIMEOUT_MS, ENV_TIMEOUT_MS, "llm.timeout-ms", null);
         long timeoutMs = parsePositiveLong(timeoutRaw, DEFAULT_TIMEOUT_MS);
+
+        // Provider routing (OpenRouter): property/env are comma-separated; the file uses a
+        // JSON string array under llm.provider-order. Property/env win over the file.
+        java.util.List<String> providerOrder;
+        String providerRaw = reader.getProperty(PROP_PROVIDER_ORDER);
+        if (isBlank(providerRaw)) providerRaw = reader.getEnv(ENV_PROVIDER_ORDER);
+        if (!isBlank(providerRaw)) {
+            providerOrder = splitCsv(providerRaw);
+        } else {
+            providerOrder = new java.util.ArrayList<>();
+            for (String s : file.getStringList("llm.provider-order")) {
+                String t = s.trim();
+                if (!t.isEmpty()) providerOrder.add(t);
+            }
+        }
+
+        Boolean allowFb = parseBooleanOrNull(reader.getProperty(PROP_ALLOW_FALLBACKS));
+        if (allowFb == null) allowFb = parseBooleanOrNull(reader.getEnv(ENV_ALLOW_FALLBACKS));
+        if (allowFb == null) allowFb = file.getBoolean("llm.allow-fallbacks");
+        boolean allowFallbacks = allowFb != null ? allowFb : DEFAULT_ALLOW_FALLBACKS;
 
         Map<String, Boolean> overrides = new HashMap<>();
         // File first, so system properties override file entries for the same provider.
@@ -123,7 +166,8 @@ public final class OverseerConfig {
             }
         }
 
-        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, overrides, toolOverrides, execDenylist);
+        return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, providerOrder, allowFallbacks,
+                overrides, toolOverrides, execDenylist);
     }
 
     /** Backwards-compatible overload; equivalent to {@code load(reader, ConfigFileSource.EMPTY)}. */
@@ -138,6 +182,16 @@ public final class OverseerConfig {
     public String model() { return model; }
 
     public long timeoutMs() { return timeoutMs; }
+
+    /**
+     * OpenRouter upstream-provider preference order. Empty = no pinning (let OpenRouter
+     * load-balance). Consumed by {@code OpenAiClient} to build the request's {@code provider}
+     * routing field.
+     */
+    public java.util.List<String> providerOrder() { return providerOrder; }
+
+    /** Whether OpenRouter may use providers outside {@link #providerOrder()}. */
+    public boolean allowFallbacks() { return allowFallbacks; }
 
     /** Provider-name → explicit-toggle map. Absent means "use the provider's own default". */
     public Map<String, Boolean> contextOverrides() { return contextOverrides; }
@@ -195,6 +249,26 @@ public final class OverseerConfig {
     private static boolean parseBoolean(String raw) {
         if (raw == null) return false;
         return Boolean.parseBoolean(raw.trim());
+    }
+
+    /** Parse "true"/"false" (case-insensitive). {@code null} when unset/blank/unrecognised. */
+    private static Boolean parseBooleanOrNull(String raw) {
+        if (isBlank(raw)) return null;
+        String t = raw.trim();
+        if (t.equalsIgnoreCase("true")) return Boolean.TRUE;
+        if (t.equalsIgnoreCase("false")) return Boolean.FALSE;
+        return null;
+    }
+
+    /** Split a comma-separated list into trimmed, non-empty entries. */
+    private static java.util.List<String> splitCsv(String raw) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (raw == null) return out;
+        for (String s : raw.split(",")) {
+            String t = s.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
     }
 
     private static boolean isBlank(String s) {

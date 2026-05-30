@@ -49,11 +49,15 @@ public final class ListPlacementsTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     private static final String DESCRIPTION =
-            "List the calling player's recent prefab placements (newest first). Use this when "
-                    + "the player asks 'what did you put down?', 'show me what you placed', or "
-                    + "before calling undo_last_placement to confirm what would be undone. The "
-                    + "journal is in-memory and per-player; placements made before the last "
-                    + "server restart are not recorded.";
+            "List the calling player's recent placements (newest first) — every kind the "
+                    + "Overseer makes: blocks, prefabs, buildings, villages, paths, and builder "
+                    + "edits. Each entry has an id, kind, label, origin, and whether it's "
+                    + "selectively restorable. Use this when the player asks 'what did you put "
+                    + "down?', 'show me what you placed', or before undo_last_placement to "
+                    + "confirm what would be undone. (The recent-placements context already "
+                    + "summarises the latest few each turn — call this for the full stack or "
+                    + "exact ids.) The journal is in-memory and per-player; placements made "
+                    + "before the last server restart are not recorded.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -116,7 +120,8 @@ public final class ListPlacementsTool implements Tool {
             PlacementJournal.Entry e = recent.get(i);
             b.append('{');
             b.append("\"id\":").append(e.id());
-            b.append(",\"prefab_id\":\"").append(escape(e.prefabId())).append('"');
+            b.append(",\"kind\":\"").append(escape(e.kind())).append('"');
+            b.append(",\"label\":\"").append(escape(e.label())).append('"');
             b.append(",\"origin\":[").append(e.originX()).append(',').append(e.originY()).append(',').append(e.originZ()).append(']');
             if (e.sizeX() != 0 || e.sizeY() != 0 || e.sizeZ() != 0) {
                 b.append(",\"size\":[").append(e.sizeX()).append(',').append(e.sizeY()).append(',').append(e.sizeZ()).append(']');

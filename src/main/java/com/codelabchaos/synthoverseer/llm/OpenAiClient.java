@@ -44,12 +44,25 @@ public final class OpenAiClient implements LlmClient {
     private final URI endpoint;
     private final String apiKey;
     private final Duration timeout;
+    /**
+     * Literal JSON object for OpenRouter's {@code provider} routing field, or {@code null}
+     * to omit it. Built once from config — identical on every request, which is the point:
+     * pinning the upstream keeps the per-provider KV cache warm across tool-loop rounds.
+     */
+    @Nullable
+    private final String providerJson;
 
     OpenAiClient(@Nonnull HttpClient http, @Nonnull URI endpoint, @Nonnull String apiKey, @Nonnull Duration timeout) {
+        this(http, endpoint, apiKey, timeout, null);
+    }
+
+    OpenAiClient(@Nonnull HttpClient http, @Nonnull URI endpoint, @Nonnull String apiKey, @Nonnull Duration timeout,
+                 @Nullable String providerJson) {
         this.http = http;
         this.endpoint = endpoint;
         this.apiKey = apiKey;
         this.timeout = timeout;
+        this.providerJson = providerJson;
     }
 
     @Nonnull
@@ -59,7 +72,30 @@ public final class OpenAiClient implements LlmClient {
         HttpClient http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
-        return Optional.of(new OpenAiClient(http, endpoint, config.apiKey(), Duration.ofMillis(config.timeoutMs())));
+        String providerJson = buildProviderJson(config.providerOrder(), config.allowFallbacks());
+        return Optional.of(new OpenAiClient(http, endpoint, config.apiKey(),
+                Duration.ofMillis(config.timeoutMs()), providerJson));
+    }
+
+    /**
+     * Build OpenRouter's {@code provider} routing object from config, or {@code null} when
+     * there's nothing to pin (no order + fallbacks allowed = OpenRouter's default behavior,
+     * so we omit the field to keep the request body unchanged from before this feature).
+     */
+    @Nullable
+    static String buildProviderJson(@Nonnull List<String> order, boolean allowFallbacks) {
+        if (order.isEmpty() && allowFallbacks) return null;
+        StringBuilder sb = new StringBuilder(64).append('{');
+        if (!order.isEmpty()) {
+            sb.append("\"order\":[");
+            for (int i = 0; i < order.size(); i++) {
+                if (i > 0) sb.append(',');
+                sb.append('"').append(Json.escape(order.get(i))).append('"');
+            }
+            sb.append("],");
+        }
+        sb.append("\"allow_fallbacks\":").append(allowFallbacks).append('}');
+        return sb.toString();
     }
 
     @Nonnull
@@ -91,7 +127,7 @@ public final class OpenAiClient implements LlmClient {
 
     @Nonnull
     private ChatResponse attemptChat(long callId, @Nonnull ChatRequest request, int attempt) {
-        String body = encodeRequest(request);
+        String body = encodeRequest(request, providerJson);
 
         LOG.info("[llm #" + callId + "/" + attempt + "] -> POST " + endpoint
                 + " model=" + request.model()
@@ -159,8 +195,18 @@ public final class OpenAiClient implements LlmClient {
 
     @Nonnull
     static String encodeRequest(@Nonnull ChatRequest request) {
+        return encodeRequest(request, null);
+    }
+
+    @Nonnull
+    static String encodeRequest(@Nonnull ChatRequest request, @Nullable String providerJson) {
         StringBuilder json = new StringBuilder();
         json.append("{\"model\":\"").append(Json.escape(request.model())).append("\"");
+        // OpenRouter upstream pinning. Stable across rounds, so it lives next to the model
+        // rather than per-message — keeps the cacheable prefix identical each tool-loop round.
+        if (providerJson != null && !providerJson.isBlank()) {
+            json.append(",\"provider\":").append(providerJson);
+        }
         json.append(",\"messages\":[");
         for (int i = 0; i < request.messages().size(); i++) {
             if (i > 0) json.append(',');

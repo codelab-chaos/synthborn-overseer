@@ -24,6 +24,25 @@ class OverseerConfigTest {
     }
 
     @Test
+    void providerRoutingDefaultsToNoPinningAndFallbacksAllowed() {
+        OverseerConfig cfg = OverseerConfig.load(MapPropertyReader.empty());
+        assertTrue(cfg.providerOrder().isEmpty(), "no pinning by default");
+        assertTrue(cfg.allowFallbacks(), "OpenRouter default is fallbacks allowed");
+    }
+
+    @Test
+    void providerRoutingParsesFromSystemProperties() {
+        OverseerConfig cfg = OverseerConfig.load(new MapPropertyReader(
+                Map.of(OverseerConfig.PROP_PROVIDER_ORDER, " Alibaba , SiliconFlow ",
+                        OverseerConfig.PROP_ALLOW_FALLBACKS, "false"),
+                Map.of()));
+
+        assertEquals(java.util.List.of("Alibaba", "SiliconFlow"), cfg.providerOrder(),
+                "comma-separated order is trimmed into a clean list");
+        assertFalse(cfg.allowFallbacks());
+    }
+
+    @Test
     void systemPropertyTakesPrecedenceOverEnvVar() {
         OverseerConfig cfg = OverseerConfig.load(new MapPropertyReader(
                 Map.of(OverseerConfig.PROP_BASE_URL, "http://prop:1234/v1"),

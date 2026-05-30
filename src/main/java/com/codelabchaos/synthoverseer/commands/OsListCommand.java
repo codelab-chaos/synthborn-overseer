@@ -73,7 +73,7 @@ public final class OsListCommand extends AbstractWorldCommand {
         for (PlacementJournal.Entry e : entries) {
             String age = humanise(Duration.ofMillis(now - e.placedAtMillis()));
             String tag = e.isRestorable() ? "[restorable]" : "[lifo-only]";
-            String line = "  #" + e.id() + " " + tag + " " + e.prefabId()
+            String line = "  #" + e.id() + " " + tag + " " + e.kind() + ":" + e.label()
                     + " @ (" + e.originX() + "," + e.originY() + "," + e.originZ() + ")"
                     + "  " + age + " ago";
             context.sendMessage(Message.raw(line).color(Color.WHITE));

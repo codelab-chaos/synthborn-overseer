@@ -37,6 +37,9 @@ import com.codelabchaos.synthoverseer.tools.creator.SavedPrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.builder.BuilderCommandsCatalog;
 import com.codelabchaos.synthoverseer.tools.builder.ListBuilderCommandsTool;
 import com.codelabchaos.synthoverseer.tools.builder.RunBuilderCommandTool;
+import com.codelabchaos.synthoverseer.tools.crafting.BenchRecipesTool;
+import com.codelabchaos.synthoverseer.tools.crafting.CraftableFromInventoryTool;
+import com.codelabchaos.synthoverseer.tools.crafting.LookupRecipeTool;
 import com.codelabchaos.synthoverseer.tools.creator.village.CurrentVillageStore;
 import com.codelabchaos.synthoverseer.tools.memory.ForgetTool;
 import com.codelabchaos.synthoverseer.tools.memory.ListMemoriesTool;
@@ -315,6 +318,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListMemoriesTool(memoryStore),
                 new UpdateMemoryTool(memoryStore),
                 new ForgetTool(memoryStore),
+                // Crafting tools (B-1, 2026-05-29). Read-only; cross-reference
+                // CraftingRecipe.getAssetMap() and the player's inventory.
+                new LookupRecipeTool(),
+                new BenchRecipesTool(),
+                new CraftableFromInventoryTool(),
                 // BuilderTools bridge (M8, 2026-05-29). Single dispatcher + browser; the
                 // catalog itself lives in the bundled JSON resource. Dispatcher is
                 // default-deny via its own enabled() override — flip with

@@ -1,0 +1,136 @@
+{
+  "_doc": "Curated catalog of Hytale BuilderTools commands the Overseer can dispatch on behalf of the player. v1 = ~17 commands covering selection, volume writes, clipboard, transform, undo/redo, and shape builders — the 'create buildings / villages / landscapes' workflow. Sound/combat/inventory/admin commands deliberately excluded; add them here when a use case emerges.",
+  "_format": "Each command has: name (Hytale slash-command name without leading '/'), category, description (LLM-facing), and params (ordered list of {name, type, required, desc} that the dispatcher uses to format the command line). The runtime command line is constructed as: '<name> <param1Value> <param2Value> ...' joined by spaces. Optional params are emitted only when supplied.",
+  "_permission_note": "All commands require the hytale:WorldEditor permission group. The dispatcher does not check this at validation time; Hytale's CommandManager refuses at dispatch time and we surface that as a structured error.",
+  "version": 1,
+  "commands": [
+    {
+      "name": "pos1",
+      "category": "selection",
+      "description": "Set the FIRST corner of the world-editor selection. Pair with pos2 to define a bounding box for fillblocks / clearblocks / replace / copy / cut / move / hollow / stack. Coords are world space (absolute integers).",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ]
+    },
+    {
+      "name": "pos2",
+      "category": "selection",
+      "description": "Set the SECOND corner of the world-editor selection. Use after pos1 to define the bbox.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ]
+    },
+    {
+      "name": "deselect",
+      "category": "selection",
+      "description": "Clear the current world-editor selection. Use between unrelated region ops so a stale bbox doesn't get reused.",
+      "params": []
+    },
+    {
+      "name": "fillblocks",
+      "category": "write",
+      "description": "Fill every cell of the current pos1..pos2 selection with one block id. Always overwrites — existing blocks are replaced. The undo stack covers this so /undo (or /osu) reverts it. Block ids are Hytale snake_case (e.g. 'Rock_Stone', 'Wood_Trunk_Oak', 'Soil_Grass').",
+      "params": [
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to fill with"}
+      ]
+    },
+    {
+      "name": "clearblocks",
+      "category": "write",
+      "description": "Set every cell of the current pos1..pos2 selection to Empty (air). Equivalent to fillblocks with the air block id but explicit and safer. Reversible via undo.",
+      "params": []
+    },
+    {
+      "name": "replace",
+      "category": "write",
+      "description": "Replace every occurrence of one block id with another inside the current pos1..pos2 selection. Cells that don't match 'from' are left alone. The renovation primitive — use for 'change all the dirt walls to stone' rather than undoing and rebuilding.",
+      "params": [
+        {"name": "from_block", "type": "string", "required": true, "desc": "Block id to match"},
+        {"name": "to_block", "type": "string", "required": true, "desc": "Block id to substitute"}
+      ]
+    },
+    {
+      "name": "hollow",
+      "category": "write",
+      "description": "Hollow out the interior of the current pos1..pos2 selection — keep the outer shell, set the interior to Empty. Useful for turning a solid cube into a room with walls/floor/ceiling.",
+      "params": []
+    },
+    {
+      "name": "copy",
+      "category": "clipboard",
+      "description": "Copy the contents of the current pos1..pos2 selection into the player's clipboard. Paste later at a new origin with the paste command. Clipboard survives until cleared or overwritten by another copy.",
+      "params": []
+    },
+    {
+      "name": "cut",
+      "category": "clipboard",
+      "description": "Like copy, but also clears the source region to Empty. Useful for relocating a structure in one step.",
+      "params": []
+    },
+    {
+      "name": "paste",
+      "category": "clipboard",
+      "description": "Paste the clipboard contents into the world. Without args, anchors at the player's current pos1 (or current standing position depending on Hytale's mode). Reversible via undo.",
+      "params": []
+    },
+    {
+      "name": "move",
+      "category": "transform",
+      "description": "Translate the contents of the current pos1..pos2 selection by (dx, dy, dz) blocks. The source cells become Empty; the destination cells get the moved contents. The 'move this whole house 2 east' tool.",
+      "params": [
+        {"name": "dx", "type": "integer", "required": true, "desc": "Translation along +X"},
+        {"name": "dy", "type": "integer", "required": true, "desc": "Translation along +Y"},
+        {"name": "dz", "type": "integer", "required": true, "desc": "Translation along +Z"}
+      ]
+    },
+    {
+      "name": "flip",
+      "category": "transform",
+      "description": "Mirror the contents of the current pos1..pos2 selection along an axis (x, y, or z). Useful for symmetry — flip a built house to its mirror image.",
+      "params": [
+        {"name": "axis", "type": "string", "required": true, "desc": "Axis to mirror across: 'x', 'y', or 'z'"}
+      ]
+    },
+    {
+      "name": "rotate",
+      "category": "transform",
+      "description": "Rotate the contents of the current pos1..pos2 selection by 90 / 180 / 270 degrees around the vertical (Y) axis. Useful for re-orienting a structure to face a different direction.",
+      "params": [
+        {"name": "degrees", "type": "integer", "required": true, "desc": "Rotation angle: 90, 180, or 270"}
+      ]
+    },
+    {
+      "name": "undo",
+      "category": "history",
+      "description": "Undo the most recent BuilderTools edit (LIFO). Covers fillblocks, clearblocks, replace, copy/cut/paste, move, flip, rotate, hollow, stack — every command in this catalog that writes to the world. Survives across restarts (engine-managed stack).",
+      "params": []
+    },
+    {
+      "name": "redo",
+      "category": "history",
+      "description": "Re-apply the most recently undone BuilderTools edit. Pair with undo for 'oops, no, actually keep that' flows.",
+      "params": []
+    },
+    {
+      "name": "wall",
+      "category": "shape",
+      "description": "Build a wall along the perimeter of the current pos1..pos2 selection out of the given block id. Sets the outer ring of cells to the block while leaving the interior alone.",
+      "params": [
+        {"name": "block", "type": "string", "required": true, "desc": "Block id for the wall"}
+      ]
+    },
+    {
+      "name": "stack",
+      "category": "shape",
+      "description": "Stack N copies of the current pos1..pos2 selection along a direction. Useful for repeating a column / pillar / wall section. Direction is the axis (+x/-x/+y/-y/+z/-z).",
+      "params": [
+        {"name": "count", "type": "integer", "required": true, "desc": "Number of stacked copies (1-32)"},
+        {"name": "direction", "type": "string", "required": true, "desc": "Stack direction: '+x', '-x', '+y', '-y', '+z', '-z'"}
+      ]
+    }
+  ]
+}

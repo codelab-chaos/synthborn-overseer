@@ -1,7 +1,9 @@
 package com.codelabchaos.synthoverseer;
 
 import com.codelabchaos.synthoverseer.commands.OsCommand;
+import com.codelabchaos.synthoverseer.commands.OsListCommand;
 import com.codelabchaos.synthoverseer.commands.OsTestVillageCommand;
+import com.codelabchaos.synthoverseer.commands.OsuCommand;
 import com.codelabchaos.synthoverseer.config.ConfigFileSource;
 import com.codelabchaos.synthoverseer.config.JsonConfigFileSource;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
@@ -32,7 +34,17 @@ import com.codelabchaos.synthoverseer.tools.creator.RatePrefabTool;
 import com.codelabchaos.synthoverseer.tools.creator.ReviseSpecTool;
 import com.codelabchaos.synthoverseer.tools.creator.SavePrefabTool;
 import com.codelabchaos.synthoverseer.tools.creator.SavedPrefabCatalog;
+import com.codelabchaos.synthoverseer.tools.builder.BuilderCommandsCatalog;
+import com.codelabchaos.synthoverseer.tools.builder.ListBuilderCommandsTool;
+import com.codelabchaos.synthoverseer.tools.builder.RunBuilderCommandTool;
 import com.codelabchaos.synthoverseer.tools.creator.village.CurrentVillageStore;
+import com.codelabchaos.synthoverseer.tools.memory.ForgetTool;
+import com.codelabchaos.synthoverseer.tools.memory.ListMemoriesTool;
+import com.codelabchaos.synthoverseer.tools.memory.MemoryStore;
+import com.codelabchaos.synthoverseer.tools.memory.RecallTool;
+import com.codelabchaos.synthoverseer.tools.memory.RememberTool;
+import com.codelabchaos.synthoverseer.tools.memory.UpdateMemoryTool;
+import com.codelabchaos.synthoverseer.context.providers.MemoryIndexProvider;
 import com.codelabchaos.synthoverseer.tools.creator.village.MaterializeVillageTool;
 import com.codelabchaos.synthoverseer.tools.creator.village.ProposeVillageTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
@@ -98,6 +110,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private LabelResolver labelResolver;
     private PromptPipeline pipeline;
     private CurrentVillageStore currentVillageStore;
+    private PlacementJournal placementJournal;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -153,6 +166,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return currentVillageStore;
     }
 
+    /** Exposed for {@code /osu} + {@code /os-list} — fast undo/list without an LLM round-trip. */
+    @Nonnull
+    public PlacementJournal placementJournal() {
+        return placementJournal;
+    }
+
     /**
      * Directory under the deployed save's {@code mods/synthoverseer/} where this plugin's
      * config, generated artefacts (e.g. {@code console-commands.md}), and per-player state
@@ -186,6 +205,18 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // (Story 4.9) reads it every turn to inject top-rated entries as design references.
         SavedPrefabCatalog savedPrefabCatalog = SavedPrefabCatalog.load(synthoverseerDir());
 
+        // Persistent memory store (side-quest, 2026-05-29). File-backed MD files under
+        // <save>/synthoverseer/memory/ — per-player + shared "world" namespace. Shared by
+        // the 5 memory tools AND the always-on MemoryIndexProvider that injects the index
+        // into every prompt. Declared here so MemoryIndexProvider can take it as a ctor arg.
+        MemoryStore memoryStore = new MemoryStore(synthoverseerDir().resolve("memory"));
+
+        // BuilderTools catalog (M8, 2026-05-29). Loaded from the bundled JSON resource. Shared
+        // by run_builder_command (dispatcher) + list_builder_commands (browser). The catalog
+        // is the curated v1 subset (~17 commands) covering selection / volume writes /
+        // clipboard / transform / undo / shape builders — the "make me a thing" loop.
+        BuilderCommandsCatalog builderCatalog = BuilderCommandsCatalog.load();
+
         // Context plugin harness — register every provider here. Order = order they land in
         // the system prompt. New providers: implement ContextProvider, add to this list.
         //
@@ -203,7 +234,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new HytaleLoreProvider(),
                 new PlayerInfoProvider(),
                 new CreatorPrimerProvider(),
-                new SavedPrefabContextProvider(savedPrefabCatalog)
+                new SavedPrefabContextProvider(savedPrefabCatalog),
+                new MemoryIndexProvider(memoryStore)
         );
         contextRegistry = new ContextRegistry(providers);
         promptBuilder = new PromptBuilder(contextRegistry);
@@ -233,7 +265,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // Per-player rolling journal of prefab placements. Shared between PlacePrefabTool
         // (writes) and ListPlacementsTool / UndoLastPlacementTool (reads + pop). In-memory
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
-        PlacementJournal placementJournal = new PlacementJournal();
+        placementJournal = new PlacementJournal();
 
         // Structural role catalog for M4. Story 4.10: auto-harvest from the live
         // BlockType registry, then merge operator overrides from
@@ -276,6 +308,19 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new SavePrefabTool(currentSpecStore, savedPrefabCatalog),
                 new ListSavedPrefabsTool(savedPrefabCatalog),
                 new RatePrefabTool(savedPrefabCatalog),
+                // Persistent memory tools (side-quest, 2026-05-29). See MemoryStore + the
+                // MemoryIndexProvider for the always-on index segment that pairs with these.
+                new RememberTool(memoryStore),
+                new RecallTool(memoryStore),
+                new ListMemoriesTool(memoryStore),
+                new UpdateMemoryTool(memoryStore),
+                new ForgetTool(memoryStore),
+                // BuilderTools bridge (M8, 2026-05-29). Single dispatcher + browser; the
+                // catalog itself lives in the bundled JSON resource. Dispatcher is
+                // default-deny via its own enabled() override — flip with
+                // overseer.tool.run_builder_command.enabled=true.
+                new RunBuilderCommandTool(builderCatalog),
+                new ListBuilderCommandsTool(builderCatalog),
                 // list_commands + exec_command stay REGISTERED but are default-disabled —
                 // their enabled() methods default to false now, so they're hidden from the
                 // LLM tool advertisement until someone sets overseer.tool.list_commands.enabled=true
@@ -296,6 +341,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
 
         getCommandRegistry().registerCommand(new OsCommand(this));
         getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
+        getCommandRegistry().registerCommand(new OsuCommand(this));
+        getCommandRegistry().registerCommand(new OsListCommand(this));
 
         String mode = config.isStubMode() ? "stub" : "live";
         String model = config.model() == null ? "<unset>" : config.model();

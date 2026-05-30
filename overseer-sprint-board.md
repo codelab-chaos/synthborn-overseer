@@ -1462,62 +1462,112 @@ Risks:
 - Pre-state snapshot for fill/replace at 4,096 cells = up to 4,096 × ~4 bytes of pre-state in the journal entry. Acceptable for in-memory; would need compression once M6.5 ships persistent journal.
 - Refusal cases: bedrock, world-edge, claimed-region writes. v1 just attempts and lets the chunk-write fail; v2 adds proactive refusals.
 
-### Story M6.2: Ghost Preview Mode + volume outline (backlog, 2026-05-29)
+### Story M6.2: Ghost Preview Mode — full design (backlog, 2026-05-29; design completed 2026-05-29)
 
-Status: Backlog. **Foundation for all region-scope tools** (M6.3 move, M6.4 copy/paste, M6.5 flatten). Promoted from late-stage UX polish to a prerequisite after the dev-session discussion confirmed: shipping copy/move without a visible volume indicator is unsafe — the LLM mis-interpreting "copy that house" and grabbing the wrong region is the single highest-impact failure mode in the toolset.
+Status: Backlog, design-ready. **Foundation for all region-scope tools** (M6.3 move, M6.4 copy/paste, M6.5 flatten). The single highest-impact safety mechanism in the toolset — without it, "copy that house over there" is a leap of faith the LLM frequently gets wrong.
 
-**Goal:** before any non-trivial write or region-scope read commits, show the player exactly which voxels will be affected as a transparent/outlined "ghost" they can rotate around, then confirm, adjust, or dismiss. Closes the loop where the LLM has to guess right the first time or commit-then-undo.
+**SDK research completed.** `com.hypixel.hytale.server.core.universe.world.ParticleUtil.spawnParticleEffect(String id, Vector3d pos, List<Ref<EntityStore>> recipients, ComponentAccessor)` is the load-bearing primitive — confirmed in the javap'd SDK reference. **Audience-targeted** — particles can be rendered only to the ghost owner. ~35 existing particle effects in `_Assets/Server/Particles/` + `_Assets/Server/Item/Block/Particles/` (Crystal, Dust, GlassMagic, totem-style effects). No "wireframe outline" stock effect exists; we composite point particles along bbox edges.
 
-**Two-step protocol:**
+#### Two ghost flavours
 
-1. Every write tool can be invoked with `mode: "ghost"` (or via a wrapper `preview_<tool>`). Instead of committing, it stores the planned writes in a per-player **GhostStore** keyed by a new `ghost_id`, and asks Hytale to render the ghost.
-2. `manifest_ghost(ghost_id)` writes the captured plan for real (and journals it). `adjust_ghost(ghost_id, delta)` translates the ghost by an offset. `dismiss_ghost(ghost_id)` clears it.
+Different use cases want different mechanics. Forcing one shape onto both makes the system worse.
 
-**Terminology — settled:** v1 uses **`manifest_ghost` / `dismiss_ghost`** as the ghost-to-real and ghost-to-cancelled verbs. Distinct from the existing `materialize_building` / `materialize_village` verbs (which compile a typed spec into placements) so the LLM keeps the two mental models separated. Magical/directorial voice fits the Overseer's character. The rename is a one-day refactor if a future test session pushes back.
+**Selection Ghost — particle-only outline, zero world-write**
 
-**Rendering — both layers baseline (not stretch):**
+For "you're about to copy/move/inspect THIS region" — the player needs to see the **bbox**, not the contents.
 
-- **Layer 1 — placeholder block fill** at every cell the ghost would touch. v1 uses a visually distinct id (suggest a glass variant tinted via the Overseer's particle system if Hytale supports per-block tinting). Lets the player see the actual shape, slot by slot.
-- **Layer 2 — blue glowy volume outline** along the ghost's bbox. Baseline, not stretch, because region operations (copy/move/paste) are useless without it — the LLM telling the player "copying a 12×8×6 region from (X,Y,Z) to (X',Y',Z')" is unverifiable without seeing the bbox in-world. Research spike likely lands on `ApplyEffectInteraction` / `EntityEffect` / particle emitters; if Hytale doesn't expose a clean outline API, fall back to a thin shell of placeholder blocks around the bbox perimeter.
+- 8 corner particles + edge-spaced particles every 2-3 blocks along the 12 bbox edges
+- Recipient list = `[ownerPlayerRef]` → only the owner sees them
+- Re-spawned every ~3 seconds on a scheduled task so they persist; stop the task on confirm/dismiss/expire
+- Zero chunk writes, zero journal entries, zero impact on other players' view
+- Use cases: `copy_region` source select, `move_volume` source AND destination simultaneously, `flatten_area` target Y plane, `replace_blocks` affected-region indicator, `block_at` cluster preview
 
-**Volume-indicator use cases beyond pure ghost-mode writes:**
+**Build Ghost — Glass-Clear placeholder fill + selection-ghost outline**
 
-- `copy_region`'s SOURCE selection — outline the captured bbox before the player confirms. Without this, "copy that house over there" is a leap of faith.
-- `paste_region`'s DESTINATION origin — outline where the captured volume will land before commit.
-- `move_volume`'s source AND destination simultaneously (different outline colours: source highlight + destination ghost).
-- `flatten_area`'s target Y plane — outline the cells that'll be filled-up vs cleared-down.
+For "you're about to BUILD this thing" — the player needs to see the **shape**, slot by slot.
 
-For these read-or-select cases, the same outline machinery is reused without a pending-write payload — call them "selection ghosts" if it helps the docs.
+- Place `Glass_Clear` (or equivalent bundled transparent block — see "v1 placeholder block selection" below) at every cell the ghost would write to. Semi-transparent so the player can see surrounding terrain through the preview.
+- Plus the selection-ghost outline around the bbox so the boundary is unambiguous
+- All players in the area see the placeholder blocks (SDK doesn't audience-filter block writes) — acceptable tradeoff per multi-player overlap policy below
+- Tracks the original block id+type at each cell in the `GhostStore` entry; `manifest_ghost` writes the real plan; `dismiss_ghost` restores originals via the same chunk-write path
+- Use cases: every write tool's preview mode (`materialize_building`, `materialize_village`, `place_blocks`, `place_prefab`, `materialize_*` in build flow, `fill_volume`, `move_volume` destination, `paste_region` destination)
 
-**LLM-facing conversation flow:**
+#### Tool surface (6 new + `mode` flag on every existing write tool)
 
-```
-player: build me a Tudor shed here
-overseer: [creates ghost-7 with 5×4 shed at (X,Y,Z) — outline + placeholder blocks visible in-world]
-         "ghost-7 ready — 5×4 shed at (X,Y,Z). 'confirm', 'adjust 2 east', or 'dismiss'"
-player: nah, 3 to the north
-overseer: [adjust_ghost('ghost-7', [0,0,-3])]
-         "shifted. confirm?"
-player: yes
-overseer: [manifest_ghost('ghost-7')]
-         "manifested. journal id 42."
-```
+| Tool | Args | Notes |
+|---|---|---|
+| existing write tools | …existing args + optional `mode: "ghost"` | Same tools, new flag. When `mode=ghost`, returns `ghost_id` instead of committing. Default behaviour unchanged so no contract break |
+| `manifest_ghost` | `ghost_id` | Commit. Restore-then-place: clear placeholders, write the real payload, append journal entries (one per placement), kill particle scheduler |
+| `adjust_ghost` | `ghost_id, delta: [dx, dy, dz]` | Translate. Restore at old positions, re-write placeholders + outline at new. Re-captures originals for any new cells. Idempotent on `[0,0,0]` |
+| `dismiss_ghost` | `ghost_id` | Cancel: restore originals, clear particles, drop GhostStore entry. No journal entry (nothing was ever placed for real) |
+| `list_ghosts` | (none) | Show pending ghosts for the caller — id, type (selection/build), bbox, age, expires-in. Server-log line per call for debugging |
+| `show_ghost` | `ghost_id` | Re-emit particles + (for build ghosts) re-place placeholders if they got disturbed. Recovery if the player got teleported away and the chunks unloaded |
 
-**Acceptance:**
+#### Terminology — locked
 
-- Every write tool accepts `mode: "ghost"`; calling without the flag preserves today's commit-immediately behaviour, so no contract break.
-- `manifest_ghost`, `adjust_ghost`, `dismiss_ghost` round-trip cleanly.
-- Volume outline visible in-world at any ghost's bbox (selection or pending-write).
-- Ghosts auto-expire after N minutes (suggest 10) so abandoned previews don't accumulate.
-- Player-visible chat hint when a ghost is pending: "you have 1 pending ghost (ghost-7). say 'confirm', 'dismiss', or 'show'."
-- Ghost rendering works even when the player walks away from the bbox (outline persists until confirm/dismiss/expire).
-- Multiple ghosts per player allowed (player can stack a region-copy ghost AND a build ghost mid-conversation); each has its own id.
+**`manifest_ghost` / `dismiss_ghost` / `adjust_ghost`** — magical/directorial voice fits the Overseer's character. Distinct from the existing `materialize_building` / `materialize_village` verbs (which compile a typed spec into placements) so the LLM keeps the two mental models separated. Decision documented; no re-litigation.
 
-**Risks / open questions:**
+#### Auto-policy — opt-in per call
 
-- Server-side placeholder-block rendering may interact weirdly with persistence (do the placeholder blocks get saved to disk?). v1 must write them to memory-only chunk state if Hytale supports that, or clear them on shutdown.
-- Outline-rendering API may not exist at the fidelity we want; v1 spike confirms before scoping. Acceptable fallback: thin shell of placeholder blocks around the bbox perimeter (12-edge wireframe). Less pretty but functional.
-- Multiple players + overlapping ghosts → potential visual interference. v1: each player only sees their own ghosts. Stretch: shared ghosts for collaborative build sessions.
+The LLM passes `mode: "ghost"` explicitly when it wants a preview. **Story M6.7 (renovation primer) teaches the LLM "always ghost for region ops or any write touching > 10 blocks; commit directly only for small targeted tweaks."** Most controllable, fastest iteration loop on small tweaks, biggest safety win on big writes — relies on prompt engineering rather than tool-level magic.
+
+#### Multi-player overlap policy — stacked, last-write-wins on placeholders
+
+**Decision:** ghosts CAN overlap each other (within the same player or across players). Behaviour:
+
+- Placeholder blocks: last writer wins visually. Cell shows whichever ghost wrote to it most recently.
+- Original capture: **first-ghost-wins**. The first ghost to touch a cell records its original world state; subsequent ghosts in the same cell do NOT re-record (they would otherwise capture the previous ghost's placeholder as "original" and restore-on-dismiss would leave placeholders in the world).
+- `dismiss_ghost` restores from the recorded original. If multiple ghosts share cells, dismissing one ghost restores those cells; cells still held by a remaining ghost get re-written by that ghost's next particle/scheduler tick. Mild flicker possible at the overlap during dismissal; not a bug, just a visual.
+- `manifest_ghost` writes the real payload at every cell the ghost OWNS — overlapping cells get committed if they're in this ghost's plan, even if another ghost has a placeholder there. The other ghost's `dismiss_ghost` will then revert the cell to the original recorded BEFORE any ghost touched it, not to the now-committed state. Mitigation: when manifesting a ghost, **update the original-capture for any cell now shared with a sibling ghost to the just-committed state**, so a subsequent dismissal of the sibling correctly restores the new reality. Encode this in a small `onManifest` hook in the GhostStore.
+
+The user knowingly picked stacking over refuse-on-intersect because preview-side flexibility > strictness. The complexity above is the cost.
+
+#### v1 placeholder block selection
+
+`Glass_Clear` (or the closest bundled transparent block id). To verify before implementation: run `list_block_roles` + `prefab_details` against a few candidates to confirm:
+
+1. Block is placeable via `chunk.setBlock`
+2. Block has no auto-physics/gravity that would dislodge it
+3. Block is visually distinct enough that a player can't mistake the ghost for a real glass build
+4. Block doesn't trigger lighting recalc storms at large volumes (could lag the client)
+
+If `Glass_Clear` fails one of these, fall back candidates: `Glass_Frosted`, `Magic_Crystal_*` variants, or a Hytale skybox-style block. Document the chosen id + rationale in the implementation.
+
+#### Lifecycle + edge cases
+
+**TTL:** 10 minutes from creation. Auto-dismiss + restore on expiry. Player gets a chat warning at -2 min: "ghost-7 expires in 2 minutes; say 'confirm' or 'show' to keep it." Scheduler runs on the Overseer-LLM executor; restore hops to world thread.
+
+**Server restart:** **GhostStore MUST be persisted to disk.** Build ghosts have placeholder blocks committed to chunk storage — on restart, those blocks survive but the GhostStore entry tracking them would vanish, leaving orphaned placeholders in the world. Persistence strategy:
+
+- BSON sidecar per save: `<save>/synthoverseer/ghosts/<playerUuid>.ghosts.bson` (mirrors the per-player journal layout in M6.6).
+- Append on create/adjust, full-rewrite on manifest/dismiss/expire.
+- On server startup, iterate every player's ghost file and either: (a) **immediately restore originals + delete the ghost entries** (safe default — assume player wants a clean world on rejoin), or (b) keep them pending with reduced TTL ("you have 1 ghost from last session — confirm or dismiss within 5 minutes"). I'd recommend (a) for v1; (b) is a polish item.
+- Either way: the persistence story IS infrastructure overlap with M6.6 placement journal. Same disk-layout pattern, same write-atomicity needs. Build both stories on a shared `PersistentSidecarStore` helper.
+
+**Chunks unload:** placeholder blocks stay (chunk data persists), particles stop rendering until the player returns. `show_ghost` re-emits particles; placeholders are still there from the original write.
+
+**Player disconnects mid-ghost:** scheduler keeps ticking until TTL or until player reconnects + does anything. If they reconnect within TTL, particles re-spawn on next `/os` call (the prompt builder's player-info segment can mention pending ghosts so the LLM volunteers a reminder).
+
+**Adjustment intersects original:** `adjust_ghost` restore-then-write order matters when old and new bboxes overlap. Restore originals at OLD cells first, THEN write placeholders at NEW cells — overlapping cells get the new placeholder. Original capture for the new cells correctly samples post-restore world state. Document in the ghost-store implementation.
+
+**Cancelled-mid-restore failures:** if `dismiss_ghost` fails partway through restoration (chunk unload, crash), some cells stay as placeholders. Mitigation: log every restore step; on next `list_ghosts` call, detect orphaned placeholders by checking that the cell still matches `Glass_Clear` AND a recorded original exists; offer the player a `repair_ghost(ghost_id)` finishing pass. v1 can ship without `repair_ghost` and rely on `undo_last_placement` recovery; promote to first-class if it becomes a real failure mode.
+
+#### Acceptance
+
+- All existing write tools accept `mode: "ghost"`; calling without the flag preserves commit-immediately behaviour (zero contract break).
+- `manifest_ghost`, `adjust_ghost`, `dismiss_ghost`, `list_ghosts`, `show_ghost` round-trip cleanly with realistic LLM transcripts.
+- Volume outline visible in-world at any ghost's bbox (selection or build), via `ParticleUtil.spawnParticleEffect` with audience targeting.
+- Build ghost placeholders cleared on confirm AND dismiss; persistent ghost-store survives restart and cleans up orphans on startup.
+- Ghosts auto-expire after 10 min; player gets a 2-min warning.
+- Multi-ghost stacking works: two players can overlap; dismissing one restores correctly without disturbing the other.
+- M6.7 primer updated with "when to ghost / when not to ghost" guidance before any region-op tool ships.
+
+#### Risks / open questions remaining
+
+- **Particle visual fidelity.** No stock "wireframe edge" particle exists. Composite of point particles every 2-3 blocks along edges; tune density during implementation. May look chunky for very small (3×3) ghosts; acceptable for the volume sizes this is meant for (>10 cells).
+- **Lighting recalc storms.** Placing Glass_Clear at 1000+ cells (large build ghosts) might trigger client-side lighting passes that stutter. Mitigation: cap build-ghost cell count to match the same 4096-cell ceiling as M6.1 volume tools; very large builds preview as selection ghosts only (outline + a chat-text summary of what would land).
+- **Chunk-unload during long previews.** If the player walks far away while a 10-minute ghost is pending, chunk data may unload+reload. Placeholders survive (persistent), but verify the restore-on-dismiss path handles "chunk not currently loaded" by either loading or deferring. Implementation detail; not a blocker.
+- **Particle effect tuning.** Pick which of the existing effects looks best for the volume outline + ground line. Likely a quick "try Crystal, GlassMagic, Totem_Heal_Lines_Constant" iteration during implementation, not a story-level decision.
 
 ### Story M6.3: `move_volume` — translate a region of blocks (backlog, 2026-05-29)
 
@@ -1592,6 +1642,70 @@ Risks:
 Status: Backlog. Documentation / prompt-engineering pass once M6.1-M6.5 ship.
 
 Today's `creator-primer.md` teaches the LLM the build flow (propose → materialize → revise). After renovation tools land we need an analogous primer for the edit flow: "to change an existing structure, prefer `replace_blocks` over undo+rebuild," "use `block_at` before any single-cell decision," "any region-scope tool (`copy_region`, `move_volume`, `paste_region`) MUST be ghost-previewed first — the player needs to see the source/destination bboxes before committing," "`move_volume` overlapping moves are rejected — chain two moves or use clear+place." Otherwise the LLM keeps reaching for `place_blocks` and `undo_last_placement` even after better tools exist.
+
+---
+
+## Milestone 7: Asset Authoring — Overseer as Mod Author (DREAM tier, 2026-05-29)
+
+Status: Dream / stretch goal. Not on the active roadmap; captured during the post-memory side-quest while discussing whether the Overseer could create runtime weapons. The unblocking insight: **externalise the binary-format work**. The Overseer becomes the creative director and structured-spec author; external tools translate specs into the binary assets the game expects; a server restart picks up the result.
+
+The architecture flips the question from "can we register new items live?" (no, as far as the public SDK shows) to "can we author new items between server restarts?" (yes, with the right pipeline).
+
+### Architecture sketch
+
+```
+[LLM Overseer]                          [tools/overseer/asset-gen/]                 [Filesystem + restart]
+  designs structured spec          ─→     texture-gen.js (image gen API)        ─→   .png
+  (weapon stats + texture          ─→     voxel-compose.js (spec → blockymodel) ─→   .blockymodel
+   concept + model spec +          ─→     item-writer.js (JSON assembly)        ─→   .json
+   recipe + interactions ref)                                                         │
+                                                                                      ▼
+                                                                              mods/SynthOverseer/generated/...
+                                                                                      │
+                                                                                      ▼
+                                                                          tools/server/start-server.js restart
+                                                                                      │
+                                                                                      ▼
+                                                                            asset system picks up on boot
+                                                                            → new weapon live in-game
+```
+
+### Tier ladder (cheapest first)
+
+| Tier | Content type | Effort | Dependencies |
+|---|---|---|---|
+| **T1** | New weapons reusing existing models with new textures + stats + recipes | Low | Texture-gen pipeline + item JSON writer. No model authoring |
+| **T2** | New blocks (cube model implicit), new consumables, new armor textures | Medium | T1 plus block JSON shape research |
+| **T3** | New weapon shapes, new prop models, new decoration sets | High | T1/T2 plus `.blockymodel` format research + voxel composer |
+| **T4** | LLM-designed new attack interactions / entity behaviours / full mod-content suites | Stretch | Deep SDK research into interaction asset reload |
+
+### Stories (each filed when M7 actually enters the active roadmap)
+
+- **M7.0 — Spike: confirm no live-asset-reload API exists.** ~1 hour. Spelunk the actual jar (not just the public SDK reference) for any `loadAsset` / `registerItem` / `addAsset` accessor. If one exists, this whole milestone gets simpler — no restart needed.
+- **M7.1 — Texture generation tool.** Node script under `tools/overseer/asset-gen/` calling an image-gen API (Stable Diffusion / DALL-E / local ComfyUI). Saves PNGs to a designated path. LLM-facing tool `generate_texture(concept, size, output_path)`.
+- **M7.2 — `.blockymodel` format research spike.** Find documentation, reverse-engineer, or locate an open tool (Blockbench plugin etc.) that emits it. Without this, T3+ is blocked.
+- **M7.3 — Voxel composition tool.** Once M7.2 lands, build a `tools/overseer/asset-gen/voxel-compose.js` that takes a structured voxel spec from the LLM and emits a `.blockymodel`. Constrained-generation prompt shape so the LLM doesn't have to do free-form 3D reasoning.
+- **M7.4 — `design_weapon` LLM tool (Tier 1 version).** Composes JSON for a new weapon reusing an existing model + LLM-described texture. Writes files to a staging dir; chats back "ready, restart server to activate."
+- **M7.5 — Auto-restart flow.** Optional sugar: the design tool offers `--restart` to trigger the existing `tools/server/start-server.js` cycle after writing files. Player confirms before the restart fires.
+- **M7.6 — Generalise to other content types** (Tier 2): blocks, consumables, armor textures, etc. Each gets its own `design_X` tool sharing the texture-gen + JSON-write infrastructure.
+
+### Why this is the right shape
+
+**Constrained generation beats free-form.** LLMs are bad at free-form 3D modelling but excellent at *structured spec authoring* ("8×1×24 blade along Y, 6×1×2 crossguard at Y=0, 2×2×6 handle from Y=-6 to Y=0"). The voxel composer translates that into a binary format; the LLM never has to touch bytes.
+
+**Texture generation is already a solved problem.** Image-gen APIs deliver usable 64×64 PNGs from a one-sentence prompt. The texture path is the cheapest leg of the pipeline.
+
+**The restart cycle is fine.** We already have `node tools/overseer/redeploy.js --restart` driving full server cycles in under 30 seconds. Adding a "new content boot" path on top of that is mechanically trivial.
+
+### What this doesn't yet solve
+
+- **Authoring new attack mechanics.** Item JSONs reference `Interactions` by ID (e.g. `"Primary": "Knife_Attack"`). Adding *new* interactions probably requires the same asset reload story as items — research-blocked until M7.0 + a follow-up spike.
+- **Quality of LLM-generated 3D models.** Even with constrained voxel specs, LLM-authored weapons will look amateur next to hand-crafted Hytale art. Acceptable for "see what happens" experiments, probably not for shippable mods.
+- **Recipe + economy balance.** The LLM picking ingredient quantities and ItemLevel values without any constraint will produce unbalanced items. Could pair with a "validate against existing tier" linter later.
+
+### When this becomes active
+
+M7 enters the active roadmap when M6 (renovation tools) and M5.3 (runtime tool tests) are both green. Until then, file new ideas here so they don't get lost. The dream is real — just not yet.
 
 ---
 

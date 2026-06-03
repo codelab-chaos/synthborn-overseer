@@ -42,6 +42,18 @@ Replies today appear all at once after the full pipeline resolves. Streaming tok
 
 A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
 
+### [ ] Overseer Can Evaluate A Prefab Footprint Before Placing It
+
+A `prefab_placement_sonar({prefab_id, center?, search_radius?, margin?})` tool should scan the surface under and around a candidate prefab footprint, report ground height, slope, collision/obstruction risk, and ranked candidate origins. Lets the Overseer choose a placement that meets the ground cleanly before calling `place_prefab`.
+
+### [ ] Overseer Can Preview A Prefab As A Ghost Before Final Placement
+
+A ghost-placement flow should show the selected prefab at a proposed origin, ask the player "is this the spot?", then either finalize the real prefab or dismiss/adjust the preview. This likely builds on `highlight_volume`, transparent placeholder blocks, or a custom particle effect; needs a spike to pick the best server-visible visualization.
+
+### [ ] Players Can Run Prefab Placement Preview Commands Without The LLM
+
+Slash commands should expose the same placement-preview abilities directly: mark a cube/rectangle/volume, run a prefab placement sonar scan, preview/adjust/dismiss a ghost prefab, and confirm placement. These commands double as concrete runtime tests and as player-operable controls when the LLM is not needed.
+
 ### [ ] Overseer Can Warp The Player To Coordinates Or A Named Point
 
 A `warp_player({x, y, z})` or `warp_player({named_point})` tool would let the Overseer respond to "take me to my house" by dispatching `/tp` or equivalent.
@@ -139,6 +151,10 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 ### [X] Overseer Tool: Removes A Specific Past Placement By Id
 
 `remove_placement({id})` restores the original block snapshot for a journal entry, even if it isn't the most recent one. Lets the LLM revert the 10th-most-recent placement without reverting the nine between. Bounded by `PlacementJournal.MAX_SNAPSHOT_VOLUME` — very large prefabs skip the snapshot and must use `undo_last_placement` instead. See `RemovePlacementTool`.
+
+### [X] Overseer Tool: Highlights A Cube, Rectangle, Or Volume In-World
+
+`highlight_volume({min_x, min_y, min_z, max_x, max_y, max_z, label?, color?, duration_seconds?})` draws a pulsing particle wireframe around a bbox. A single cube is `min == max`; a rectangle is a one-block-thick bbox; a placed prefab can be highlighted by `journal_id`. Pairs with `list_highlights` and `clear_highlight` for confirmation loops. See `HighlightVolumeTool`.
 
 ### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
 

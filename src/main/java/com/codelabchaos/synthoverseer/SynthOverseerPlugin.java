@@ -14,6 +14,7 @@ import com.codelabchaos.synthoverseer.context.PromptBuilder;
 import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
+import com.codelabchaos.synthoverseer.context.providers.RuntimeContextProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
 import com.codelabchaos.synthoverseer.input.OverseerKeybindListener;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
@@ -258,6 +259,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new HytaleLoreProvider(),
                 new PlayerInfoProvider(),
                 new CreatorPrimerProvider(),
+                // Operator-authored files under <save>/mods/synthoverseer/context/.
+                // Hot-read every prompt turn so prefab/style/placement guidance can evolve
+                // while the server is running.
+                new RuntimeContextProvider(synthoverseerDir().resolve("context")),
                 new SavedPrefabContextProvider(savedPrefabCatalog),
                 new MemoryIndexProvider(memoryStore),
                 // Always-on journal of what the Overseer has placed for this player — stops it

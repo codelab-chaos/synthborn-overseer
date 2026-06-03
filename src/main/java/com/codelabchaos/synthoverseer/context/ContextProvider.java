@@ -35,8 +35,8 @@ public interface ContextProvider {
     boolean enabled(@Nonnull OverseerConfig config);
 
     /**
-     * Called on the world thread. Safe to read components from {@code store}. Must not block on
-     * IO; defer that to the executor if the provider ever needs it (none do today).
+     * Called on the world thread. Safe to read components from {@code store}. Keep any local
+     * file reads small and bounded; defer slow, remote, or unbounded IO to the executor.
      *
      * @param playerEntity nullable — non-player callers (RCON, console, ambient watchers) have
      *                     no player attached. Player-specific providers should return null when

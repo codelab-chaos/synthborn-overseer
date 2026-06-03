@@ -514,6 +514,22 @@ Ambient-nudge change shipped:
 
 Foundation for Epic D's village layer, but useful on its own — players ask the Overseer "where should I build my house?" / "what's to the north?" / "is there water nearby?" all the time, and `query_surroundings`'s 7-15 block sonar is too local to answer. M5 ships a wider-scope scanner the LLM can use for terrain reasoning.
 
+### Prefab Placement Task Sequence (backlog, 2026-06-02)
+
+The placement loop should be a repeatable process the LLM learns, not a lucky one-shot call to `place_prefab`.
+
+Target sequence:
+
+1. **Choose prefab**: use `search_prefabs` for candidates, then `prefab_details` for footprint, anchor, category, and block composition. Prefer real catalog ids over guessed paths.
+2. **Scan suggested location**: run `prefab_placement_sonar` around the player's requested spot, using the selected prefab's footprint plus margin. This is a footprint-aware surface scan, not the broader sector scan from `scan_terrain`.
+3. **Fit placement**: study the surface profile and prefab details; choose the candidate origin with acceptable ground contact, slope, foundation depth, chunk-loaded coverage, and no collision/obstruction warnings.
+4. **Show and confirm**: use `highlight_volume` to mark the exact cube, rectangle, or prefab footprint bbox the Overseer intends to use. For larger placements, prefer a future ghost prefab preview. Ask the player to confirm when the placement is not obviously trivial.
+5. **Place prefab**: call `place_prefab` with the chosen offsets / origin and the slope or bury strategy implied by the sonar result.
+6. **Inspect result**: run a short post-placement sonar pulse (`query_surroundings`, `lidar_sphere`, or a future `placement_inspection_sonar`) from the player / prefab center to see whether the build looks grounded and unobstructed.
+7. **Repair or retry**: if the result is bad, use `remove_placement({id})` when the journal entry is restorable, otherwise `undo_last_placement`, then return to step 3 with a better candidate origin or placement strategy.
+
+LLM primer requirement: once `prefab_placement_sonar` ships, update `creator-primer.md` so the model treats this as the normal prefab workflow. Direct `place_prefab` without a fit scan should be reserved for trivial, tiny, or explicitly user-confirmed placements.
+
 #### Story M5.1: `scan_terrain` Tool — Sectored Spatial Awareness
 
 Status: Closed (2026-05-29). Live `/os what's around me?` and `/os where should I build a house?` smoke ready for in-game verification.
@@ -633,6 +649,179 @@ Risks / things to watch:
 - Doesn't catch LLM-interaction problems (the actual sonar incident: LLM picked radius=16 when it should have picked 64). That's an explicit non-goal of this story — the LLM-tool-interaction tests come later, on top of this layer.
 
 Related: [[sprint-board:Story 4.X]] `/os-test-village` is the existing precedent for "call the tool directly from a slash command with hardcoded args to validate mechanics without paying for an LLM round-trip." This story generalises that pattern across the whole tool registry.
+
+#### Story M5.4: `prefab_placement_sonar` Tool — Footprint-Aware Surface Fit Scan (backlog, 2026-06-02)
+
+Status: Open. First tool to build for the prefab-placement workflow. This is the missing read-only step between "the LLM picked a prefab" and "the LLM writes it into the world."
+
+`scan_terrain` answers "where are good buildable patches nearby?" `prefab_placement_sonar` answers "for THIS prefab footprint, near THIS suggested location, which exact origins fit the ground best?"
+
+Tool sketch:
+
+`prefab_placement_sonar({prefab_id, center_x?, center_z?, search_radius?, margin?, candidate_step?, max_candidates?, slope_tolerance?, collision_scan_height?})`
+
+Defaults:
+
+- `center_x/center_z`: calling player's position.
+- `search_radius`: 8 blocks. Enough to adjust around "put it here" without wandering away from the user's intent.
+- `margin`: 2 blocks around the prefab footprint. Lets the Overseer see approach space, nearby trees/walls, and small adjustments.
+- `candidate_step`: 1 or 2 blocks. Start dense; raise if profiling says no.
+- `max_candidates`: 8 ranked suggestions in the response.
+- `slope_tolerance`: default 1 for flat, allow 3 for "cut into gentle hill" behavior.
+- `collision_scan_height`: default to prefab bbox height, capped. Used to detect occupied voxels above the target surface where the prefab would land.
+
+Result shape:
+
+```json
+{
+  "prefab_id": "Monuments/Incidental/Grasslands/Houses/Plains/...",
+  "prefab_footprint": {"min":[-2,0,-3], "size":[7,5,9], "anchor":[0,0,0]},
+  "search": {"center":[120,64,-40], "radius":8, "margin":2, "candidate_step":1},
+  "candidates": [
+    {
+      "origin":[124,67,-42],
+      "score": 91,
+      "decision":"good_fit",
+      "ground_y":67,
+      "slope_span":1,
+      "bury_depth_suggestion":1,
+      "slope_strategy_suggestion":"flat",
+      "columns_scanned":99,
+      "columns_unloaded":0,
+      "collision_count":0,
+      "surface_top_blocks":{"Soil_Grass":88, "Foliage_Grass":11},
+      "warnings":[]
+    }
+  ],
+  "best_origin":[124,67,-42],
+  "summary":"Best fit is 4 east, 2 north: flat grass, no collisions, bury_depth=1."
+}
+```
+
+Acceptance:
+
+- Tool is read-only and default-enabled only if the operator enables it like other world-read tools.
+- Resolves `prefab_id` the same way `place_prefab` does: catalog details first for bbox metadata, then `BlockSelection` bounds when catalog metadata is absent.
+- Uses straight-down surface rays per column over the prefab footprint plus `margin`, sharing or extracting from `GroundSurveyHelpers` instead of duplicating top-down scan logic.
+- Evaluates multiple candidate origins inside `search_radius`, ranks them by flatness, loaded coverage, low collision count, surface material sanity, and closeness to the requested center.
+- Detects obvious collision/obstruction risk: non-air cells inside the prefab's would-be occupied volume above the selected ground plane, trees/foliage in footprint, fluids, existing structure blocks, and unloaded chunks.
+- Returns enough placement hints for `place_prefab`: origin/offset, `slope_strategy_suggestion`, `bury_depth_suggestion`, terrain profile, and warnings.
+- Unit tests cover ranking, slope rejection, collision penalty, unloaded-column penalty, margin handling, and deterministic output from synthetic scan data.
+- Runtime test coverage added to M5.3 scope: direct invocation near the player returns at least one candidate or a useful refusal reason.
+
+Implementation notes:
+
+- Start with catalog-backed footprints: `PrefabCatalog.Entry.footprint().min/max/size` and `anchor`. Fallback to `BlockSelection.hasSelectionBounds()` when the prefab exists but is not indexed.
+- Reuse `PrefabFoundationDetector.detect(selection, names)` to suggest bury depth, matching `PlacePrefabTool` so the scan and write tool agree.
+- Collision scan can start conservative: sample the bbox volume and count non-air cells, with a cap to avoid huge-prefab cost. Later we can refine to ignore blocks the prefab would intentionally replace only when preview/confirmation exists.
+- Ranking should be explainable, not opaque: include per-candidate warning strings and score components if the first LLM trials need more grounding.
+- Keep write behavior out of this tool. It never places, ghosts, clears, or journals; it only tells the LLM how to call `place_prefab` safely.
+
+LLM process update:
+
+- `creator-primer.md` should teach: `search_prefabs` -> `prefab_details` -> `prefab_placement_sonar` -> `highlight_volume` / ghost preview -> player confirmation -> `place_prefab` -> post-placement scan -> `remove_placement` / retry if bad.
+- If the player says "exactly here, don't adjust," the LLM may call `prefab_placement_sonar` with `search_radius=0` and either warn before placing or proceed with the user's explicit instruction.
+
+#### Story M5.5: Placement Confirmation Markers — Point, Rectangle, Volume (backlog, 2026-06-02)
+
+Status: Open / partially implemented. `highlight_volume` already exists and can mark a bbox with pulsing particles. This story tightens it into the standard "Overseer points at what it means" confirmation tool before prefab placement and destructive edits.
+
+Use cases:
+
+- **Point to one cube**: player says "that block?" or Overseer asks "do you mean this cube?" Use `highlight_volume` with `min == max`.
+- **Mark a rectangle**: show a footprint on the ground before a prefab lands. Use a one-block-thick bbox at the proposed surface Y.
+- **Mark a volume**: show the full bbox of a prefab, previous journal entry, clear/fill target, or copied region.
+- **Confirm placement**: after `prefab_placement_sonar` chooses an origin, mark the proposed footprint/bbox and ask "is this the spot?" before `place_prefab` when the placement is large or ambiguous.
+
+Acceptance:
+
+- `creator-primer.md` teaches the LLM to use `highlight_volume` for ambiguous references and pre-placement confirmation.
+- Tool description explicitly says a single cube is `min == max`, a ground rectangle is a one-block-thick bbox, and a previous placement can be highlighted by `journal_id`.
+- Visual effect is reliable in the live server: test at least one single cube, one flat rectangle, and one prefab journal bbox. Record the particle id and visibility behavior in `overseer-discoveries.md`.
+- If current wireframe beams are too subtle or broadcast to the wrong audience, spike alternative particle ids / audience parameters and update `HighlightVolumeTool`.
+- Add runtime tool test coverage under M5.3: `highlight_volume` with a 1x1x1 bbox returns ok, appears in `list_highlights`, and `clear_highlight` removes it.
+
+Implementation notes:
+
+- Existing code already supports explicit bbox, `journal_id`, label, color, and duration. The story may be mostly prompt/docs/runtime verification plus particle tuning.
+- Keep this non-destructive. It should not place placeholder blocks or modify terrain; that belongs to ghost preview below.
+- For prefab confirmation, the bbox can come from `prefab_placement_sonar` result + `PrefabCatalog.Entry.footprint`.
+
+#### Spike M5.6: Ghost Prefab Preview Before Final Placement (backlog, 2026-06-02)
+
+Status: Open spike. We have pieces of this working conceptually (`highlight_volume`, placement journal, snapshot restore, M6.2 ghost design), but need a live-server visualization decision before committing to a full ghost system.
+
+Question:
+
+What is the best server-side way to show "this prefab will go here" before final placement?
+
+Candidate approaches:
+
+- **Selection ghost only**: use `highlight_volume` around the prefab bbox and maybe a ground footprint rectangle. Lowest risk, no block writes, but does not show the actual shape.
+- **Transparent placeholder blocks**: temporarily fill the prefab's occupied cells or bbox with a transparent block such as `Glass_Clear`, then restore on dismiss. Shows mass/shape, but writes to the world and needs persistence/cleanup.
+- **Particle skeleton**: render particles along the prefab bbox, footprint, doorway/front edge, and maybe sparse sampled occupied cells. No block writes, more informative than bbox-only, but may be visually noisy or expensive.
+- **Actual prefab then rollback**: place the real prefab, ask for confirmation, then keep it or remove/undo. Easiest mechanically because `place_prefab` works, but risky: the preview is a real write and failures leave real blocks.
+
+Spike acceptance:
+
+- Try the top two visualization candidates in overseer-test with one small prefab and one medium prefab.
+- Document which candidate is viable for v0 in `overseer-sprint-board.md` or `overseer-discoveries.md`: visual quality, cleanup risk, multiplayer visibility, chunk unload behavior, and whether it survives server restart safely.
+- Decide whether ghost preview belongs as:
+  - `place_prefab({..., mode:"ghost"})` plus `manifest_ghost` / `dismiss_ghost`, aligning with M6.2, or
+  - a narrower `preview_prefab_placement` / `confirm_prefab_placement` pair just for prefab placement.
+- Confirm how player approval is represented in the LLM loop: conversational "yes/place it" should map to `manifest_ghost` or `place_prefab` using a stored preview id, not require the LLM to recompute the origin.
+
+Recommended v0 lean:
+
+- Ship `highlight_volume` confirmation first.
+- Use `prefab_placement_sonar` + bbox/footprint marker for safe placement decisions.
+- Promote transparent placeholder or particle-skeleton ghost only after the spike proves cleanup and visual fidelity.
+
+#### Story M5.7: Console Commands For Placement Preview + Runtime Testing (backlog, 2026-06-02)
+
+Status: Open. Every new placement-preview ability needs a slash-command path in addition to the LLM tool path. The command path serves two purposes:
+
+- **Concrete runtime tests**: the developer can stand in-world and run a deterministic command to verify highlight particles, prefab fit sonar, ghost preview, confirm/dismiss cleanup, and placement journaling.
+- **Player agency**: players can use the same abilities directly when they know exactly what they want, without paying for an LLM round trip.
+
+Command surface sketch:
+
+| Command | Purpose |
+|---|---|
+| `/os-mark cube <x> <y> <z> [color] [duration]` | Highlight one exact block (`min == max`). |
+| `/os-mark rect <x1> <z1> <x2> <z2> [y] [color] [duration]` | Highlight a one-block-thick ground rectangle / footprint. Defaults `y` to player floor Y. |
+| `/os-mark volume <min_x> <min_y> <min_z> <max_x> <max_y> <max_z> [color] [duration]` | Highlight an arbitrary bbox. |
+| `/os-mark placement <journal_id> [color] [duration]` | Highlight a previous placement bbox from `PlacementJournal`. |
+| `/os-mark clear [id|all]` | Clear one or all active highlights for the player. |
+| `/os-prefab-sonar <prefab_id> [radius] [margin]` | Run `prefab_placement_sonar` at the player's position and print the top candidates. |
+| `/os-prefab-preview <prefab_id> [candidate_index|x z]` | Show the proposed prefab location using the chosen preview mode from M5.6. If M5.6 is not implemented yet, fall back to bbox/footprint `highlight_volume`. |
+| `/os-prefab-confirm [preview_id]` | Finalize the active ghost/preview placement. |
+| `/os-prefab-dismiss [preview_id]` | Dismiss the active ghost/preview and restore any temporary state. |
+| `/os-prefab-adjust <preview_id> <dx> <dy> <dz>` | Nudge a pending preview and re-render it. |
+
+Naming notes:
+
+- `os-mark` is the direct player-facing marker verb. It can ship before prefab sonar and ghost preview.
+- `os-prefab-*` commands are placement workflow helpers. Keep them separate from `/os` so they do not invoke the LLM.
+- Existing commands stay as-is: `/os-list` lists real placements; `/osu` undoes the latest real placement.
+
+Acceptance:
+
+- Commands invoke the same underlying tools/stores as the LLM flow (`highlight_volume`, `prefab_placement_sonar`, ghost preview store, `place_prefab`) instead of duplicating world logic.
+- Each command requires a real player context and reports concise chat output plus structured server-log detail.
+- Read-only commands (`os-mark`, `os-prefab-sonar`) are safe for ordinary players if the underlying tool is enabled; write/finalize commands follow the same permission/default-deny posture as `place_prefab`.
+- `/os-mark cube` -> `list_highlights` -> `/os-mark clear` works in a live server without an LLM.
+- `/os-prefab-sonar` can be used as the runtime smoke test for M5.4: it prints best candidate origin, slope span, collision count, and warnings.
+- `/os-prefab-preview` can be used as the runtime smoke test for M5.6: preview appears, adjust moves it, dismiss cleans up, confirm creates a real `PlacementJournal` entry.
+- Command usage is discoverable via `/os commands` or a small `/os-help placement` section once implemented.
+
+Implementation notes:
+
+- Use the existing `AbstractWorldCommand` pattern from `OsuCommand`, `OsListCommand`, and `OsTestVillageCommand`.
+- Start with `OsMarkCommand` because `highlight_volume` already exists. It gives immediate value for pointing at a cube/rectangle/volume and lets us tune the visual marker.
+- Once `prefab_placement_sonar` exists, add `OsPrefabSonarCommand` as a thin wrapper around the tool with canned argument parsing.
+- Once ghost preview exists, add `OsPrefabPreviewCommand` or a small command family. Store a per-player active preview id so "confirm" does not require recomputing candidate placement.
+- Keep command parsing simple and forgiving; advanced JSON-shaped control stays in the LLM tool layer.
 
 ### Epic D: Village Layer
 

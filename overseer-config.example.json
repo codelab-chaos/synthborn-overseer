@@ -12,7 +12,11 @@
   },
   "context": {
     "player-location": { "enabled": true },
-    "world-time":      { "enabled": true }
+    "world-time":      { "enabled": true },
+    "runtime-context": {
+      "enabled": true,
+      "_note": "Hot-read .md/.txt/.json files from <save>/mods/synthoverseer/context/ every prompt turn."
+    }
   },
   "tool": {
     "search_npc":         { "enabled": false },

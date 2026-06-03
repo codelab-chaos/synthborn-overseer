@@ -212,6 +212,11 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         });
     }
 
+    /** Public bridge for non-UI callers such as the Ability2 packet listener. */
+    public void closeFromKeybind() {
+        close();
+    }
+
     private void appendLocked(ChatMsg msg) {
         history.add(msg);
         while (history.size() > MAX_HISTORY) {

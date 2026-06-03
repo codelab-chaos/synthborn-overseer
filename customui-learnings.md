@@ -272,6 +272,38 @@ public final class OverseerKeyListener implements PacketWatcher {
 
 ---
 
+## 2026-06-02 — VERIFIED: hotbar slot 9 can toggle `/os ui`
+
+We tried the appealing "bind a client key to Ability2" route first. The listener registered,
+but pressing likely controls such as E / "Resize Stack" produced no `Ability2` packet in the
+server log. The controls UI labels are not a reliable map to protocol `InteractionType`s, and
+some keys are client/UI-local.
+
+The reliable route is hijacking a gameplay action that definitely reaches the server. Pressing
+hotbar key `9` sends a `SyncInteractionChains` packet like:
+
+```
+[overseer-keybind] inbound interactions player=Gigantomancer chains=SwapFrom(initial=true,active=2,target=8,entity=-1)
+```
+
+Slot indexes are zero-based, so `target=8` means hotbar slot 9. `OverseerKeybindListener`
+now registers a `PlayerPacketFilter`, detects `InteractionType.SwapFrom && targetSlot == 8`,
+removes that chain from the packet (or blocks the packet if it was the only chain), then on
+the world thread:
+
+1. sends `CancelInteractionChain(chainId, forkedId)` so the client stops predicting the slot
+   switch,
+2. calls `player.getInventory().setActiveHotbarSlot(ref, previousSlot, store)`,
+3. sends `SetActiveSlot(InventoryComponent.HOTBAR_SECTION_ID, previousSlot)`, and
+4. opens/closes the existing `OverseerPromptPage` — exactly the same chat dialog as `/os ui`.
+
+**Rule:** for custom single-key UI launch in v0, use hotbar `9`, not `Ability2`. This is a
+deliberate hijack: players effectively give up normal slot-9 switching while SynthOverseer is
+installed. If that feels too costly later, make the hijacked slot configurable or move to a
+proper client-side keybind once Hytale exposes one.
+
+---
+
 ## 2026-05-28 — Meta: check the community ecosystem before declaring something impossible
 
 The previous entry's wrong conclusion came from searching only the local doc mirrors and sample mods I already had cloned. A 30-second web search for `Hytale mod button on screen` would have surfaced HyUI, MultipleHUD, and the Okey keybind mod immediately. **Rule for future spikes: always run at least one web query before writing a "this is not possible in Hytale" entry.**

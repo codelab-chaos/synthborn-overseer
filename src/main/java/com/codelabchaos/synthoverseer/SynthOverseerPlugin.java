@@ -15,6 +15,7 @@ import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
+import com.codelabchaos.synthoverseer.input.OverseerKeybindListener;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
@@ -126,6 +127,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private CurrentVillageStore currentVillageStore;
     private PlacementJournal placementJournal;
     private HighlightRegistry highlightRegistry;
+    private OverseerKeybindListener keybindListener;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -394,6 +396,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         labelResolver = new LabelResolver(new LabelResource());
 
         pipeline = new PromptPipeline(this);
+        keybindListener = new OverseerKeybindListener(this);
+        keybindListener.register();
 
         getCommandRegistry().registerCommand(new OsCommand(this));
         getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
@@ -451,6 +455,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
     @Override
     protected void shutdown() {
         getLogger().at(Level.INFO).log("SynthOverseer shutting down.");
+        if (keybindListener != null) {
+            keybindListener.shutdown();
+            keybindListener = null;
+        }
         if (executor != null) {
             executor.shutdownNow();
             try {

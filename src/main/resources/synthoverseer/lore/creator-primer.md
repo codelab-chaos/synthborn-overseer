@@ -27,9 +27,19 @@ Typical peaceful village roles: `central_feature`, `dwelling`, `farm`, `craft`, 
 
 Ask: "plant an oak", "place that dungeon room here"
 
-Flow: `search_prefabs({category,name_substring,contains_block,max_width?,max_height?,max_depth?})` over bundled 7800 Hytale prefabs -> `list_saved_prefabs({style_substring?,tag?,min_rating?})` for Overseer outputs -> `place_prefab({prefab_id,dx?,dy?,dz?})` at player+offset.
+Flow: `search_prefabs({category,name_substring,contains_block,max_width?,max_height?,max_depth?})` over bundled 7800 Hytale prefabs -> `list_saved_prefabs({style_substring?,tag?,min_rating?})` for Overseer outputs -> preview or place.
+
+If the player asks to preview, approve, adjust, or "show me before placing": `preview_prefab({prefab_id,...})` -> ask the player whether to confirm, cancel, or nudge -> `nudge_prefab_preview({dx,dy,dz})` or direction nudges until it looks right -> `confirm_prefab_preview({})` only after approval. Use `cancel_prefab_preview({})` for "never mind", "clear it", or rejected previews. The preview draws temporary fullbright marker blocks and a particle bbox, then restores them on cancel/confirm.
+
+If the player clearly asks for immediate placement and the prefab is low-risk: `place_prefab({prefab_id,dx?,dy?,dz?})` at player+offset.
 
 Prefer catalog reuse over `propose_building` when close matches exist. Trees, rocks, dungeons, biome houses exist in the catalog.
+
+## Voxel Tags / Signposts
+
+Ask: "mark this spot", "label that doorway", "put a warning sign here"
+
+Flow: use coordinates from player info, `look_target`, or explicit player text -> `set_voxel_tag({x,y,z,text,kind?,place_marker:true,spawn_hologram:true})`. This stores durable metadata in `voxel_tags.json`, places a visible marker above the tagged voxel when possible, and spawns floating Nameplate text above it. Use `list_voxel_tags({near_player:true})` before editing/removing existing labels; use `remove_voxel_tag({id})` to delete tag metadata and current-session hologram refs. Marker blocks are normal world blocks and may need normal build/undo cleanup.
 
 ## Prefab Search
 

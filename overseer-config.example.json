@@ -31,6 +31,10 @@
         "query_surroundings":     { "enabled": true },
         "prospect_blocks":        { "enabled": true },
         "scan_terrain":           { "enabled": true },
+        "preview_prefab":         { "enabled": true },
+        "nudge_prefab_preview":   { "enabled": true },
+        "confirm_prefab_preview": { "enabled": true },
+        "cancel_prefab_preview":  { "enabled": true },
         "place_prefab":           { "enabled": true },
         "search_prefabs":         { "enabled": true },
         "prefab_details":         { "enabled": true },
@@ -40,7 +44,10 @@
         "remove_placement":       { "enabled": true },
         "highlight_volume":       { "enabled": true },
         "list_highlights":        { "enabled": true },
-        "clear_highlight":        { "enabled": true }
+        "clear_highlight":        { "enabled": true },
+        "set_voxel_tag":          { "enabled": true },
+        "list_voxel_tags":        { "enabled": true },
+        "remove_voxel_tag":       { "enabled": true }
       }
     }
   },

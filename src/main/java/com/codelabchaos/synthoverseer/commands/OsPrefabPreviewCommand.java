@@ -4,8 +4,8 @@ import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.llm.Json;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
-import com.codelabchaos.synthoverseer.tools.highlight.HighlightVolumeTool;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPlacementSonarTool;
+import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewDebugOverlay;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewStore;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
@@ -76,13 +76,12 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
         }
 
         Tool sonar = plugin.toolRegistry().find(PrefabPlacementSonarTool.NAME);
-        Tool highlight = plugin.toolRegistry().find(HighlightVolumeTool.NAME);
-        if (sonar == null || highlight == null) {
-            context.sendMessage(Message.raw("Required preview tools are not registered.").color(Color.RED));
+        if (sonar == null) {
+            context.sendMessage(Message.raw("Required preview tool is not registered.").color(Color.RED));
             return;
         }
-        if (!sonar.enabled(plugin.config()) || !highlight.enabled(plugin.config())) {
-            context.sendMessage(Message.raw("Required preview tools are disabled by config.").color(Color.YELLOW));
+        if (!sonar.enabled(plugin.config())) {
+            context.sendMessage(Message.raw("Required preview tool is disabled by config.").color(Color.YELLOW));
             return;
         }
 
@@ -115,32 +114,21 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
             return;
         }
 
-        Map<String, Object> highlightArgs = new HashMap<>();
-        highlightArgs.put("min_x", selection.minX());
-        highlightArgs.put("min_y", selection.minY());
-        highlightArgs.put("min_z", selection.minZ());
-        highlightArgs.put("max_x", selection.maxX());
-        highlightArgs.put("max_y", selection.maxY());
-        highlightArgs.put("max_z", selection.maxZ());
-        highlightArgs.put("duration_seconds", parsed.durationSeconds());
-        highlightArgs.put("label", "preview " + selection.prefabId());
-
-        String highlightJson;
-        try {
-            highlightJson = highlight.execute(toolCtx, highlightArgs);
-        } catch (Throwable t) {
-            context.sendMessage(Message.raw("[/os-prefab-preview] highlight failed: " + safe(t.getMessage()))
-                    .color(Color.RED));
-            return;
-        }
-        int highlightId = intField(Json.parse(highlightJson), "highlight_id", 0);
-        plugin.prefabPreviewStore().put(uuid, new PrefabPreviewStore.Preview(
+        PrefabPreviewStore.Preview preview = new PrefabPreviewStore.Preview(
                 selection.prefabId(),
                 selection.originX(), selection.originY(), selection.originZ(),
                 selection.minX(), selection.minY(), selection.minZ(),
                 selection.maxX(), selection.maxY(), selection.maxZ(),
-                highlightId,
-                System.currentTimeMillis()));
+                0,
+                System.currentTimeMillis());
+        PrefabPreviewStore.Preview existing = plugin.prefabPreviewStore().remove(uuid);
+        if (existing != null) {
+            plugin.highlightRegistry().remove(uuid, existing.highlightId());
+            plugin.prefabPreviewGhostRenderer().clear(uuid, world);
+            PrefabPreviewDebugOverlay.clearFor(player);
+        }
+        plugin.prefabPreviewStore().put(uuid, preview);
+        PrefabPreviewDebugOverlay.sendPreview(player, preview, true);
 
         context.sendMessage(Message.raw("[/os-prefab-preview] candidate " + parsed.candidateIndex()
                 + " origin=(" + selection.originX() + "," + selection.originY() + "," + selection.originZ() + ")"
@@ -149,21 +137,21 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
         context.sendMessage(Message.raw("[/os-prefab-preview] bbox=("
                 + selection.minX() + "," + selection.minY() + "," + selection.minZ() + ")..("
                 + selection.maxX() + "," + selection.maxY() + "," + selection.maxZ()
-                + "), highlight #" + highlightId + ". Run /os-prefab-place confirm or /os-prefab-place cancel.")
+                + "), debug outline"
+                + ". Run /os-prefab-place confirm, /os-prefab-place nudge <dx> <dy> <dz>, or /os-prefab-place cancel.")
                 .color(Color.WHITE));
     }
 
     @Nonnull
     private static PreviewArgs parseArgs(@Nonnull String[] args) throws BadArgs {
-        if (args.length > 6) throw new BadArgs("Too many args.");
+        if (args.length > 5) throw new BadArgs("Too many args.");
         String prefabId = args[0];
         int radius = args.length >= 2 ? intArg(args[1], "radius") : 8;
         int margin = args.length >= 3 ? intArg(args[2], "margin") : 2;
         int candidateIndex = args.length >= 4 ? intArg(args[3], "candidate_index") : 0;
         int candidateStep = args.length >= 5 ? intArg(args[4], "candidate_step") : 2;
-        int duration = args.length >= 6 ? intArg(args[5], "duration_seconds") : 90;
         if (candidateIndex < 0) throw new BadArgs("candidate_index must be >= 0.");
-        return new PreviewArgs(prefabId, radius, margin, candidateIndex, candidateStep, duration);
+        return new PreviewArgs(prefabId, radius, margin, candidateIndex, candidateStep);
     }
 
     @Nonnull
@@ -252,7 +240,7 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
     }
 
     private static void sendUsage(@Nonnull CommandContext context) {
-        context.sendMessage(Message.raw("Usage: /os-prefab-preview <prefab_id> [radius] [margin] [candidate_index] [candidate_step] [duration_seconds]")
+        context.sendMessage(Message.raw("Usage: /os-prefab-preview <prefab_id> [radius] [margin] [candidate_index] [candidate_step]")
                 .color(Color.GRAY));
         context.sendMessage(Message.raw("Then: /os-prefab-place confirm  OR  /os-prefab-place cancel")
                 .color(Color.GRAY));
@@ -269,7 +257,7 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
     }
 
     private record PreviewArgs(@Nonnull String prefabId, int radius, int margin,
-                               int candidateIndex, int candidateStep, int durationSeconds) {}
+                               int candidateIndex, int candidateStep) {}
 
     private record PreviewSelection(
             @Nonnull String prefabId,

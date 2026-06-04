@@ -19,7 +19,18 @@ public final class PrefabPreviewStore {
             int minX, int minY, int minZ,
             int maxX, int maxY, int maxZ,
             int highlightId,
-            long createdAtMillis) {}
+            long createdAtMillis) {
+
+        @Nonnull
+        public Preview movedBy(int dx, int dy, int dz, int newHighlightId) {
+            return new Preview(prefabId,
+                    originX + dx, originY + dy, originZ + dz,
+                    minX + dx, minY + dy, minZ + dz,
+                    maxX + dx, maxY + dy, maxZ + dz,
+                    newHighlightId,
+                    createdAtMillis);
+        }
+    }
 
     private final Map<UUID, Preview> byPlayer = new HashMap<>();
 

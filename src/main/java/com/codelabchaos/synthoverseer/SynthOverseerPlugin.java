@@ -71,11 +71,16 @@ import com.codelabchaos.synthoverseer.tools.exec.ExecCommandTool;
 import com.codelabchaos.synthoverseer.tools.exec.ListCommandsTool;
 import com.codelabchaos.synthoverseer.tools.logs.ReadServerLogTool;
 import com.codelabchaos.synthoverseer.tools.place.ListPlacementsTool;
+import com.codelabchaos.synthoverseer.tools.place.CancelPrefabPreviewTool;
+import com.codelabchaos.synthoverseer.tools.place.ConfirmPrefabPreviewTool;
+import com.codelabchaos.synthoverseer.tools.place.NudgePrefabPreviewTool;
 import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPlacementSonarTool;
+import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewGhostRenderer;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewStore;
+import com.codelabchaos.synthoverseer.tools.place.PreviewPrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.RemovePlacementTool;
 import com.codelabchaos.synthoverseer.tools.place.UndoLastNPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
@@ -91,6 +96,11 @@ import com.codelabchaos.synthoverseer.tools.scan.RoutePathTool;
 import com.codelabchaos.synthoverseer.tools.scan.ScanTerrainTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
+import com.codelabchaos.synthoverseer.tools.tags.ListVoxelTagsTool;
+import com.codelabchaos.synthoverseer.tools.tags.RemoveVoxelTagTool;
+import com.codelabchaos.synthoverseer.tools.tags.SetVoxelTagTool;
+import com.codelabchaos.synthoverseer.tools.tags.VoxelTagHologramRegistry;
+import com.codelabchaos.synthoverseer.tools.tags.VoxelTagStore;
 import com.codelabchaos.synthoverseer.ui.ConversationStore;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
@@ -137,6 +147,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private CurrentVillageStore currentVillageStore;
     private PlacementJournal placementJournal;
     private PrefabPreviewStore prefabPreviewStore;
+    private PrefabPreviewGhostRenderer prefabPreviewGhostRenderer;
+    private PrefabCatalog prefabCatalog;
     private HighlightRegistry highlightRegistry;
     private PlayerLookTracker playerLookTracker;
     private OverseerKeybindListener keybindListener;
@@ -212,6 +224,30 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return prefabPreviewStore;
     }
 
+    /** Exposed for temporary visible block shells around pending prefab previews. */
+    @Nonnull
+    public PrefabPreviewGhostRenderer prefabPreviewGhostRenderer() {
+        return prefabPreviewGhostRenderer;
+    }
+
+    /** Exposed for dev/runtime preview paths that need prefab footprint metadata. */
+    @Nonnull
+    public PrefabCatalog prefabCatalog() {
+        return prefabCatalog;
+    }
+
+    /** Exposed for direct preview hotkeys that need to clear an old pending highlight. */
+    @Nonnull
+    public HighlightRegistry highlightRegistry() {
+        return highlightRegistry;
+    }
+
+    /** Exposed for direct preview hotkeys that should use the same client camera cache. */
+    @Nonnull
+    public PlayerLookTracker playerLookTracker() {
+        return playerLookTracker;
+    }
+
     /**
      * Directory under the deployed save's {@code mods/synthoverseer/} where this plugin's
      * config, generated artefacts (e.g. {@code console-commands.md}), and per-player state
@@ -278,6 +314,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
         placementJournal = new PlacementJournal();
         prefabPreviewStore = new PrefabPreviewStore();
+        prefabPreviewGhostRenderer = new PrefabPreviewGhostRenderer();
         playerLookTracker = new PlayerLookTracker(this);
         playerLookTracker.register();
 
@@ -321,7 +358,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // Hytale prefab catalog — single in-memory index loaded from the bundled JSON resource.
         // Shared by search_prefabs + prefab_details. Regenerate via tools/overseer/index-hytale-prefabs.js
         // when new prefabs ship.
-        PrefabCatalog prefabCatalog = PrefabCatalog.load();
+        prefabCatalog = PrefabCatalog.load();
 
         // (placementJournal is created earlier, just before the context-provider list, because
         // RecentPlacementsProvider needs it as a ctor arg.)
@@ -330,6 +367,9 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // clear_highlight. Cap of 6 with FIFO eviction so the world never accumulates
         // dozens of markers. In-memory only; restart clears all highlights.
         highlightRegistry = new HighlightRegistry();
+
+        VoxelTagStore voxelTagStore = new VoxelTagStore(synthoverseerDir());
+        VoxelTagHologramRegistry voxelTagHolograms = new VoxelTagHologramRegistry();
 
         // Structural role catalog for M4. Story 4.10: auto-harvest from the live
         // BlockType registry, then merge operator overrides from
@@ -358,6 +398,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new RoutePathTool(placementJournal),
                 new PlaceBlocksTool(placementJournal),
                 new PrefabPlacementSonarTool(prefabCatalog),
+                new PreviewPrefabTool(),
+                new NudgePrefabPreviewTool(),
+                new ConfirmPrefabPreviewTool(),
+                new CancelPrefabPreviewTool(),
                 new PlacePrefabTool(prefabCatalog, placementJournal),
                 new SearchPrefabsTool(prefabCatalog),
                 new PrefabDetailsTool(prefabCatalog),
@@ -372,6 +416,9 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new HighlightVolumeTool(this, placementJournal, highlightRegistry),
                 new ListHighlightsTool(highlightRegistry),
                 new ClearHighlightTool(highlightRegistry),
+                new SetVoxelTagTool(voxelTagStore, voxelTagHolograms),
+                new ListVoxelTagsTool(voxelTagStore),
+                new RemoveVoxelTagTool(voxelTagStore, voxelTagHolograms),
                 // Full-sphere voxel lidar (2026-05-30). Complements query_surroundings (BFS
                 // sonar): BFS samples nearby reachable surfaces densely; lidar gives uniform
                 // 360°x180° coverage out to 128 blocks. Default 5° resolution = 2700 rays
@@ -516,6 +563,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         labelResolver = null;
         pipeline = null;
         conversationStore = null;
+        prefabPreviewGhostRenderer = null;
+        prefabPreviewStore = null;
         instance = null;
     }
 }

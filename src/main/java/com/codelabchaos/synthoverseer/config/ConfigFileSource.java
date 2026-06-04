@@ -49,6 +49,14 @@ public interface ConfigFileSource {
     Map<String, Boolean> toolOverrides();
 
     /**
+     * Flat map of all configured {@code profiles.<profile>.tool.<name>.enabled} entries.
+     * Profiles provide named tool bundles; top-level {@link #toolOverrides()} can still
+     * override individual entries.
+     */
+    @Nonnull
+    default Map<String, Boolean> profileToolOverrides(@Nonnull String profileName) { return Map.of(); }
+
+    /**
      * Read a string-list value by dotted key, e.g. {@code "exec.allowlist"} returning the
      * JSON array under that key. Returns an empty list when the key is absent or the value
      * isn't a list. Used for the console-command allowlist; intentionally permissive so a

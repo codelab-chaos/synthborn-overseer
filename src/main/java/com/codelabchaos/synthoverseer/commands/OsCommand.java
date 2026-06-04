@@ -232,9 +232,11 @@ public class OsCommand extends AbstractWorldCommand {
         String model = config.model() == null ? "<unset>" : config.model();
         String apiKey = config.apiKey() == null || config.apiKey().isBlank() ? "<unset>" : "(set)";
         long timeout = config.timeoutMs();
+        String profile = config.activeProfile().isBlank() ? "<none>" : config.activeProfile();
 
         context.sendMessage(Message.raw("=== SynthOverseer status ===").color(Color.CYAN));
         context.sendMessage(Message.raw("  mode      : " + mode).color(Color.WHITE));
+        context.sendMessage(Message.raw("  profile   : " + profile).color(Color.WHITE));
         context.sendMessage(Message.raw("  base-url  : " + baseUrl).color(Color.WHITE));
         context.sendMessage(Message.raw("  model     : " + model).color(Color.WHITE));
         context.sendMessage(Message.raw("  api-key   : " + apiKey).color(Color.WHITE));

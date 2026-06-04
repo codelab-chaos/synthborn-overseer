@@ -251,6 +251,7 @@ public final class SurroundingsTool implements Tool {
         // explicit center coords, which lost the most valuable signal — the LLM's good
         // answers consistently came from the camera grid hits.)
         Rotation3f rotation = null;
+        PlayerLookTracker.Snapshot rotationSnapshot = null;
         double cameraEyeX = 0, cameraEyeY = 0, cameraEyeZ = 0;
         if (useOverride) {
             cx = overrideX;
@@ -262,7 +263,8 @@ public final class SurroundingsTool implements Tool {
                 TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
                 if (transform != null) {
                     Vector3d pos = transform.getPosition();
-                    rotation = playerRotation(playerEntity, store, transform);
+                    rotationSnapshot = playerRotation(playerEntity, store, transform);
+                    rotation = rotationSnapshot.rotation();
                     cameraEyeX = pos.x;
                     cameraEyeY = pos.y + 1.6;
                     cameraEyeZ = pos.z;
@@ -280,7 +282,8 @@ public final class SurroundingsTool implements Tool {
             cx = (int) Math.floor(pos.x);
             cy = (int) Math.floor(pos.y);
             cz = (int) Math.floor(pos.z);
-            rotation = playerRotation(playerEntity, store, transform);
+            rotationSnapshot = playerRotation(playerEntity, store, transform);
+            rotation = rotationSnapshot.rotation();
             cameraEyeX = pos.x;
             cameraEyeY = pos.y + 1.6;
             cameraEyeZ = pos.z;
@@ -384,7 +387,7 @@ public final class SurroundingsTool implements Tool {
         if (rotation != null) {
             // Runs after BFS so we share the chunk cache (most rays hit the same chunks).
             SonarResults.CameraView cam = buildCameraView(world, names, chunkCache, unloadedSeen,
-                    cameraEyeX, cameraEyeY, cameraEyeZ, rotation, cameraDistance);
+                    cameraEyeX, cameraEyeY, cameraEyeZ, rotationSnapshot, cameraDistance);
             summary.setCameraView(cam);
             SonarResults.RayHit centerHit = cam.grid()[CAMERA_ROWS / 2][CAMERA_COLS / 2];
             centerDesc = (centerHit == null)
@@ -413,16 +416,16 @@ public final class SurroundingsTool implements Tool {
         return summary.toJson();
     }
 
-    @javax.annotation.Nullable
-    private Rotation3f playerRotation(@Nonnull Ref<EntityStore> playerEntity,
-                                      @Nonnull Store<EntityStore> store,
-                                      @Nonnull TransformComponent transform) {
+    @Nonnull
+    private PlayerLookTracker.Snapshot playerRotation(@Nonnull Ref<EntityStore> playerEntity,
+                                                      @Nonnull Store<EntityStore> store,
+                                                      @Nonnull TransformComponent transform) {
         PlayerRef playerRef = store.getComponent(playerEntity, PlayerRef.getComponentType());
         if (playerRef != null) {
-            Rotation3f tracked = lookTracker.latestFresh(playerRef);
-            if (tracked != null) return tracked;
+            PlayerLookTracker.Snapshot snapshot = lookTracker.snapshot(playerRef, transform.getRotation());
+            if (snapshot != null) return snapshot;
         }
-        return transform.getRotation();
+        return new PlayerLookTracker.Snapshot(transform.getRotation(), "transform_component", -1, false);
     }
 
     /**
@@ -503,8 +506,9 @@ public final class SurroundingsTool implements Tool {
                                                            @Nonnull Map<Long, WorldChunk> chunkCache,
                                                            @Nonnull Set<Long> unloadedSeen,
                                                            double eyeX, double eyeY, double eyeZ,
-                                                           @Nonnull Rotation3f rotation,
-                                                           int maxDistance) {
+                                                            @Nonnull PlayerLookTracker.Snapshot snapshot,
+                                                            int maxDistance) {
+        Rotation3f rotation = snapshot.rotation();
         double yawRad = Math.toRadians(rotation.yaw());
         double pitchRad = Math.toRadians(rotation.pitch());
 
@@ -565,6 +569,7 @@ public final class SurroundingsTool implements Tool {
         }
 
         return new SonarResults.CameraView(rotation.yaw(), rotation.pitch(),
+                snapshot.source(), snapshot.ageMillis(),
                 CAMERA_FOV_DEG, CAMERA_COLS, CAMERA_ROWS, maxDistance, grid);
     }
 

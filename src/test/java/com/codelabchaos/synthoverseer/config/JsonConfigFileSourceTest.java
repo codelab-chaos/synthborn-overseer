@@ -74,6 +74,31 @@ class JsonConfigFileSourceTest {
     }
 
     @Test
+    void profileToolOverridesAreReadFromNamedProfile(@TempDir Path tmp) throws IOException {
+        Path file = tmp.resolve("c.json");
+        Files.writeString(file, """
+                {
+                  "profiles": {
+                    "creator": {
+                      "tool": {
+                        "highlight_volume": { "enabled": true },
+                        "clear_highlight": false,
+                        "malformed": "not-an-object"
+                      }
+                    }
+                  }
+                }
+                """);
+        ConfigFileSource src = JsonConfigFileSource.fromPath(file);
+
+        Map<String, Boolean> overrides = src.profileToolOverrides("creator");
+        assertEquals(Boolean.TRUE, overrides.get("highlight_volume"));
+        assertEquals(Boolean.FALSE, overrides.get("clear_highlight"));
+        assertEquals(2, overrides.size(), "malformed entries silently dropped, not exploded");
+        assertTrue(src.profileToolOverrides("builder").isEmpty());
+    }
+
+    @Test
     void malformedJsonYieldsEmptySourceRatherThanCrash(@TempDir Path tmp) throws IOException {
         Path file = tmp.resolve("c.json");
         Files.writeString(file, "{ this is : not json");

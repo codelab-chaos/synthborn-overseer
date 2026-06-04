@@ -29,6 +29,9 @@ import java.util.Map;
  *       "subcategory": "Oak",
  *       "footprint_size": [5, 8, 5],
  *       "block_count": 42,
+ *       "safety": "peaceful",
+ *       "roles": ["nature_detail"],
+ *       "theme_tags": ["forest", "wood"],
  *       "top_blocks": ["BlockWoodOakLog", "BlockLeavesOak"]
  *     }
  *   ]
@@ -56,7 +59,9 @@ public final class SearchPrefabsTool implements Tool {
                     + "block id (e.g. 'BlockWoodOakLog'), and footprint caps to limit size. "
                     + "If a search returns too many results, add category/subcategory/size; if "
                     + "it returns zero, relax subcategory first, then category. Default limit is "
-                    + DEFAULT_LIMIT + ".";
+                    + DEFAULT_LIMIT + ". Use safety, role, and theme for creator-mode settlement "
+                    + "lookups such as peaceful cottages, dangerous ruins, farm buildings, or "
+                    + "forest/grasslands/underground prefabs.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -74,6 +79,17 @@ public final class SearchPrefabsTool implements Tool {
                     + "\"contains_block\":{\"type\":\"string\",\"description\":\"Only return "
                     + "prefabs whose top blocks include this block id (case-insensitive substring "
                     + "match against the top-5 block names).\"},"
+                    + "\"safety\":{\"type\":\"string\",\"enum\":[\"peaceful\",\"mixed\","
+                    + "\"dangerous\",\"any\"],\"description\":\"Heuristic safety category. "
+                    + "Use peaceful for creator villages, dangerous for encounter/dungeon "
+                    + "content, mixed when either is acceptable.\"},"
+                    + "\"role\":{\"type\":\"string\",\"description\":\"Heuristic settlement role "
+                    + "filter. Useful values include dwelling, central_feature, farm, craft, "
+                    + "commerce, defense, infrastructure, waterfront, camp, nature_detail, "
+                    + "adventure_site, hazard.\"},"
+                    + "\"theme\":{\"type\":\"string\",\"description\":\"Heuristic theme tag "
+                    + "filter. Useful values include grasslands, forest, arid, winter, jungle, "
+                    + "swamp, coastal, underground, npc_faction, stone, wood.\"},"
                     + "\"max_width\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max "
                     + "footprint X size.\"},"
                     + "\"max_height\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Max "
@@ -102,6 +118,9 @@ public final class SearchPrefabsTool implements Tool {
         String subSub = lower(stringArg(args, "subcategory_substring"));
         String nameSub = lower(stringArg(args, "name_substring"));
         String containsBlock = lower(stringArg(args, "contains_block"));
+        String safety = lower(stringArg(args, "safety"));
+        String role = lower(stringArg(args, "role"));
+        String theme = lower(stringArg(args, "theme"));
         int maxW = intArg(args, "max_width", Integer.MAX_VALUE);
         int maxH = intArg(args, "max_height", Integer.MAX_VALUE);
         int maxD = intArg(args, "max_depth", Integer.MAX_VALUE);
@@ -114,6 +133,10 @@ public final class SearchPrefabsTool implements Tool {
             if (subSub != null && !e.subcategory().toLowerCase(Locale.ROOT).contains(subSub)) continue;
             if (nameSub != null && !e.id().toLowerCase(Locale.ROOT).contains(nameSub)) continue;
             if (containsBlock != null && !hasBlock(e, containsBlock)) continue;
+            PrefabTaxonomy.Tags tags = PrefabTaxonomy.classify(e);
+            if (!PrefabTaxonomy.matchesSafety(tags, safety)) continue;
+            if (!PrefabTaxonomy.matchesRole(tags, role)) continue;
+            if (!PrefabTaxonomy.matchesTheme(tags, theme)) continue;
             if (e.footprint() != null) {
                 int[] sz = e.footprint().size();
                 if (sz[0] > maxW || sz[1] > maxH || sz[2] > maxD) continue;
@@ -149,6 +172,10 @@ public final class SearchPrefabsTool implements Tool {
         b.append(",\"category\":\"").append(escape(e.category())).append('"');
         b.append(",\"subcategory\":\"").append(escape(e.subcategory())).append('"');
         b.append(",\"block_count\":").append(e.blockCount());
+        PrefabTaxonomy.Tags tags = PrefabTaxonomy.classify(e);
+        b.append(",\"safety\":\"").append(escape(tags.safety())).append('"');
+        appendStringArray(b, "roles", tags.roles());
+        appendStringArray(b, "theme_tags", tags.themes());
         if (e.footprint() != null) {
             int[] sz = e.footprint().size();
             b.append(",\"footprint_size\":[")
@@ -162,6 +189,16 @@ public final class SearchPrefabsTool implements Tool {
         }
         b.append(']');
         b.append('}');
+    }
+
+    private static void appendStringArray(@Nonnull StringBuilder b, @Nonnull String key,
+                                          @Nonnull List<String> values) {
+        b.append(",\"").append(key).append("\":[");
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) b.append(',');
+            b.append('"').append(escape(values.get(i))).append('"');
+        }
+        b.append(']');
     }
 
     private static String stringArg(@Nonnull Map<String, Object> args, @Nonnull String key) {

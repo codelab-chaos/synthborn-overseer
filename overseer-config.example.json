@@ -1,6 +1,7 @@
 {
   "_note": "Copy this file to overseer-config.json in the same directory (drop the .example) and edit. The real config file is gitignored. `gradlew deploy` ships both files to <save>/mods/synthoverseer/ alongside the jar at <save>/mods/. The plugin only reads overseer-config.json — system properties and environment variables still override these values, so anything you set in the shell wins.",
   "_security": "Prefer setting api-key via the OVERSEER_LLM_API_KEY environment variable. Anyone with disk access to the save can read this file.",
+  "active-profile": "creator",
   "llm": {
     "base-url": "http://localhost:1234/v1",
     "model": "your-model-id",
@@ -18,17 +19,33 @@
       "_note": "Hot-read .md/.txt/.json files from <save>/mods/synthoverseer/context/ every prompt turn."
     }
   },
+  "profiles": {
+    "creator": {
+      "_note": "Creator mode tool bundle. Top-level tool entries below can override individual tools.",
+      "tool": {
+        "remember":               { "enabled": true },
+        "recall":                 { "enabled": true },
+        "list_memories":          { "enabled": true },
+        "update_memory":          { "enabled": true },
+        "forget":                 { "enabled": true },
+        "query_surroundings":     { "enabled": true },
+        "prospect_blocks":        { "enabled": true },
+        "scan_terrain":           { "enabled": true },
+        "place_prefab":           { "enabled": true },
+        "search_prefabs":         { "enabled": true },
+        "prefab_details":         { "enabled": true },
+        "list_placements":        { "enabled": true },
+        "undo_last_placement":    { "enabled": true },
+        "undo_last_n_placements": { "enabled": true },
+        "remove_placement":       { "enabled": true },
+        "highlight_volume":       { "enabled": true },
+        "list_highlights":        { "enabled": true },
+        "clear_highlight":        { "enabled": true }
+      }
+    }
+  },
   "tool": {
-    "search_npc":         { "enabled": false },
-    "npc_details":        { "enabled": false },
-    "query_surroundings": { "enabled": false },
-    "prospect_blocks":    { "enabled": false },
-    "place_blocks":       { "enabled": false },
-    "prefab_placement_sonar": { "enabled": false },
-    "place_prefab":       { "enabled": false },
-    "list_commands":      { "enabled": false },
-    "exec_command":       { "enabled": false },
-    "read_server_log":    { "enabled": false }
+    "_note": "Optional per-tool overrides. Entries here beat the active profile; system properties still beat both."
   },
   "exec": {
     "_note": "Head-words the exec_command tool will REFUSE. Empty list = default-allow (LLM can run anything the calling player's permissions allow). _suggested_denylist below is the recommended starter for tighter envs — paste into denylist to enable.",

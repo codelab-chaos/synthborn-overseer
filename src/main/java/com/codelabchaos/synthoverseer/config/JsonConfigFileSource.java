@@ -110,6 +110,15 @@ public final class JsonConfigFileSource implements ConfigFileSource {
 
     @Override
     @Nonnull
+    public Map<String, Boolean> profileToolOverrides(@Nonnull String profileName) {
+        if (profileName.isBlank()) return Map.of();
+        Object profile = navigate(root, "profiles." + profileName);
+        if (!(profile instanceof Map<?, ?> profileMap)) return Map.of();
+        return enabledMap(profileMap.get("tool"));
+    }
+
+    @Override
+    @Nonnull
     public java.util.List<String> getStringList(@Nonnull String dottedKey) {
         Object v = navigate(root, dottedKey);
         if (!(v instanceof java.util.List<?> list)) return java.util.List.of();
@@ -128,6 +137,11 @@ public final class JsonConfigFileSource implements ConfigFileSource {
     @Nonnull
     private Map<String, Boolean> enabledMap(@Nonnull String topLevelKey) {
         Object node = root.get(topLevelKey);
+        return enabledMap(node);
+    }
+
+    @Nonnull
+    private static Map<String, Boolean> enabledMap(@Nullable Object node) {
         if (!(node instanceof Map<?, ?> subtree)) return Map.of();
 
         Map<String, Boolean> out = new HashMap<>();

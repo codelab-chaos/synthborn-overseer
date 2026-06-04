@@ -22,6 +22,34 @@ Do not write broad capability names such as "the Overseer can interact with the 
 
 `query_surroundings` currently returns `kind="Entity"` for non-player entities. Candles, torches, signs, NPC roles, and item drops should each resolve to a specific kind string so the LLM can answer "what's that thing in front of me?" precisely.
 
+### [ ] Overseer Understands Mob Families, Difficulty Tiers, And Biomes
+
+Add a compact mob-knowledge context/provider plus tool metadata so the Overseer can reason about mobs before it spawns or describes them. The knowledge layer should summarize friendly/passive animals, neutral wildlife, hostile mobs, faction NPCs, elites, mini-bosses, and big bosses; expected tier/difficulty bands; typical HP/damage/loadout ranges; normal biome/zone habitats; common drops/rewards; and whether the mob is appropriate for a peaceful village, wilderness encounter, dungeon room, defense scene, or boss arena.
+
+This should not be hand-wavy prose only. `search_npc` and `npc_details` should eventually expose fields like `mob_family`, `disposition` (`friendly`, `passive`, `neutral`, `hostile`, `boss`), `difficulty_tier`, `encounter_role` (`ambient`, `guard`, `fodder`, `elite`, `mini_boss`, `boss`, `merchant`, `villager`, `animal`), `typical_biomes`, `drops_summary`, and `spawn_safety`. The LLM can then answer "what should live here?" or "what is a fair guard for this ruin?" without guessing from names alone.
+
+Use this capability as the safety input for `spawn_mob`: peaceful creator mode should default to animals/villagers/guards; dangerous encounters may use hostile or elite mobs; mini-boss/boss categories should require explicit player confirmation and stricter count/placement caps.
+
+### [ ] Operator Command Can Spawn And Configure A Test Mob/NPC
+
+Add a mechanical, player-operable command first, before giving the LLM write access. Proposed surface: `/os-mob spawn <npc_id> [count] [near|at x y z] [hp] [weapon] [armor] [drop_item:count...] [attitude] [leash_radius]`.
+
+Minimum useful v1: spawn a known NPC role at or near the player, assign a temporary tracking id, optionally set max/current HP, equip main-hand weapon, equip armor/off-hand shield, configure death drops from explicit item ids or a named droplist, and list/remove spawned mobs by id. All ids must be validated against real NPC/item/droplist catalogs. World writes must run on the world thread, be OP/permission gated, and audit-log exact spawn parameters.
+
+This command is the runtime proof and safety valve for any later Overseer tool. It should make failure modes visible: unknown role, unloaded chunk, invalid item id, unsupported stat/equipment field, or drop configuration not supported by the SDK path.
+
+### [ ] Overseer Tool Can Spawn And Configure Mobs/NPCs
+
+After the command exists, expose a default-deny tool such as `spawn_mob({npc_id, count?, origin?, formation?, hp?, weapon?, armor?, offhand?, drops?, attitude?, leash_radius?, behavior_preset?, lifetime_seconds?})`. The tool should return spawned ids and resolved loadout/drops so the LLM can explain what it made.
+
+Guardrails: hard cap count/radius, require exact ids from `search_npc` / `npc_details` / item lookup, refuse boss-scale HP unless explicitly enabled, refuse player-hostile spawns near uninvolved players, and always provide cleanup through `list_spawned_mobs` / `remove_spawned_mob` / `clear_spawned_mobs`.
+
+### [ ] Overseer Can Intelligently Set Up An Encounter Or Defensive Scene
+
+Player-facing capability: "make this ruin guarded", "put three weak slimes in that cave", "spawn a bandit with a sword who drops a key", or "add town guards around this gate." The Overseer should choose mob roles, count, placement, facing, leash radius, HP, weapons/armor, and drops from parameters such as difficulty, theme, safety, reward, and player position.
+
+This should use the mechanical spawn tool, terrain/gaze context, `query_surroundings`, and prefab/placement journals. It should prefer preview/confirmation for dangerous or high-count setups and should keep spawned encounter ids so the player can remove the whole scene afterward.
+
 ### [ ] Overseer Reads Console Command Output Back Into The Reply
 
 `exec_command` currently returns `{ok: true}` with no visibility into what the dispatched command actually said. A `BufferedCommandSender`-style wrap should capture the command's chat output and include it in the tool's JSON response so the LLM can read `/time query` results, `/synth list` output, etc.

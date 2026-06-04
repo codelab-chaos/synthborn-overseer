@@ -20,6 +20,7 @@ class OverseerConfigTest {
         assertEquals("", cfg.apiKey());
         assertNull(cfg.model());
         assertEquals(OverseerConfig.DEFAULT_TIMEOUT_MS, cfg.timeoutMs());
+        assertEquals("", cfg.activeProfile());
         assertTrue(cfg.contextOverrides().isEmpty());
     }
 
@@ -139,6 +140,34 @@ class OverseerConfigTest {
                 "absent override returns supplied default");
         assertFalse(cfg.isContextProviderEnabled("another-unset", false),
                 "absent override returns supplied default (off case)");
+    }
+
+    @Test
+    void selectedProfilePopulatesToolOverridesAndTopLevelToolWins() {
+        ConfigFileSource file = new ConfigFileSource() {
+            @Override public String getString(String k) {
+                return "active-profile".equals(k) ? "creator" : null;
+            }
+            @Override public Long getLong(String k) { return null; }
+            @Override public Map<String, Boolean> contextOverrides() { return Map.of(); }
+            @Override public Map<String, Boolean> toolOverrides() {
+                return Map.of("clear_highlight", false);
+            }
+            @Override public Map<String, Boolean> profileToolOverrides(String profileName) {
+                if (!"creator".equals(profileName)) return Map.of();
+                return Map.of(
+                        "highlight_volume", true,
+                        "clear_highlight", true);
+            }
+            @Override public java.util.List<String> getStringList(String k) { return java.util.List.of(); }
+        };
+
+        OverseerConfig cfg = OverseerConfig.load(MapPropertyReader.empty(), file);
+
+        assertEquals("creator", cfg.activeProfile());
+        assertTrue(cfg.isToolEnabled("highlight_volume", false));
+        assertFalse(cfg.isToolEnabled("clear_highlight", true),
+                "explicit top-level tool override beats the profile bundle");
     }
 
     @Test

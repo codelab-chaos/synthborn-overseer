@@ -26,7 +26,13 @@ import java.util.logging.Level;
  */
 public final class PlayerLookTracker {
 
-    private static final long FRESH_MS = 2_000L;
+    /*
+     * Opening the Overseer UI captures keyboard/mouse focus, so the client may stop sending
+     * camera-only movement packets while the player types. Keep the last known camera angle
+     * long enough for a normal prompt turn; otherwise we fall back to TransformComponent and
+     * lose pitch again.
+     */
+    private static final long FRESH_MS = 5 * 60_000L;
 
     private final SynthOverseerPlugin plugin;
     private final Map<UUID, Look> latest = new ConcurrentHashMap<>();
@@ -53,11 +59,27 @@ public final class PlayerLookTracker {
 
     @Nullable
     public Rotation3f latestFresh(@Nonnull PlayerRef playerRef) {
+        Snapshot snapshot = snapshot(playerRef, null);
+        return snapshot == null ? null : snapshot.rotation();
+    }
+
+    @Nullable
+    public Snapshot snapshot(@Nonnull PlayerRef playerRef, @Nullable Rotation3f fallback) {
         UUID uuid = playerRef.getUuid();
-        if (uuid == null) return null;
+        if (uuid == null) {
+            return fallback == null ? null : new Snapshot(fallback, "transform_component", -1, false);
+        }
         Look look = latest.get(uuid);
-        if (look == null || System.currentTimeMillis() - look.atMillis() > FRESH_MS) return null;
-        return new Rotation3f((float) look.pitchDeg(), (float) look.yawDeg(), (float) look.rollDeg());
+        long now = System.currentTimeMillis();
+        if (look != null) {
+            long ageMs = now - look.atMillis();
+            if (ageMs <= FRESH_MS) {
+                Rotation3f rotation = new Rotation3f(
+                        (float) look.pitchDeg(), (float) look.yawDeg(), (float) look.rollDeg());
+                return new Snapshot(rotation, "client_movement", ageMs, true);
+            }
+        }
+        return fallback == null ? null : new Snapshot(fallback, "transform_component", -1, false);
     }
 
     private boolean onInboundPacket(PlayerRef playerRef, Packet packet) {
@@ -77,6 +99,11 @@ public final class PlayerLookTracker {
                 System.currentTimeMillis()));
         return false;
     }
+
+    public record Snapshot(@Nonnull Rotation3f rotation,
+                           @Nonnull String source,
+                           long ageMillis,
+                           boolean fromClientMovement) {}
 
     private record Look(double yawDeg, double pitchDeg, double rollDeg, long atMillis) {}
 }

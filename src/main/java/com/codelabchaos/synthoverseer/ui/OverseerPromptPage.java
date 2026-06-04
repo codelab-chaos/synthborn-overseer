@@ -8,6 +8,7 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime;
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType;
+import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage;
 import com.hypixel.hytale.server.core.ui.builder.EventData;
 import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder;
@@ -17,6 +18,7 @@ import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -88,6 +90,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     }
 
     private final SynthOverseerPlugin plugin;
+    private final PlayerRef playerRef;
     private UUID playerUuid;
     private boolean loadedPersistedHistory = false;
     private final Object lock = new Object();
@@ -110,6 +113,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // modal/HUD split means we can't get true non-modal-interactive (see customui-learnings).
         super(playerRef, CustomPageLifetime.CanDismissOrCloseThroughInteraction, OverseerPromptData.CODEC);
         this.plugin = plugin;
+        this.playerRef = playerRef;
         synchronized (lock) {
             String mode = plugin.config().isStubMode() ? " (stub mode — set OVERSEER_LLM_BASE_URL/MODEL for real replies)" : "";
         }
@@ -196,6 +200,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 // server log still has the full response. No UI work, no exception path,
                 // and the page is now free to be GC'd as soon as this lambda returns.
                 LOG.fine("[overseer-ui] completion dropped — page dismissed before LLM resolved.");
+                deliverDismissedReply(response, error);
                 return;
             }
             ChatMsg reply;
@@ -221,6 +226,23 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 LOG.log(Level.WARNING, "[overseer-ui] rebuild() on completion threw", t);
             }
         });
+    }
+
+    private void deliverDismissedReply(com.codelabchaos.synthoverseer.llm.ChatResponse response, Throwable error) {
+        try {
+            if (error != null) {
+                playerRef.sendMessage(Message.raw("[overseer error] " + LlmClientException.userMessage(error))
+                        .color(Color.RED));
+                return;
+            }
+            if (response == null) return;
+            String prefix = response.stub() ? "[overseer stub] " : "[overseer] ";
+            Color color = response.stub() ? Color.GRAY : Color.CYAN;
+            String raw = response.content().isBlank() ? "(empty reply)" : response.content();
+            playerRef.sendMessage(Message.raw(prefix + MarkdownRenderer.strip(raw)).color(color));
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[overseer-ui] dismissed chat delivery failed", t);
+        }
     }
 
     /** Public bridge for non-UI callers such as the Ability2 packet listener. */

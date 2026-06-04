@@ -20,6 +20,9 @@ import java.util.Map;
  *   "subcategory": "Oak",
  *   "anchor": [0, 0, 0],
  *   "block_count": 42,
+ *   "safety": "peaceful",
+ *   "roles": ["nature_detail"],
+ *   "theme_tags": ["forest", "wood"],
  *   "footprint": { "min": [-2, 0, -2], "max": [2, 7, 2], "size": [5, 8, 5] },
  *   "top_blocks": [
  *     { "name": "BlockWoodOakLog", "count": 18 },
@@ -78,6 +81,10 @@ public final class PrefabDetailsTool implements Tool {
         int[] a = e.anchor();
         b.append(",\"anchor\":[").append(a[0]).append(',').append(a[1]).append(',').append(a[2]).append(']');
         b.append(",\"block_count\":").append(e.blockCount());
+        PrefabTaxonomy.Tags tags = PrefabTaxonomy.classify(e);
+        b.append(",\"safety\":\"").append(escape(tags.safety())).append('"');
+        appendStringArray(b, "roles", tags.roles());
+        appendStringArray(b, "theme_tags", tags.themes());
         if (e.footprint() != null) {
             int[] mn = e.footprint().min();
             int[] mx = e.footprint().max();
@@ -98,6 +105,16 @@ public final class PrefabDetailsTool implements Tool {
         b.append(']');
         b.append('}');
         return b.toString();
+    }
+
+    private static void appendStringArray(@Nonnull StringBuilder b, @Nonnull String key,
+                                          @Nonnull List<String> values) {
+        b.append(",\"").append(key).append("\":[");
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) b.append(',');
+            b.append('"').append(escape(values.get(i))).append('"');
+        }
+        b.append(']');
     }
 
     @Nonnull

@@ -3,6 +3,7 @@ package com.codelabchaos.synthoverseer.tools.scan;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.creator.BlockPlacement;
+import com.codelabchaos.synthoverseer.tools.place.BlockSnapshots;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.Ref;
@@ -264,6 +265,29 @@ public final class RoutePathTool implements Tool {
         }
 
         // 4. Stamp each path cell. chunk.setBlock matches place_blocks's write path.
+        int snapMinX = Integer.MAX_VALUE, snapMinY = Integer.MAX_VALUE, snapMinZ = Integer.MAX_VALUE;
+        int snapMaxX = Integer.MIN_VALUE, snapMaxY = Integer.MIN_VALUE, snapMaxZ = Integer.MIN_VALUE;
+        for (BlockPlacement p : result.placements()) {
+            if (p.x() < snapMinX) snapMinX = p.x();
+            if (p.x() > snapMaxX) snapMaxX = p.x();
+            if (p.y() < snapMinY) snapMinY = p.y();
+            if (p.y() > snapMaxY) snapMaxY = p.y();
+            if (p.z() < snapMinZ) snapMinZ = p.z();
+            if (p.z() > snapMaxZ) snapMaxZ = p.z();
+        }
+        int snapDimX = 0, snapDimY = 0, snapDimZ = 0;
+        int[] snapshot = null;
+        if (snapMinX <= snapMaxX) {
+            snapDimX = snapMaxX - snapMinX + 1;
+            snapDimY = snapMaxY - snapMinY + 1;
+            snapDimZ = snapMaxZ - snapMinZ + 1;
+            int volume = snapDimX * snapDimY * snapDimZ;
+            if (volume > 0 && volume <= PlacementJournal.MAX_SNAPSHOT_VOLUME) {
+                snapshot = BlockSnapshots.capture(world, snapMinX, snapMinY, snapMinZ,
+                        snapDimX, snapDimY, snapDimZ);
+            }
+        }
+
         int placed = 0;
         int failed = 0;
         for (BlockPlacement p : result.placements()) {
@@ -300,10 +324,12 @@ public final class RoutePathTool implements Tool {
                 PlayerRef pr = store.getComponent(playerEntity, PlayerRef.getComponentType());
                 UUID uuid = (pr != null) ? pr.getUuid() : null;
                 if (uuid != null) {
-                    int[] size = { Math.abs(toX - fromX) + 1, 1, Math.abs(toZ - fromZ) + 1 };
+                    int[] size = { snapDimX, snapDimY, snapDimZ };
                     journalId = journal.append(uuid, "path", blockName + " path",
-                            fromX, fromY, fromZ, size,
-                            fromX, fromY, fromZ, 0, 0, 0, null);
+                            snapMinX, snapMinY, snapMinZ, size,
+                            snapMinX, snapMinY, snapMinZ,
+                            snapDimX, snapDimY, snapDimZ,
+                            snapshot);
                 }
             } catch (Throwable t) {
                 LOG.log(Level.WARNING, "[route_path] journal append failed (non-fatal)", t);
@@ -328,6 +354,7 @@ public final class RoutePathTool implements Tool {
         b.append("\"cells_considered\":").append(result.cellsConsidered()).append(',');
         b.append("\"elapsed_ms\":").append(elapsedMs);
         if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
+        b.append(",\"restorable\":").append(journalId > 0 && snapshot != null);
         b.append('}');
         return b.toString();
     }

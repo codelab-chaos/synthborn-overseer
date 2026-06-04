@@ -4,17 +4,21 @@ import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextSegment;
 import com.codelabchaos.synthoverseer.context.PromptTemplate;
+import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.tools.place.ground.GazeRaycast;
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.ComponentType;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
+import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.inventory.InventoryComponent;
 import com.hypixel.hytale.server.core.inventory.ItemStack;
 import com.hypixel.hytale.server.core.inventory.container.ItemContainer;
+import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
+import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.hypixel.hytale.math.vector.Rotation3f;
 import org.joml.Vector3d;
@@ -93,11 +97,13 @@ public final class PlayerInfoProvider implements ContextProvider {
     private static final double EYE_SEPARATION = 0.5;
 
     private final PromptTemplate template;
+    private final PlayerLookTracker lookTracker;
     /** Block-id → name resolver shared across gather() calls. */
     private final BlockNameRegistry blockNames = new BlockNameRegistry();
 
-    public PlayerInfoProvider() {
+    public PlayerInfoProvider(@Nonnull PlayerLookTracker lookTracker) {
         this.template = PromptTemplate.fromResource(TEMPLATE_RESOURCE);
+        this.lookTracker = lookTracker;
     }
 
     @Override
@@ -125,7 +131,8 @@ public final class PlayerInfoProvider implements ContextProvider {
         World world = store.getExternalData().getWorld();
         String worldName = world.getName();
         Vector3d pos = transform.getPosition();
-        Rotation3f rotation = transform.getRotation();
+        Rotation3f rotation = lookTracker.latestFresh(playerRef);
+        if (rotation == null) rotation = transform.getRotation();
 
         Map<String, Object> values = new HashMap<>();
         values.put("name", playerRef.getUsername());
@@ -133,6 +140,8 @@ public final class PlayerInfoProvider implements ContextProvider {
         values.put("x", String.format("%.1f", pos.x));
         values.put("y", String.format("%.1f", pos.y));
         values.put("z", String.format("%.1f", pos.z));
+        values.put("feet_block", blockAt(world, floor(pos.x), floor(pos.y), floor(pos.z)));
+        values.put("standing_on", blockAt(world, floor(pos.x), floor(pos.y) - 1, floor(pos.z)));
         // Stereo eyes + facing direction. Replaces the old single 'gaze' field with:
         // yaw/pitch numbers, forward unit vector, plus separate left-eye and right-eye
         // raycast results. The LLM uses these for "this/that" referent resolution and
@@ -194,7 +203,7 @@ public final class PlayerInfoProvider implements ContextProvider {
         // Forward unit vector — matches SurroundingsTool / SphereLidar convention:
         // yaw=0 looks along -z (north); +x = east; +y = up.
         double fwdX = -sinY * cosP;
-        double fwdY = -sinP;
+        double fwdY = sinP;
         double fwdZ = -cosY * cosP;
 
         // Right vector: perpendicular to forward in the horizontal plane. At yaw=0 right
@@ -210,24 +219,32 @@ public final class PlayerInfoProvider implements ContextProvider {
         Vector3d rightEye = new Vector3d(
                 pos.x + rightX * EYE_SEPARATION, eyeY, pos.z + rightZ * EYE_SEPARATION);
 
-        String leftStr = castEyeRay(world, leftEye, rotation);
-        String rightStr = castEyeRay(world, rightEye, rotation);
-
         String yawStr = String.format(java.util.Locale.ROOT, "%.1f", yawDeg);
         String pitchStr = String.format(java.util.Locale.ROOT, "%.1f", pitchDeg);
         String fwdVecStr = String.format(java.util.Locale.ROOT,
                 "dx=%.2f, dy=%.2f, dz=%.2f", fwdX, fwdY, fwdZ);
+        String leftStr = castEyeRay(world, leftEye, rotation, fwdX, fwdY, fwdZ);
+        String rightStr = castEyeRay(world, rightEye, rotation, fwdX, fwdY, fwdZ);
 
         return new LookingState(yawStr, pitchStr, fwdVecStr, leftStr, rightStr);
     }
 
     /** Cast one eye's ray and render its result string. */
     @Nonnull
-    private String castEyeRay(@Nonnull World world, @Nonnull Vector3d eye, @Nonnull Rotation3f rotation) {
+    private String castEyeRay(@Nonnull World world,
+                              @Nonnull Vector3d eye,
+                              @Nonnull Rotation3f rotation,
+                              double fwdX,
+                              double fwdY,
+                              double fwdZ) {
         try {
             GazeRaycast.Hit hit = GazeRaycast.firstHit(world, eye, rotation, DEFAULT_GAZE_MAX_DISTANCE, blockNames);
             if (hit == null) {
-                return "(no target within " + DEFAULT_GAZE_MAX_DISTANCE + " blocks)";
+                int endX = floor(eye.x + fwdX * DEFAULT_GAZE_MAX_DISTANCE);
+                int endY = floor(eye.y + fwdY * DEFAULT_GAZE_MAX_DISTANCE);
+                int endZ = floor(eye.z + fwdZ * DEFAULT_GAZE_MAX_DISTANCE);
+                return "empty air toward approx (" + endX + ", " + endY + ", " + endZ
+                        + "), no solid target within " + DEFAULT_GAZE_MAX_DISTANCE + " blocks";
             }
             return String.format(java.util.Locale.ROOT,
                     "%s at (%d, %d, %d), %.1f blocks away",
@@ -236,6 +253,25 @@ public final class PlayerInfoProvider implements ContextProvider {
             LOG.log(Level.FINE, "[player-info] eye raycast failed", t);
             return UNAVAILABLE_SECTION;
         }
+    }
+
+    @Nonnull
+    private String blockAt(@Nonnull World world, int x, int y, int z) {
+        if (y < 0 || y > 255) return "world_edge at (" + x + ", " + y + ", " + z + ")";
+        try {
+            WorldChunk chunk = world.getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(x, z));
+            if (chunk == null) return "unloaded at (" + x + ", " + y + ", " + z + ")";
+            int id = chunk.getBlock(x & 31, y, z & 31);
+            String name = id == BlockType.EMPTY_ID ? "air" : blockNames.name(id);
+            return name + " at (" + x + ", " + y + ", " + z + ")";
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[player-info] blockAt failed", t);
+            return UNAVAILABLE_SECTION;
+        }
+    }
+
+    private static int floor(double v) {
+        return (int) Math.floor(v);
     }
 
     /**

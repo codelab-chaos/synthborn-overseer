@@ -41,24 +41,34 @@ public final class SearchPrefabsTool implements Tool {
 
     private static final int DEFAULT_LIMIT = 25;
     private static final int HARD_MAX_LIMIT = 100;
+    private static final String CATEGORY_GUIDE =
+            "Use exact top-level category names for category: Trees, Plants, Rock_Formations, "
+                    + "Monuments, Dungeon, Cave, Mineshaft, Mineshaft_Drift, Npc, Spawn. "
+                    + "Use subcategory_substring for path details inside a category, e.g. "
+                    + "'Incidental/Grasslands', 'Oak', 'Wisteria', 'Crypt', 'Scarak', "
+                    + "'Formations/Rock_Stone'.";
 
     private static final String DESCRIPTION =
             "Search the bundled Hytale prefab catalog (~7,800 entries shipped with the game). "
                     + "Returns ids you can feed into place_prefab. All filters are optional and "
-                    + "AND-combined. Use category to scope by top-level type "
-                    + "(Trees, Cave, Dungeon, Monuments, Plants, Rock_Formations, Mineshaft, ...), "
-                    + "name_substring to fuzzy-match the path, contains_block to find prefabs "
-                    + "that use a specific block id (e.g. 'BlockWoodOakLog'), and the footprint "
-                    + "caps to limit size. Default limit is " + DEFAULT_LIMIT + ".";
+                    + "AND-combined. " + CATEGORY_GUIDE + " Use name_substring to fuzzy-match "
+                    + "the full prefab path, contains_block to find prefabs that use a specific "
+                    + "block id (e.g. 'BlockWoodOakLog'), and footprint caps to limit size. "
+                    + "If a search returns too many results, add category/subcategory/size; if "
+                    + "it returns zero, relax subcategory first, then category. Default limit is "
+                    + DEFAULT_LIMIT + ".";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
                     + "\"properties\":{"
                     + "\"category\":{\"type\":\"string\",\"description\":\"Top-level category, "
-                    + "case-insensitive exact match. Examples: Trees, Cave, Dungeon, Monuments, "
-                    + "Plants, Rock_Formations, Mineshaft.\"},"
+                    + "case-insensitive exact match. Known useful categories: Trees, Plants, "
+                    + "Rock_Formations, Monuments, Dungeon, Cave, Mineshaft, Mineshaft_Drift, "
+                    + "Npc, Spawn. Use no category when exploring broadly.\"},"
                     + "\"subcategory_substring\":{\"type\":\"string\",\"description\":\"Substring "
-                    + "match against the subcategory (case-insensitive).\"},"
+                    + "match against the remaining path inside category. Examples: Oak, "
+                    + "Wisteria, Incidental/Grasslands, Houses, Camps, Crypt, Scarak, "
+                    + "Formations/Rock_Stone. Use after category to narrow intent.\"},"
                     + "\"name_substring\":{\"type\":\"string\",\"description\":\"Substring match "
                     + "against the full prefab id/path (case-insensitive).\"},"
                     + "\"contains_block\":{\"type\":\"string\",\"description\":\"Only return "

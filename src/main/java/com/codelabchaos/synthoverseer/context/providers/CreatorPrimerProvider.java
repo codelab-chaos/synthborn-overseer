@@ -36,9 +36,9 @@ import java.util.logging.Logger;
  *
  * <h2>Token cost</h2>
  *
- * The primer is ~600 chars / ~150 tokens at this writing. Justified because every Creator-
- * tier call benefits from correct tool sequencing — a single hit of MAX_TOOL_ROUNDS-exhaust
- * costs more in user trust than the primer costs in tokens.
+ * The primer is ~3.5k chars / ~525-875 rough tokens at this writing. Justified because
+ * every Creator-tier call benefits from correct tool sequencing — a single hit of
+ * MAX_TOOL_ROUNDS-exhaust costs more in user trust than the primer costs in tokens.
  *
  * <h2>Lifecycle</h2>
  *

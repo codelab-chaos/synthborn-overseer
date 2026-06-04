@@ -26,14 +26,6 @@ Do not write broad capability names such as "the Overseer can interact with the 
 
 `exec_command` currently returns `{ok: true}` with no visibility into what the dispatched command actually said. A `BufferedCommandSender`-style wrap should capture the command's chat output and include it in the tool's JSON response so the LLM can read `/time query` results, `/synth list` output, etc.
 
-### [ ] Overseer Reads The Player's Head Pitch For The Camera View
-
-`query_surroundings` logs `pitch=0` even when the player is clearly looking down. The camera-view raycast should use the player's actual look pitch, not just body yaw. Likely a separate head-rotation component on the player entity.
-
-### [ ] Overseer Remembers Per-Player Conversation Context Across Turns
-
-A `/os` conversation today is single-turn. The player asking a follow-up gets no history. A per-player ring buffer of recent prompts and replies, persisted at `<save>/mods/synthoverseer/conversations/<player-uuid>.json`, would let the LLM see what the player asked five minutes ago.
-
 ### [ ] Overseer Streams LLM Replies As They Arrive
 
 Replies today appear all at once after the full pipeline resolves. Streaming token-by-token to the chat or `/os ui` panel would feel responsive on slow models and let the player interrupt mid-reply.
@@ -42,17 +34,13 @@ Replies today appear all at once after the full pipeline resolves. Streaming tok
 
 A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
 
-### [ ] Overseer Can Evaluate A Prefab Footprint Before Placing It
-
-A `prefab_placement_sonar({prefab_id, center?, search_radius?, margin?})` tool should scan the surface under and around a candidate prefab footprint, report ground height, slope, collision/obstruction risk, and ranked candidate origins. Lets the Overseer choose a placement that meets the ground cleanly before calling `place_prefab`.
-
 ### [ ] Overseer Can Preview A Prefab As A Ghost Before Final Placement
 
-A ghost-placement flow should show the selected prefab at a proposed origin, ask the player "is this the spot?", then either finalize the real prefab or dismiss/adjust the preview. This likely builds on `highlight_volume`, transparent placeholder blocks, or a custom particle effect; needs a spike to pick the best server-visible visualization.
+A full ghost-placement flow should show the selected prefab's actual shape at a proposed origin, ask the player "is this the spot?", then either finalize the real prefab or dismiss/adjust the preview. The bbox preview/confirm loop exists via `highlight_volume`, `/os-prefab-preview`, and `/os-prefab-place`; this remaining capability is the richer transparent-block or particle-skeleton visualization.
 
-### [ ] Players Can Run Prefab Placement Preview Commands Without The LLM
+### [ ] Players Can Nudge A Pending Prefab Preview Before Confirming
 
-Slash commands should expose the same placement-preview abilities directly: mark a cube/rectangle/volume, run a prefab placement sonar scan, preview/adjust/dismiss a ghost prefab, and confirm placement. These commands double as concrete runtime tests and as player-operable controls when the LLM is not needed.
+`/os-prefab-preview` can create and store a highlighted pending preview, and `/os-prefab-place confirm|cancel` can finalize or dismiss it. A direct adjust command such as `/os-prefab-adjust <dx> <dy> <dz>` should move the stored preview and redraw the highlight without rerunning sonar.
 
 ### [ ] Overseer Can Warp The Player To Coordinates Or A Named Point
 
@@ -82,15 +70,13 @@ The voxel scanner inside `query_surroundings` is hardwired to a `PlayerRef` for 
 
 SynthRCON's `BufferedCommandSender` is synthetic — `playerEntity()` is null, so tools requiring a `PlayerRef` refuse. A `--as-player <uuid>` flag (or equivalent header) that wraps a real `PlayerRef` for the dispatch would let RCON drive every tool, not just the player-context-free subset.
 
-### [ ] `/os ui` Restores History When Reopened
-
-Closing and reopening the `/os ui` page wipes its chat history. A static `Map<UUID, PageState>` keyed by player UUID would let the page restore on reopen, matching the pattern seen in `_references/sample-mods/HyCitizens` (`SkinCustomizerUI`).
-
 ### [ ] `/os ui` Appends New Messages Without Full Rebuild
 
 The page currently calls `rebuild()` for every new message. Appending a single bubble via `cmd.appendInline("#MessageList", row)` + `sendUpdate(cmd)` would eliminate the flicker on each reply.
 
 ### [ ] Item Icons And Tooltips Render Inside `/os ui` Chat Bubbles
+
+Assistant bubbles currently show tool metadata as an inline low-contrast `tools: ...` line. True hover tooltips and item/block icon rendering are still open.
 
 `Message.raw` chat (the `/os` chat surface) is text-only by SDK contract — no inline icons or tooltips possible there. But `/os ui` is a `CustomUIPage` that CAN render `ItemGridSlot` elements inline. Resolve item ids the LLM emits into icon glyphs inside the bubble. See Spike 3.10.
 
@@ -106,7 +92,15 @@ The `/os` command sends the player's prompt to the configured LLM, the reply str
 
 ### [X] Player Opens `/os ui` For A Modal Chat Panel
 
-A right-docked drawer page with a scrolling message list, prompt field, Send button, and Close button. Bubbles are coloured by role (user / assistant / system). See `OverseerPromptPage`.
+A right-docked 560px drawer page with a scrolling message list, prompt field, Send button, and Close button. Bubbles are coloured by role (user / assistant / system). The header reads `0verseer`, left-aligns the close hint beneath it, and assistant bubbles show which tools were used. See `OverseerPromptPage`.
+
+### [X] Overseer Remembers Per-Player Conversation Context Across Turns
+
+Every `/os` and `/os ui` prompt/reply is written to a per-player conversation log under `<save>/mods/synthoverseer/conversations/<player-uuid>.tsv`. The next prompt injects recent prior exchanges into the LLM request, including the tools used by prior assistant turns. See `ConversationStore` and `PromptPipeline`.
+
+### [X] `/os ui` Restores History When Reopened
+
+When a player opens `/os ui`, the page reloads recent persisted conversation entries for that player before rendering the current drawer, so dismissing and reopening the page keeps the session visible.
 
 ### [X] Operator Configures The LLM Endpoint Via JSON, Env, Or Properties
 
@@ -136,9 +130,9 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 
 `place_blocks({block, shape, dx?, dy?, dz?, length?, width?, height?, axis?})` overwrites blocks at the requested positions. Block ids validated against `BlockType.fromString`. Offsets clamped to ±16, total placement capped at 64 per call. Audit-logged.
 
-### [X] Overseer Tool: Places A Hytale-Shipped Prefab At The Player's Location
+### [X] Overseer Tool: Places A Hytale-Shipped Prefab At The Player's Location Or Exact Origin
 
-`place_prefab({prefab_id, rotation?})` resolves the id against the 7,825 bundled prefabs (asset-store first, then save-store), normalises both `.prefab.json`-suffixed and bare-path forms, materialises via `BlockSelection.place(...)`, and records the placement in `PlacementJournal` so it can be inspected or removed later. Audit-logged. See `PlacePrefabTool`.
+`place_prefab({prefab_id, dx?, dy?, dz?, origin_x?, origin_y?, origin_z?, ground_snap?, bury_depth?, slope_strategy?})` resolves the id against the 7,825 bundled prefabs (asset-store first, then save-store), normalises both `.prefab.json`-suffixed and bare-path forms, materialises via `BlockSelection.place(...)`, and records the placement in `PlacementJournal` so it can be inspected or removed later. Exact origins can come directly from `prefab_placement_sonar.best_origin`; rotation is not implemented yet. Audit-logged. See `PlacePrefabTool`.
 
 ### [X] Overseer Tool: Lists The Calling Player's Recent Prefab Placements
 
@@ -155,6 +149,14 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 ### [X] Overseer Tool: Highlights A Cube, Rectangle, Or Volume In-World
 
 `highlight_volume({min_x, min_y, min_z, max_x, max_y, max_z, label?, color?, duration_seconds?})` draws a pulsing particle wireframe around a bbox. A single cube is `min == max`; a rectangle is a one-block-thick bbox; a placed prefab can be highlighted by `journal_id`. Pairs with `list_highlights` and `clear_highlight` for confirmation loops. See `HighlightVolumeTool`.
+
+### [X] Overseer Tool: Evaluates A Prefab Footprint Before Placing It
+
+`prefab_placement_sonar({prefab_id, center_x?, center_z?, search_radius?, margin?, candidate_step?, max_candidates?})` scans the surface under and around a prefab footprint, reports ground height, slope, collision risk, and ranked candidate origins. Its `best_origin` is directly usable by `place_prefab` with `origin_x`, `origin_y`, and `origin_z`. See `PrefabPlacementSonarTool`.
+
+### [X] Players Can Run Prefab Placement Preview Commands Without The LLM
+
+`/os-mark` highlights cubes, rectangles, volumes, previous placements, and clears highlights. `/os-prefab-sonar` runs a footprint-aware scan at the player's position. `/os-prefab-preview` runs sonar, highlights the chosen candidate bbox, and stores a pending preview; `/os-prefab-place confirm|cancel|auto|<prefab_id> [origin_x origin_y origin_z]` finalizes, dismisses, algorithmically places a sonar-ranked fit, or directly places a prefab. These commands double as runtime tests and player-operable controls.
 
 ### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
 
@@ -220,9 +222,9 @@ While a call is active, a daemon thread logs `[pipeline #N] alive: phase=…, el
 
 The `HytaleLoreProvider` context provider injects a condensed primer (progression order, material chain, naming conventions, translation rules) into every system prompt so the model speaks player-language and respects real game progression.
 
-### [X] Overseer Loads The Calling Player's Identity And Position Into Every Prompt
+### [X] Overseer Loads The Calling Player's Identity, Position, Standing Block, And Gaze Into Every Prompt
 
-The `PlayerInfoProvider` context provider injects the player's username, world name, and position when a player is the caller. Skipped cleanly for RCON / console invocations.
+The `PlayerInfoProvider` context provider injects the player's username, world name, position, feet block, standing-on block, yaw, pitch, forward vector, and stereo left/right gaze rays when a player is the caller. Gaze rays report either the hit voxel/block entity or an empty-air endpoint direction. Skipped cleanly for RCON / console invocations.
 
 ### [X] Overseer Substitutes Hytale Ids With Display Names In Replies
 

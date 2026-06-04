@@ -86,7 +86,7 @@ public final class GazeRaycast {
         double cosY = Math.cos(yawRad);
         double sinY = Math.sin(yawRad);
         double dx = -sinY * cosP;
-        double dy = -sinP;
+        double dy = sinP;
         double dz = -cosY * cosP;
 
         // Local caches so re-reads of the same chunk during a long ray don't repeat the

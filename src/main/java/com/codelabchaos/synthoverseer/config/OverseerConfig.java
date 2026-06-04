@@ -42,6 +42,7 @@ public final class OverseerConfig {
     public static final String PROP_ALLOW_FALLBACKS = "overseer.llm.allow-fallbacks";
     public static final String PROP_CONTEXT_PREFIX = "overseer.context.";
     public static final String PROP_CONTEXT_SUFFIX = ".enabled";
+    public static final String PROP_ACTIVE_PROFILE = "overseer.profile";
     public static final String PROP_TOOL_PREFIX = "overseer.tool.";
     public static final String PROP_TOOL_SUFFIX = ".enabled";
     /**
@@ -58,6 +59,7 @@ public final class OverseerConfig {
     public static final String ENV_TIMEOUT_MS = "OVERSEER_LLM_TIMEOUT_MS";
     public static final String ENV_PROVIDER_ORDER = "OVERSEER_LLM_PROVIDER_ORDER";
     public static final String ENV_ALLOW_FALLBACKS = "OVERSEER_LLM_ALLOW_FALLBACKS";
+    public static final String ENV_ACTIVE_PROFILE = "OVERSEER_PROFILE";
 
     /** OpenRouter's own default when no provider routing is configured. */
     public static final boolean DEFAULT_ALLOW_FALLBACKS = true;
@@ -68,12 +70,14 @@ public final class OverseerConfig {
     private final long timeoutMs;
     private final java.util.List<String> providerOrder;
     private final boolean allowFallbacks;
+    private final String activeProfile;
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
     private final java.util.Set<String> execDenylist;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
                            java.util.List<String> providerOrder, boolean allowFallbacks,
+                           String activeProfile,
                            Map<String, Boolean> contextOverrides,
                            Map<String, Boolean> toolOverrides,
                            java.util.Set<String> execDenylist) {
@@ -83,6 +87,7 @@ public final class OverseerConfig {
         this.timeoutMs = timeoutMs;
         this.providerOrder = java.util.List.copyOf(providerOrder);
         this.allowFallbacks = allowFallbacks;
+        this.activeProfile = activeProfile == null ? "" : activeProfile;
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
         this.execDenylist = java.util.Set.copyOf(execDenylist);
@@ -136,7 +141,13 @@ public final class OverseerConfig {
             overrides.put(providerName, parseBoolean(entry.getValue()));
         }
 
+        String activeProfile = firstNonBlank(reader, file, PROP_ACTIVE_PROFILE, ENV_ACTIVE_PROFILE,
+                "active-profile", "");
+
         Map<String, Boolean> toolOverrides = new HashMap<>();
+        if (!isBlank(activeProfile)) {
+            toolOverrides.putAll(file.profileToolOverrides(activeProfile));
+        }
         toolOverrides.putAll(file.toolOverrides());
         for (var entry : reader.propertiesWithPrefix(PROP_TOOL_PREFIX).entrySet()) {
             String key = entry.getKey();
@@ -167,6 +178,7 @@ public final class OverseerConfig {
         }
 
         return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, providerOrder, allowFallbacks,
+                activeProfile,
                 overrides, toolOverrides, execDenylist);
     }
 
@@ -192,6 +204,9 @@ public final class OverseerConfig {
 
     /** Whether OpenRouter may use providers outside {@link #providerOrder()}. */
     public boolean allowFallbacks() { return allowFallbacks; }
+
+    /** Selected config profile, e.g. {@code creator}; blank means no profile bundle. */
+    public String activeProfile() { return activeProfile; }
 
     /** Provider-name → explicit-toggle map. Absent means "use the provider's own default". */
     public Map<String, Boolean> contextOverrides() { return contextOverrides; }

@@ -69,6 +69,7 @@ public final class SonarResults {
 
     /** Camera view bundle attached to the surroundings response. */
     public record CameraView(double yawDeg, double pitchDeg,
+                             @Nonnull String source, long ageMillis,
                              int fovDeg, int cols, int rows, int maxDistance,
                              @Nonnull RayHit[][] grid) {}
 
@@ -211,6 +212,8 @@ public final class SonarResults {
         b.append('{');
         b.append("\"yaw_deg\":").append(formatDeg(c.yawDeg())).append(',');
         b.append("\"pitch_deg\":").append(formatDeg(c.pitchDeg())).append(',');
+        b.append("\"source\":\"").append(escape(c.source())).append("\",");
+        b.append("\"age_ms\":").append(c.ageMillis()).append(',');
         b.append("\"fov_deg\":").append(c.fovDeg()).append(',');
         b.append("\"cols\":").append(c.cols()).append(',');
         b.append("\"rows\":").append(c.rows()).append(',');

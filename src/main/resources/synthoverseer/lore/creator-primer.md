@@ -14,6 +14,15 @@ Ask: "build me a Tudor hamlet around a well"
 
 Flow: `scan_terrain` REQUIRED -> `search_prefabs` per role (cottage/smithy/well/etc.) -> optional `prefab_details` to verify footprint -> `propose_village({VillagePlan})` resolves near values/plots -> `revise` ops: move/swap/add/remove -> `materialize_village({})` atomic buildings+paths.
 
+Settlement sizes:
+
+- `tiny`: 1-3 buildings, radius 12-24. Camp, shrine stop, cottage pair, micro hamlet.
+- `small`: 4-6 buildings, radius 24-40. Hamlet or starter village: well/center, 2-3 dwellings, farm/barn, one craft or storage role.
+- `medium`: 7-10 buildings, radius 40-64. Village: center, several dwellings, farm, craft, commerce/social building, path loop, optional defense.
+- `large` / `town`: more than 10 buildings or radius 64-96. Current `VillagePlan` v1 caps at 10 buildings; plan in phases or downshift to a medium first phase.
+
+Typical peaceful village roles: `central_feature`, `dwelling`, `farm`, `craft`, `commerce`, `infrastructure`, `nature_detail`. Add `defense` only when the player asks for a frontier, fortified, or dangerous settlement.
+
 ## Catalog Reuse
 
 Ask: "plant an oak", "place that dungeon room here"
@@ -39,6 +48,14 @@ Prefer catalog reuse over `propose_building` when close matches exist. Trees, ro
 `subcategory_substring` searches inside category. Examples: `Incidental/Grasslands`, `Houses`, `Camps`, `Oak`, `Wisteria`, `Crypt`, `Scarak`, `Formations/Rock_Stone`.
 
 Search pattern: start category+role/name (`category="Monuments", name_substring="house"`), add `subcategory_substring` for biome/style, add footprint caps before placement, call `prefab_details` on shortlist. If zero results, relax `subcategory_substring` first, then `name_substring`; never invent ids.
+
+Creator-mode prefab filters:
+
+- `safety`: `peaceful`, `mixed`, `dangerous`, or `any`. Default to `peaceful` for ordinary villages and towns.
+- `role`: `dwelling`, `central_feature`, `farm`, `craft`, `commerce`, `defense`, `infrastructure`, `waterfront`, `camp`, `nature_detail`, `adventure_site`, `hazard`.
+- `theme`: `grasslands`, `forest`, `arid`, `winter`, `jungle`, `swamp`, `coastal`, `underground`, `npc_faction`, `stone`, `wood`.
+
+Examples: `search_prefabs({safety:"peaceful",role:"dwelling",theme:"grasslands",max_width:16,max_depth:16})`; `search_prefabs({safety:"dangerous",role:"adventure_site",theme:"underground"})`.
 
 ## Conventions
 

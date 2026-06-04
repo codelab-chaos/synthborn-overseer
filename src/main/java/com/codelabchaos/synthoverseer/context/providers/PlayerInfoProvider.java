@@ -86,7 +86,7 @@ public final class PlayerInfoProvider implements ContextProvider {
      * the cost when the player is staring into open sky — and even then it's voxel-stepped
      * at 0.5/block so a 1000-block worst case is ~2000 chunk-lookups, all O(1).
      */
-    private static final int DEFAULT_GAZE_MAX_DISTANCE = 1000;
+    private static final int DEFAULT_GAZE_MAX_DISTANCE = 128;
 
     /**
      * Lateral offset for the stereo eye raycasts. Each eye is offset by this amount along
@@ -131,8 +131,8 @@ public final class PlayerInfoProvider implements ContextProvider {
         World world = store.getExternalData().getWorld();
         String worldName = world.getName();
         Vector3d pos = transform.getPosition();
-        Rotation3f rotation = lookTracker.latestFresh(playerRef);
-        if (rotation == null) rotation = transform.getRotation();
+        PlayerLookTracker.Snapshot lookSnapshot = lookTracker.snapshot(playerRef, transform.getRotation());
+        Rotation3f rotation = lookSnapshot == null ? null : lookSnapshot.rotation();
 
         Map<String, Object> values = new HashMap<>();
         values.put("name", playerRef.getUsername());
@@ -149,9 +149,16 @@ public final class PlayerInfoProvider implements ContextProvider {
         LookingState looking = computeLooking(world, pos, rotation);
         values.put("yaw", looking.yawStr);
         values.put("pitch", looking.pitchStr);
+        values.put("look_source", lookSource(lookSnapshot));
         values.put("fwd_vec", looking.fwdVecStr);
-        values.put("left_eye", looking.leftEyeStr);
-        values.put("right_eye", looking.rightEyeStr);
+        values.put("look_target", looking.targetStr);
+        if (lookSnapshot != null) {
+            LOG.info("[player-info] look source=" + lookSnapshot.source()
+                    + " ageMs=" + lookSnapshot.ageMillis()
+                    + " yaw=" + looking.yawStr
+                    + " pitch=" + looking.pitchStr
+                    + " target=" + looking.targetStr);
+        }
 
         // Inventory snapshot — one line per section. Each is best-effort: a missing
         // component or read throw shows up as "(unavailable)" so a single bad section
@@ -176,8 +183,16 @@ public final class PlayerInfoProvider implements ContextProvider {
             @Nonnull String yawStr,
             @Nonnull String pitchStr,
             @Nonnull String fwdVecStr,
-            @Nonnull String leftEyeStr,
-            @Nonnull String rightEyeStr) {}
+            @Nonnull String targetStr) {}
+
+    @Nonnull
+    private static String lookSource(@Nullable PlayerLookTracker.Snapshot snapshot) {
+        if (snapshot == null) return "unavailable";
+        if (snapshot.fromClientMovement()) {
+            return "client_movement cache, age " + snapshot.ageMillis() + " ms";
+        }
+        return snapshot.source() + " fallback; pitch may be body-level only";
+    }
 
     /**
      * Compute yaw/pitch/forward-vector plus stereo (left/right) eye raycasts. The two
@@ -189,7 +204,7 @@ public final class PlayerInfoProvider implements ContextProvider {
     private LookingState computeLooking(@Nonnull World world, @Nonnull Vector3d pos, @Nullable Rotation3f rotation) {
         if (rotation == null) {
             return new LookingState(UNAVAILABLE_SECTION, UNAVAILABLE_SECTION,
-                    UNAVAILABLE_SECTION, UNAVAILABLE_SECTION, UNAVAILABLE_SECTION);
+                    UNAVAILABLE_SECTION, UNAVAILABLE_SECTION);
         }
         double yawDeg = rotation.yaw();
         double pitchDeg = rotation.pitch();
@@ -208,25 +223,18 @@ public final class PlayerInfoProvider implements ContextProvider {
 
         // Right vector: perpendicular to forward in the horizontal plane. At yaw=0 right
         // is +x (east); at yaw=90 (facing east) right is +z (south).
-        double rightX = cosY;
-        double rightZ = sinY;
-
         // Eye level = feet + 1.6 (head height). Left/right eyes offset by
         // ±EYE_SEPARATION along the right vector.
         double eyeY = pos.y + 1.6;
-        Vector3d leftEye = new Vector3d(
-                pos.x - rightX * EYE_SEPARATION, eyeY, pos.z - rightZ * EYE_SEPARATION);
-        Vector3d rightEye = new Vector3d(
-                pos.x + rightX * EYE_SEPARATION, eyeY, pos.z + rightZ * EYE_SEPARATION);
+        Vector3d centerEye = new Vector3d(pos.x, eyeY, pos.z);
 
         String yawStr = String.format(java.util.Locale.ROOT, "%.1f", yawDeg);
         String pitchStr = String.format(java.util.Locale.ROOT, "%.1f", pitchDeg);
         String fwdVecStr = String.format(java.util.Locale.ROOT,
                 "dx=%.2f, dy=%.2f, dz=%.2f", fwdX, fwdY, fwdZ);
-        String leftStr = castEyeRay(world, leftEye, rotation, fwdX, fwdY, fwdZ);
-        String rightStr = castEyeRay(world, rightEye, rotation, fwdX, fwdY, fwdZ);
+        String targetStr = castEyeRay(world, centerEye, rotation, fwdX, fwdY, fwdZ);
 
-        return new LookingState(yawStr, pitchStr, fwdVecStr, leftStr, rightStr);
+        return new LookingState(yawStr, pitchStr, fwdVecStr, targetStr);
     }
 
     /** Cast one eye's ray and render its result string. */

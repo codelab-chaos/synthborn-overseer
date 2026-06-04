@@ -2,6 +2,10 @@ package com.codelabchaos.synthoverseer;
 
 import com.codelabchaos.synthoverseer.commands.OsCommand;
 import com.codelabchaos.synthoverseer.commands.OsListCommand;
+import com.codelabchaos.synthoverseer.commands.OsMarkCommand;
+import com.codelabchaos.synthoverseer.commands.OsPrefabPlaceCommand;
+import com.codelabchaos.synthoverseer.commands.OsPrefabPreviewCommand;
+import com.codelabchaos.synthoverseer.commands.OsPrefabSonarCommand;
 import com.codelabchaos.synthoverseer.commands.OsTestVillageCommand;
 import com.codelabchaos.synthoverseer.commands.OsuCommand;
 import com.codelabchaos.synthoverseer.config.ConfigFileSource;
@@ -16,6 +20,7 @@ import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
 import com.codelabchaos.synthoverseer.context.providers.RuntimeContextProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
+import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.input.OverseerKeybindListener;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
@@ -69,6 +74,8 @@ import com.codelabchaos.synthoverseer.tools.place.ListPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
+import com.codelabchaos.synthoverseer.tools.place.PrefabPlacementSonarTool;
+import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewStore;
 import com.codelabchaos.synthoverseer.tools.place.RemovePlacementTool;
 import com.codelabchaos.synthoverseer.tools.place.UndoLastNPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.UndoLastPlacementTool;
@@ -84,6 +91,7 @@ import com.codelabchaos.synthoverseer.tools.scan.RoutePathTool;
 import com.codelabchaos.synthoverseer.tools.scan.ScanTerrainTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.ProspectBlocksTool;
 import com.codelabchaos.synthoverseer.tools.surroundings.SurroundingsTool;
+import com.codelabchaos.synthoverseer.ui.ConversationStore;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 
@@ -125,9 +133,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private ToolRegistry toolRegistry;
     private LabelResolver labelResolver;
     private PromptPipeline pipeline;
+    private ConversationStore conversationStore;
     private CurrentVillageStore currentVillageStore;
     private PlacementJournal placementJournal;
+    private PrefabPreviewStore prefabPreviewStore;
     private HighlightRegistry highlightRegistry;
+    private PlayerLookTracker playerLookTracker;
     private OverseerKeybindListener keybindListener;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
@@ -178,6 +189,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return pipeline;
     }
 
+    @Nonnull
+    public ConversationStore conversationStore() {
+        return conversationStore;
+    }
+
     /** Exposed for {@code /os-test-village} (Story 4.16 bonus) — bypasses the LLM. */
     @Nonnull
     public CurrentVillageStore currentVillageStore() {
@@ -188,6 +204,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
     @Nonnull
     public PlacementJournal placementJournal() {
         return placementJournal;
+    }
+
+    /** Exposed for `/os-prefab-preview` -> `/os-prefab-place confirm`. */
+    @Nonnull
+    public PrefabPreviewStore prefabPreviewStore() {
+        return prefabPreviewStore;
     }
 
     /**
@@ -228,6 +250,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // the 5 memory tools AND the always-on MemoryIndexProvider that injects the index
         // into every prompt. Declared here so MemoryIndexProvider can take it as a ctor arg.
         MemoryStore memoryStore = new MemoryStore(synthoverseerDir().resolve("memory"));
+        conversationStore = new ConversationStore(synthoverseerDir().resolve("conversations"));
 
         // BuilderTools catalog (M8, 2026-05-29). Loaded from the bundled JSON resource. Shared
         // by run_builder_command (dispatcher) + list_builder_commands (browser). The catalog
@@ -254,10 +277,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // (ahead of the provider list) because the provider takes it as a ctor arg. In-memory
         // only — mirrors Hytale's own BuilderTools undo stack, which also resets on restart.
         placementJournal = new PlacementJournal();
+        prefabPreviewStore = new PrefabPreviewStore();
+        playerLookTracker = new PlayerLookTracker(this);
+        playerLookTracker.register();
 
         List<ContextProvider> providers = List.of(
                 new HytaleLoreProvider(),
-                new PlayerInfoProvider(),
+                new PlayerInfoProvider(playerLookTracker),
                 new CreatorPrimerProvider(),
                 // Operator-authored files under <save>/mods/synthoverseer/context/.
                 // Hot-read every prompt turn so prefab/style/placement guidance can evolve
@@ -326,11 +352,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
-                new SurroundingsTool(),
+                new SurroundingsTool(playerLookTracker),
                 new ProspectBlocksTool(),
                 new ScanTerrainTool(),
                 new RoutePathTool(placementJournal),
                 new PlaceBlocksTool(placementJournal),
+                new PrefabPlacementSonarTool(prefabCatalog),
                 new PlacePrefabTool(prefabCatalog, placementJournal),
                 new SearchPrefabsTool(prefabCatalog),
                 new PrefabDetailsTool(prefabCatalog),
@@ -408,6 +435,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
         getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
         getCommandRegistry().registerCommand(new OsuCommand(this));
         getCommandRegistry().registerCommand(new OsListCommand(this));
+        getCommandRegistry().registerCommand(new OsMarkCommand(this));
+        getCommandRegistry().registerCommand(new OsPrefabSonarCommand(this));
+        getCommandRegistry().registerCommand(new OsPrefabPreviewCommand(this));
+        getCommandRegistry().registerCommand(new OsPrefabPlaceCommand(this));
 
         String mode = config.isStubMode() ? "stub" : "live";
         String model = config.model() == null ? "<unset>" : config.model();
@@ -464,6 +495,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
             keybindListener.shutdown();
             keybindListener = null;
         }
+        if (playerLookTracker != null) {
+            playerLookTracker.shutdown();
+            playerLookTracker = null;
+        }
         if (executor != null) {
             executor.shutdownNow();
             try {
@@ -480,6 +515,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         toolRegistry = null;
         labelResolver = null;
         pipeline = null;
+        conversationStore = null;
         instance = null;
     }
 }

@@ -3,6 +3,7 @@ package com.codelabchaos.synthoverseer.tools.creator.village;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.creator.BlockPlacement;
+import com.codelabchaos.synthoverseer.tools.place.BlockSnapshots;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.scan.PathRouter;
 import com.codelabchaos.synthoverseer.tools.scan.TerrainScanner;
@@ -214,8 +215,9 @@ public final class MaterializeVillageTool implements Tool {
         int buildingsPlaced = 0;
         boolean centralPlaced = false;
         for (ResolvedPlacement rp : toPlace) {
-            Vector3i origin = new Vector3i(rp.placement.worldOrigin()[0],
-                    rp.placement.worldOrigin()[1], rp.placement.worldOrigin()[2]);
+            int[] placementOrigin = rp.placement.worldOrigin();
+            Vector3i origin = new Vector3i(placementOrigin[0], placementOrigin[1], placementOrigin[2]);
+            SnapshotPlan snapshotPlan = snapshotForSelection(world, rp.selection, origin);
             try {
                 rp.selection.place(sender, world, origin, null);
             } catch (Throwable t) {
@@ -245,11 +247,11 @@ public final class MaterializeVillageTool implements Tool {
                         playerUuid,
                         "village",
                         plan.name() + " · " + rp.placement.role(),
-                        rp.placement.worldOrigin()[0], rp.placement.worldOrigin()[1], rp.placement.worldOrigin()[2],
-                        new int[]{ rp.placement.plotCell().cellSize(), 0, rp.placement.plotCell().cellSize() },
-                        rp.placement.worldOrigin()[0], rp.placement.worldOrigin()[1], rp.placement.worldOrigin()[2],
-                        0, 0, 0,
-                        null);
+                        placementOrigin[0], placementOrigin[1], placementOrigin[2],
+                        snapshotPlan.size(),
+                        snapshotPlan.minX(), snapshotPlan.minY(), snapshotPlan.minZ(),
+                        snapshotPlan.dimX(), snapshotPlan.dimY(), snapshotPlan.dimZ(),
+                        snapshotPlan.snapshot());
                 journalIds.add(jid);
             } catch (Throwable t) {
                 LOG.log(Level.WARNING, "[materialize_village] journal append failed (non-fatal)", t);
@@ -264,7 +266,9 @@ public final class MaterializeVillageTool implements Tool {
                 && village.centralFeature() != null) {
             String pathBlock = pathsCfg.block();
             if (pathBlock != null && !pathBlock.isBlank()) {
-                pathBlocksPlaced = routeVillagePaths(world, plan, village, area, pathBlock);
+                PathRouteResult pathResult = routeVillagePaths(world, playerUuid, plan, village, area, pathBlock);
+                pathBlocksPlaced = pathResult.placed();
+                journalIds.addAll(pathResult.journalIds());
             }
         }
 
@@ -287,11 +291,12 @@ public final class MaterializeVillageTool implements Tool {
      *
      * @return total number of path cells stamped (across all routes).
      */
-    private int routeVillagePaths(@Nonnull World world,
-                                  @Nonnull VillagePlan plan,
-                                  @Nonnull CompiledVillage village,
-                                  @Nonnull VillageTerrainPreScanner.BuildableArea area,
-                                  @Nonnull String pathBlockName) {
+    private PathRouteResult routeVillagePaths(@Nonnull World world,
+                                              @Nonnull UUID playerUuid,
+                                              @Nonnull VillagePlan plan,
+                                              @Nonnull CompiledVillage village,
+                                              @Nonnull VillageTerrainPreScanner.BuildableArea area,
+                                              @Nonnull String pathBlockName) {
         // Resolve the path block id once.
         int pathBlockId;
         BlockType pathBlockType;
@@ -302,12 +307,12 @@ public final class MaterializeVillageTool implements Tool {
         } catch (Throwable t) {
             LOG.log(Level.WARNING, "[materialize_village] path block resolution failed for '"
                     + pathBlockName + "' — skipping paths", t);
-            return 0;
+            return new PathRouteResult(0, List.of());
         }
         if (pathBlockId == BlockType.UNKNOWN_ID || pathBlockType == null || pathBlockType.isUnknown()) {
             LOG.warning("[materialize_village] path block '" + pathBlockName
                     + "' resolves to UNKNOWN — skipping paths");
-            return 0;
+            return new PathRouteResult(0, List.of());
         }
 
         // Build a CellLookup once from the pre-scanned BuildableArea. Same shape as
@@ -321,7 +326,7 @@ public final class MaterializeVillageTool implements Tool {
 
         int targetX = village.centralFeature().worldOrigin()[0];
         int targetZ = village.centralFeature().worldOrigin()[2];
-        int totalPlaced = 0;
+        List<BlockPlacement> planned = new ArrayList<>();
         for (CompiledVillage.Placement b : village.buildings()) {
             int fromX = b.worldOrigin()[0];
             int fromZ = b.worldOrigin()[2];
@@ -332,23 +337,94 @@ public final class MaterializeVillageTool implements Tool {
                         + route.error());
                 continue;
             }
-            for (BlockPlacement p : route.placements()) {
-                long chunkKey = ChunkUtil.indexChunkFromBlock(p.x(), p.z());
-                WorldChunk chunk = world.getChunkIfLoaded(chunkKey);
-                if (chunk == null) continue;
-                int lx = p.x() & 31;
-                int lz = p.z() & 31;
-                try {
-                    chunk.setBlock(lx, p.y(), lz, pathBlockId, pathBlockType, 0, 0, 0);
-                    chunk.markNeedsSaving();
-                    totalPlaced++;
-                } catch (Throwable t) {
-                    LOG.log(Level.FINE, "[materialize_village] path setBlock failed at "
-                            + p.x() + "," + p.y() + "," + p.z(), t);
-                }
+            planned.addAll(route.placements());
+        }
+
+        SnapshotPlan snapshotPlan = snapshotForPlacements(world, planned);
+        int totalPlaced = 0;
+        for (BlockPlacement p : planned) {
+            long chunkKey = ChunkUtil.indexChunkFromBlock(p.x(), p.z());
+            WorldChunk chunk = world.getChunkIfLoaded(chunkKey);
+            if (chunk == null) continue;
+            int lx = p.x() & 31;
+            int lz = p.z() & 31;
+            try {
+                chunk.setBlock(lx, p.y(), lz, pathBlockId, pathBlockType, 0, 0, 0);
+                chunk.markNeedsSaving();
+                totalPlaced++;
+            } catch (Throwable t) {
+                LOG.log(Level.FINE, "[materialize_village] path setBlock failed at "
+                        + p.x() + "," + p.y() + "," + p.z(), t);
             }
         }
-        return totalPlaced;
+
+        List<Long> journalIds = new ArrayList<>();
+        if (totalPlaced > 0) {
+            try {
+                long jid = journal.append(
+                        playerUuid,
+                        "path",
+                        plan.name() + " auto paths",
+                        snapshotPlan.minX(), snapshotPlan.minY(), snapshotPlan.minZ(),
+                        snapshotPlan.size(),
+                        snapshotPlan.minX(), snapshotPlan.minY(), snapshotPlan.minZ(),
+                        snapshotPlan.dimX(), snapshotPlan.dimY(), snapshotPlan.dimZ(),
+                        snapshotPlan.snapshot());
+                journalIds.add(jid);
+            } catch (Throwable t) {
+                LOG.log(Level.WARNING, "[materialize_village] path journal append failed (non-fatal)", t);
+            }
+        }
+        return new PathRouteResult(totalPlaced, journalIds);
+    }
+
+    @Nonnull
+    private static SnapshotPlan snapshotForSelection(@Nonnull World world,
+                                                     @Nonnull BlockSelection selection,
+                                                     @Nonnull Vector3i origin) {
+        if (!selection.hasSelectionBounds()) {
+            return SnapshotPlan.empty(origin.x, origin.y, origin.z);
+        }
+        Vector3i mn = selection.getSelectionMin();
+        Vector3i mx = selection.getSelectionMax();
+        int minX = origin.x + mn.x;
+        int minY = origin.y + mn.y;
+        int minZ = origin.z + mn.z;
+        int dimX = mx.x - mn.x + 1;
+        int dimY = mx.y - mn.y + 1;
+        int dimZ = mx.z - mn.z + 1;
+        int[] snapshot = captureIfUnderCap(world, minX, minY, minZ, dimX, dimY, dimZ);
+        return new SnapshotPlan(minX, minY, minZ, dimX, dimY, dimZ, snapshot);
+    }
+
+    @Nonnull
+    private static SnapshotPlan snapshotForPlacements(@Nonnull World world,
+                                                      @Nonnull List<BlockPlacement> placements) {
+        if (placements.isEmpty()) return SnapshotPlan.empty(0, 0, 0);
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (BlockPlacement p : placements) {
+            if (p.x() < minX) minX = p.x(); if (p.x() > maxX) maxX = p.x();
+            if (p.y() < minY) minY = p.y(); if (p.y() > maxY) maxY = p.y();
+            if (p.z() < minZ) minZ = p.z(); if (p.z() > maxZ) maxZ = p.z();
+        }
+        int dimX = maxX - minX + 1;
+        int dimY = maxY - minY + 1;
+        int dimZ = maxZ - minZ + 1;
+        int[] snapshot = captureIfUnderCap(world, minX, minY, minZ, dimX, dimY, dimZ);
+        return new SnapshotPlan(minX, minY, minZ, dimX, dimY, dimZ, snapshot);
+    }
+
+    @Nullable
+    private static int[] captureIfUnderCap(@Nonnull World world,
+                                           int minX, int minY, int minZ,
+                                           int dimX, int dimY, int dimZ) {
+        int volume = dimX * dimY * dimZ;
+        if (dimX <= 0 || dimY <= 0 || dimZ <= 0
+                || volume <= 0 || volume > PlacementJournal.MAX_SNAPSHOT_VOLUME) {
+            return null;
+        }
+        return BlockSnapshots.capture(world, minX, minY, minZ, dimX, dimY, dimZ);
     }
 
     @Nullable
@@ -439,4 +515,22 @@ public final class MaterializeVillageTool implements Tool {
     private record ResolvedPlacement(
             @Nonnull CompiledVillage.Placement placement,
             @Nonnull BlockSelection selection) {}
+
+    private record SnapshotPlan(
+            int minX, int minY, int minZ,
+            int dimX, int dimY, int dimZ,
+            @Nullable int[] snapshot) {
+
+        @Nonnull
+        int[] size() {
+            return new int[]{ dimX, dimY, dimZ };
+        }
+
+        @Nonnull
+        static SnapshotPlan empty(int x, int y, int z) {
+            return new SnapshotPlan(x, y, z, 0, 0, 0, null);
+        }
+    }
+
+    private record PathRouteResult(int placed, @Nonnull List<Long> journalIds) {}
 }

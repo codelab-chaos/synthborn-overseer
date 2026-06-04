@@ -66,11 +66,11 @@ We'll re-open these after M4's first vertical slice (Phase 1–4 of `overseer-th
 | Open | T Node smoke script | Open | `tools/overseer/smoke-test.js` for fast CLI iteration without gradle. |
 | **Spike** | **2.0 Hytale UI Capabilities Spike** | **Open** | Research what HyUI, `com.hypixel.hytale.gui.builders`, nameplates, custom HUD, modal dialogs, item/block icons, and HyCitizens'-style UIs can do. Output: write-up in `overseer-discoveries.md` + a recommendation: stay chat-only, augment with UI, or rebuild `/os` as a UI prompt. May redirect 2.1–2.8. |
 | Done | 2.1 ContextProvider Interface + Registry | Closed | `context/ContextProvider`, `ContextRegistry`, `ContextSegment`, `PromptTemplate`, `PromptBuilder` shipped. `OsCommand` and `OverseerPromptPage` both route prompts through `PromptBuilder`. Toggle via `overseer.context.<name>.enabled`. New providers = drop a class + a JSON template under `resources/synthoverseer/prompts/`. |
-| Partial | 2.2 PlayerInfoProvider (with field filter) | In Progress | First real provider shipped — emits identity (name), world, position via JSON template at `resources/synthoverseer/prompts/player-info.json`. **Open follow-ups**: field-filter via `overseer.context.player-info.fields=identity,location,inventory`; inventory summary; `{yaw}` placeholder once Rotation3f→heading is confirmed. |
+| Partial | 2.2 PlayerInfoProvider (with field filter) | In Progress | Provider emits identity, world, position, feet/standing block, yaw/pitch, forward vector, stereo gaze rays, and inventory via JSON template at `resources/synthoverseer/prompts/player-info.json`. **Open follow-ups**: field-filter via `overseer.context.player-info.fields=identity,location,inventory,gaze`; richer local surroundings summary. |
 | Done | 2.3 HytaleLoreProvider (player-primer ambient context) | Closed | Always-on context provider that injects a condensed Hytale primer (`resources/synthoverseer/lore/hytale-primer.md`, ~5K chars / ~700 tokens) into every prompt. Teaches the LLM player vocabulary (Tool_Hatchet_Crude vs Weapon_Axe), the crude→copper→iron chain, the widening-circle progression staircase, and the Translation Rule. Source compressed from `this-is-hytale.md`. Hot-editable: edit the .md, redeploy, primer is in next call. Boot log shows `context-providers=[hytale-lore,player-info]`. |
 | Next | 2.4 WorldStateProvider (time + biome + weather) | Open | Always-on context provider, ~80 tokens. Emits `[world-state] time=18:42 (evening), biome=Forest, weather=clear`. Requires verifying SDK access paths: `WorldTimeResource` (in `com.hypixel.hytale.server.core.modules.time`), BiomeAsset lookup by player position, Weather module read. Small but high-impact — every "what should I do?" answer can be time/weather-aware. |
 | Next | 2.5 JourneyLogProvider (rolling exchange summary) | Open | Per-player rolling buffer of last 3–5 `(user, assistant)` exchange pairs, summarized to ~150 tokens by a tiny summarizer call (or naive truncation in v0). Gives the Overseer continuity without full conversation memory. Distinct from Story 3.1 (full conversation memory): this one is summary-only, capped tokens, no persistence across sessions. |
-| Now | 2.X UI prompt page (`/os ui`) | In Progress | `OverseerPromptPage` (InteractiveCustomUIPage). Chat-bubble layout (You right, Overseer left, System banner), live LLM via shared `PromptBuilder`. Wired to context registry as of 2.1. **Drawer-mode shipped**: docked-right (Width: 420, full height), `CanDismissOrCloseThroughInteraction` so click outside the drawer dismisses. Open polish: Enter-to-clear-input, `Common.ui` styling import. |
+| Now | 2.X UI prompt page (`/os ui`) | In Progress | `OverseerPromptPage` (InteractiveCustomUIPage). Chat-bubble layout (You right, Overseer left, System banner), live LLM via shared `PromptBuilder`. Wired to context registry as of 2.1. **Drawer-mode shipped**: docked-right (Width: 560, full height), `0verseer` header, left-aligned close hint, padded input, persisted per-player history reload, and inline assistant tool metadata. Open polish: append new rows without full rebuild, true hover tooltip/icons. |
 | Next | 2.X.1 Interactive HUD drawer-tab via HyUI / raw protocol | Open | **Earlier conclusion ("not possible") was wrong** — see `customui-learnings.md` retraction. Hytale's underlying UI protocol DOES carry events from HUD elements; only the documented Java `CustomUIHud` wrapper is display-only. The [HyUI library](https://hyui.gitbook.io/docs) exposes the raw capability via `HudBuilder.hudForPlayer(p).fromHtml(...).addEventListener("tab", CustomUIEventBindingType.Activating, ctx -> ...).show(store)`. Story: persistent `OverseerHud` showing a small clickable "O" drawer-tab anchored mid-right; click opens `OverseerPromptPage`. Decision sub-task: depend on HyUI as a jar, or write our own raw-protocol wrapper (HyUI's `UICommandBuilder` "escape hatch" implies the protocol path is small enough). |
 | Done | 2.X.2 Keybind via `SyncInteractionChains` | Closed | Live-verified: hotbar key `9` toggles the existing `/os ui` drawer. Implementation hijacks `SwapFrom targetSlot=8` via `PlayerPacketFilter`, cancels/resyncs the predicted slot switch, then opens/closes `OverseerPromptPage`. `Ability2` did not fire from the tested client controls; see `customui-learnings.md` 2026-06-02. |
 | Spike | 2.X.3 HyUI dependency vs in-house raw-protocol wrapper | Open | Two-hour spike before 2.X.1. Compare: pulling HyUI as a gradle dependency (small surface, fast, license check needed) vs writing the ~50-line `UICommandBuilder` wrapper ourselves (no external dep, but we own the protocol-version pinning risk). Output: 1-page recommendation in `design.md`. Probably HyUI wins for v0; we can extract our own later if it constrains us. |
@@ -88,7 +88,7 @@ We'll re-open these after M4's first vertical slice (Phase 1–4 of `overseer-th
 | Later | 2.16 LoreBitProvider (probabilistic flavor) | Open | **Surprise pick.** Probabilistic context provider — 1-in-5 calls attach a flavorful lore snippet drawn from `_Assets/Common/Items/`, `_Assets/Common/Music/Zone*/`, named cosmetics, etc. Examples: "Orbis Knight (high-tier Zone 1 enemy with a signature shield) appears in the Forest temple." Gives the Overseer character beyond mechanics. Default disabled — `overseer.context.lore-bit.enabled=true` to opt in. |
 | Later | 2.17 ModdingKbProvider (gated) | Open | **Surprise pick.** Loads `docs/llm-hytale-modding-kb.md` (418 lines) as an extra context segment when `overseer.context.modding-kb.enabled=true`. Lets the Overseer answer modder questions (asset paths, plugin APIs, component lookups) — useful when you're testing things, off in normal player mode. |
 | Now | 2.18 Test endpoint with live player UUID | Open | Small HTTP server in SynthOverseer on a separate port (e.g. 25578). `POST /overseer/test/prompt` with `{prompt, playerUuid}` → looks up the live `Ref<EntityStore>` via `world.getEntityRef(uuid)`, runs the FULL pipeline (PromptBuilder → executor → LLM → tool loop) with that real player ref, synchronously waits via CompletableFuture, returns `{response, contextProvidersFired[], toolCalls[], elapsedMs}`. If UUID not connected: 409. This is the **no-skew** path for verifier player-context tests — same PromptPipeline, same context segments, real player state, just driven by HTTP instead of chat. Replaces the would-be MockPlayerInfoProvider hack (rejected — would skew). Unblocks `requires_player: true` cases in `tools/overseer/verify-cases.json`. |
-| Later | 3.1 Conversation Memory | Open | Per-player short history keyed by UUID. v1+. |
+| Done | 3.1 Conversation Memory | Closed | Per-player short history keyed by UUID, persisted under `<save>/mods/synthoverseer/conversations/<uuid>.tsv`, injected into future LLM turns and restored into `/os ui`. |
 | Later | 3.2 Per-Player Memory File | Open | `<save>/mods/synthoverseer/memories/<uuid>.json`. LLM guided to write/read across sessions. (`capabilites.md` line 25) |
 | Later | 3.3 Ambient Watchers | Open | Tick-driven, no `PlayerRef`. |
 | Later | 3.4 Privacy: `overseer.transport.allow-remote=false` | Open | Hard-fail any non-localhost `base-url`. Cheap; add before any real deployment. |
@@ -147,7 +147,7 @@ Goal: player-aware default context + tool-call dynamic data. Detailed status in 
 
 - **2.0 Hytale UI Capabilities Spike** — Open. Outcome shipped via 2.X drawer. See `overseer-discoveries.md` + `customui-learnings.md`.
 - **2.1 ContextProvider Interface + Registry** — Closed. `ContextProvider`/`ContextRegistry`/`ContextSegment`/`PromptTemplate`/`PromptBuilder`. Templates at `resources/synthoverseer/prompts/`.
-- **2.2 PlayerInfoProvider** — Partial. Identity/world/position via JSON template. Inventory expansion (hotbar/armor/utility/tools/storage/backpack) shipped. **Open follow-ups:** field-filter, `{yaw}` placeholder.
+- **2.2 PlayerInfoProvider** — Partial. Identity/world/position, feet/standing block, yaw/pitch, stereo gaze rays, and inventory expansion (hotbar/armor/utility/tools/storage/backpack) shipped via JSON template. **Open follow-ups:** field-filter and richer local surroundings summary.
 - **2.3 HytaleLoreProvider** — Closed. Always-on Hytale primer (~5K chars), `resources/synthoverseer/lore/hytale-primer.md`.
 - **2.4 WorldStateProvider** — Deferred while M4 ships.
 - **2.5 JourneyLogProvider** — Deferred.
@@ -169,7 +169,7 @@ Goal: player-aware default context + tool-call dynamic data. Detailed status in 
 
 ## Milestone 3: GM-Tier Features + Spikes — **Closed (spikes resolved)**
 
-- **3.1 Conversation Memory** — Open backlog.
+- **3.1 Conversation Memory** — Closed. Per-player prompt/reply ring persisted under `<save>/mods/synthoverseer/conversations/<uuid>.tsv`, injected into future LLM turns, and restored into `/os ui`.
 - **3.2 Per-Player Memory File** — Closed via memory subsystem (`remember`/`recall`/`list_memories`/`update_memory`/`forget` tools, MD with YAML frontmatter under `<save>/mods/synthoverseer/memories/<uuid>/`).
 
 ### Spikes (all resolved or carved into M4 stories)
@@ -652,7 +652,7 @@ Related: [[sprint-board:Story 4.X]] `/os-test-village` is the existing precedent
 
 #### Story M5.4: `prefab_placement_sonar` Tool — Footprint-Aware Surface Fit Scan (backlog, 2026-06-02)
 
-Status: Open. First tool to build for the prefab-placement workflow. This is the missing read-only step between "the LLM picked a prefab" and "the LLM writes it into the world."
+Status: In Progress. v0 tool implemented and registered: footprint-aware candidate scan, foundation-depth suggestion, conservative collision count, ranked origins, compact JSON output, and exact-origin handoff into `place_prefab`. Still needs dedicated tests around ranking/refusal behavior.
 
 `scan_terrain` answers "where are good buildable patches nearby?" `prefab_placement_sonar` answers "for THIS prefab footprint, near THIS suggested location, which exact origins fit the ground best?"
 
@@ -717,6 +717,15 @@ Implementation notes:
 - Ranking should be explainable, not opaque: include per-candidate warning strings and score components if the first LLM trials need more grounding.
 - Keep write behavior out of this tool. It never places, ghosts, clears, or journals; it only tells the LLM how to call `place_prefab` safely.
 
+Delivered v0 slice:
+
+- `PrefabPlacementSonarTool` registered as `prefab_placement_sonar` alongside `place_prefab`.
+- Resolves catalog footprint metadata first, falls back to `BlockSelection` bounds when needed.
+- Reuses `GroundSurveyHelpers` for straight-down footprint scans and `PrefabFoundationDetector` for bury-depth suggestions.
+- Ranks nearby candidate origins by slope, unloaded columns, conservative bbox collisions, and distance from requested center.
+- Added `prefab_placement_sonar` to `overseer-config.example.json`.
+- `PlacePrefabTool` now accepts `origin_x`, `origin_y`, and `origin_z` as a complete exact-origin tuple, so `prefab_placement_sonar.best_origin` can be finalized without converting back to player-relative offsets.
+
 LLM process update:
 
 - `creator-primer.md` should teach: `search_prefabs` -> `prefab_details` -> `prefab_placement_sonar` -> `highlight_volume` / ghost preview -> player confirmation -> `place_prefab` -> post-placement scan -> `remove_placement` / retry if bad.
@@ -749,7 +758,7 @@ Implementation notes:
 
 #### Spike M5.6: Ghost Prefab Preview Before Final Placement (backlog, 2026-06-02)
 
-Status: Open spike. We have pieces of this working conceptually (`highlight_volume`, placement journal, snapshot restore, M6.2 ghost design), but need a live-server visualization decision before committing to a full ghost system.
+Status: Partial. Bbox-preview v0 is implemented with `highlight_volume`, a per-player `PrefabPreviewStore`, `/os-prefab-preview`, and `/os-prefab-place confirm|cancel`. Full ghost visualization is still open: we need a live-server decision between transparent placeholder blocks, a particle skeleton, or another server-visible shape preview.
 
 Question:
 
@@ -773,13 +782,15 @@ Spike acceptance:
 
 Recommended v0 lean:
 
-- Ship `highlight_volume` confirmation first.
+- Shipped `highlight_volume` confirmation first.
 - Use `prefab_placement_sonar` + bbox/footprint marker for safe placement decisions.
 - Promote transparent placeholder or particle-skeleton ghost only after the spike proves cleanup and visual fidelity.
 
 #### Story M5.7: Console Commands For Placement Preview + Runtime Testing (backlog, 2026-06-02)
 
-Status: Open. Every new placement-preview ability needs a slash-command path in addition to the LLM tool path. The command path serves two purposes:
+Status: In Progress / bbox-preview shipped. `/os-mark` shipped as the first slice (cube / rect / volume / placement / clear), backed by the existing `highlight_volume` and `clear_highlight` tools. `/os-prefab-sonar` shipped as the second slice, backed by `prefab_placement_sonar`. `/os-prefab-preview` and `/os-prefab-place confirm|cancel|direct|auto` ship the first preview/finalize loop plus one-shot algorithmic placement using bbox/sonar data. Nudge/adjust and full ghost visualization remain open.
+
+Every new placement-preview ability needs a slash-command path in addition to the LLM tool path. The command path serves two purposes:
 
 - **Concrete runtime tests**: the developer can stand in-world and run a deterministic command to verify highlight particles, prefab fit sonar, ghost preview, confirm/dismiss cleanup, and placement journaling.
 - **Player agency**: players can use the same abilities directly when they know exactly what they want, without paying for an LLM round trip.
@@ -793,10 +804,12 @@ Command surface sketch:
 | `/os-mark volume <min_x> <min_y> <min_z> <max_x> <max_y> <max_z> [color] [duration]` | Highlight an arbitrary bbox. |
 | `/os-mark placement <journal_id> [color] [duration]` | Highlight a previous placement bbox from `PlacementJournal`. |
 | `/os-mark clear [id|all]` | Clear one or all active highlights for the player. |
-| `/os-prefab-sonar <prefab_id> [radius] [margin]` | Run `prefab_placement_sonar` at the player's position and print the top candidates. |
-| `/os-prefab-preview <prefab_id> [candidate_index|x z]` | Show the proposed prefab location using the chosen preview mode from M5.6. If M5.6 is not implemented yet, fall back to bbox/footprint `highlight_volume`. |
-| `/os-prefab-confirm [preview_id]` | Finalize the active ghost/preview placement. |
-| `/os-prefab-dismiss [preview_id]` | Dismiss the active ghost/preview and restore any temporary state. |
+| `/os-prefab-sonar <prefab_id> [radius] [margin] [candidate_step] [max_candidates]` | Run `prefab_placement_sonar` at the player's position and print the top candidates. |
+| `/os-prefab-preview <prefab_id> [radius] [margin] [candidate_index] [candidate_step] [duration_seconds]` | Run sonar, highlight the selected candidate bbox, and store a pending per-player preview. |
+| `/os-prefab-place confirm` | Finalize the active pending preview using its exact origin. |
+| `/os-prefab-place cancel` | Dismiss the active pending preview and clear its highlight. |
+| `/os-prefab-place auto <prefab_id> [radius] [margin] [candidate_index] [candidate_step] [min_score] [force]` | Run sonar, choose a ranked candidate, and place it at the exact origin when it passes the score/decision gate. |
+| `/os-prefab-place <prefab_id> [origin_x origin_y origin_z]` | Place a prefab directly, either at the normal player-relative default or at an explicit exact origin. |
 | `/os-prefab-adjust <preview_id> <dx> <dy> <dz>` | Nudge a pending preview and re-render it. |
 
 Naming notes:
@@ -818,9 +831,10 @@ Acceptance:
 Implementation notes:
 
 - Use the existing `AbstractWorldCommand` pattern from `OsuCommand`, `OsListCommand`, and `OsTestVillageCommand`.
-- Start with `OsMarkCommand` because `highlight_volume` already exists. It gives immediate value for pointing at a cube/rectangle/volume and lets us tune the visual marker.
-- Once `prefab_placement_sonar` exists, add `OsPrefabSonarCommand` as a thin wrapper around the tool with canned argument parsing.
-- Once ghost preview exists, add `OsPrefabPreviewCommand` or a small command family. Store a per-player active preview id so "confirm" does not require recomputing candidate placement.
+- `OsMarkCommand` is registered as `/os-mark` and calls `HighlightVolumeTool` / `ClearHighlightTool` directly, honoring the same config enabled checks. Syntax shipped: `cube`, `rect`, `volume`, `placement`, `clear`.
+- `OsPrefabSonarCommand` is registered as `/os-prefab-sonar` and calls `PrefabPlacementSonarTool` directly. Syntax shipped: `<prefab_id> [radius] [margin] [candidate_step] [max_candidates]`.
+- `OsPrefabPreviewCommand` is registered as `/os-prefab-preview`; it calls `PrefabPlacementSonarTool`, highlights the selected candidate bbox, and stores a per-player active preview so "confirm" does not require recomputing candidate placement.
+- `OsPrefabPlaceCommand` is registered as `/os-prefab-place`; `confirm` finalizes the stored preview through `PlacePrefabTool`, `cancel` clears it, `auto` runs sonar and places a score-gated exact-origin candidate, and direct mode can place by prefab id with optional exact origin coordinates.
 - Keep command parsing simple and forgiving; advanced JSON-shaped control stays in the LLM tool layer.
 
 ### Epic D: Village Layer

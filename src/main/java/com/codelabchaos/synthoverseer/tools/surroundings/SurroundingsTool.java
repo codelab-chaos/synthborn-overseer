@@ -1,6 +1,7 @@
 package com.codelabchaos.synthoverseer.tools.surroundings;
 
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.hypixel.hytale.component.Ref;
@@ -105,6 +106,11 @@ public final class SurroundingsTool implements Tool {
     private static final int DEFAULT_CAMERA_DISTANCE = 16;
     private static final int HARD_MAX_CAMERA_DISTANCE = 32;
     private static final double RAY_STEP = 0.5;
+    private final PlayerLookTracker lookTracker;
+
+    public SurroundingsTool(@Nonnull PlayerLookTracker lookTracker) {
+        this.lookTracker = lookTracker;
+    }
 
     private static final String DESCRIPTION =
             "Use this for a DENSE, nearby (≤~20 blocks) structural read — building footprints, "
@@ -256,7 +262,7 @@ public final class SurroundingsTool implements Tool {
                 TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
                 if (transform != null) {
                     Vector3d pos = transform.getPosition();
-                    rotation = transform.getRotation();
+                    rotation = playerRotation(playerEntity, store, transform);
                     cameraEyeX = pos.x;
                     cameraEyeY = pos.y + 1.6;
                     cameraEyeZ = pos.z;
@@ -274,7 +280,7 @@ public final class SurroundingsTool implements Tool {
             cx = (int) Math.floor(pos.x);
             cy = (int) Math.floor(pos.y);
             cz = (int) Math.floor(pos.z);
-            rotation = transform.getRotation();
+            rotation = playerRotation(playerEntity, store, transform);
             cameraEyeX = pos.x;
             cameraEyeY = pos.y + 1.6;
             cameraEyeZ = pos.z;
@@ -407,6 +413,18 @@ public final class SurroundingsTool implements Tool {
         return summary.toJson();
     }
 
+    @javax.annotation.Nullable
+    private Rotation3f playerRotation(@Nonnull Ref<EntityStore> playerEntity,
+                                      @Nonnull Store<EntityStore> store,
+                                      @Nonnull TransformComponent transform) {
+        PlayerRef playerRef = store.getComponent(playerEntity, PlayerRef.getComponentType());
+        if (playerRef != null) {
+            Rotation3f tracked = lookTracker.latestFresh(playerRef);
+            if (tracked != null) return tracked;
+        }
+        return transform.getRotation();
+    }
+
     /**
      * Walk every chunk we already loaded for the BFS scan, pull its {@link EntityChunk}, and
      * record any entity whose position is within {@code radius} of the player. Skips the
@@ -499,7 +517,7 @@ public final class SurroundingsTool implements Tool {
         double sinY = Math.sin(yawRad);
 
         double fX = -sinY * cosP;
-        double fY = -sinP;
+        double fY = sinP;
         double fZ = -cosY * cosP;
 
         // Right vector (perpendicular to forward, in the xz plane).

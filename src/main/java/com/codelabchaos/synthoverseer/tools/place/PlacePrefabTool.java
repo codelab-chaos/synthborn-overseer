@@ -117,6 +117,13 @@ public final class PlacePrefabTool implements Tool {
                     + "place_in_air=true. Default 0.\"},"
                     + "\"dz\":{\"type\":\"integer\",\"description\":\"Z offset from the "
                     + "player's position; capped at +/-" + MAX_OFFSET + ". Default 0.\"},"
+                    + "\"origin_x\":{\"type\":\"integer\",\"description\":\"Exact world X origin to place at. "
+                    + "Use with origin_y and origin_z, usually from prefab_placement_sonar.best_origin. "
+                    + "When supplied, dx/dy/dz and ground_snap are ignored.\"},"
+                    + "\"origin_y\":{\"type\":\"integer\",\"description\":\"Exact world Y origin to place at. "
+                    + "Use with origin_x and origin_z.\"},"
+                    + "\"origin_z\":{\"type\":\"integer\",\"description\":\"Exact world Z origin to place at. "
+                    + "Use with origin_x and origin_y.\"},"
                     + "\"place_in_air\":{\"type\":\"boolean\",\"description\":\"Skip ground-snap. "
                     + "Place at the player's exact Y (+dy). Default false.\"},"
                     + "\"ground_snap\":{\"type\":\"boolean\",\"description\":\"Auto-snap the prefab's "
@@ -159,6 +166,13 @@ public final class PlacePrefabTool implements Tool {
         int dx = clampOffset(intArg(args, "dx", 0));
         int dy = clampOffset(intArg(args, "dy", 0));
         int dz = clampOffset(intArg(args, "dz", 0));
+        Integer originX = optionalInt(args, "origin_x");
+        Integer originY = optionalInt(args, "origin_y");
+        Integer originZ = optionalInt(args, "origin_z");
+        boolean explicitOrigin = originX != null || originY != null || originZ != null;
+        if (explicitOrigin && (originX == null || originY == null || originZ == null)) {
+            return "{\"error\":\"origin_x, origin_y, and origin_z must be supplied together\"}";
+        }
         boolean placeInAir = boolArg(args, "place_in_air", false);
         boolean groundSnap = boolArg(args, "ground_snap", true);
         int buryOverride = intArg(args, "bury_depth", -1);
@@ -167,6 +181,9 @@ public final class PlacePrefabTool implements Tool {
         World world = context.world();
         Store<EntityStore> store = context.store();
         final PlacementOptions opts = new PlacementOptions(dx, dy, dz,
+                explicitOrigin ? originX : null,
+                explicitOrigin ? originY : null,
+                explicitOrigin ? originZ : null,
                 placeInAir, groundSnap, buryOverride, slopeStrategy);
 
         CompletableFuture<String> result = new CompletableFuture<>();
@@ -203,8 +220,8 @@ public final class PlacePrefabTool implements Tool {
             return "{\"error\":\"player has no TransformComponent — cannot determine position\"}";
         }
         Vector3d pos = transform.getPosition();
-        int targetX = (int) Math.floor(pos.x) + opts.dx();
-        int targetZ = (int) Math.floor(pos.z) + opts.dz();
+        int targetX = opts.originX() == null ? (int) Math.floor(pos.x) + opts.dx() : opts.originX();
+        int targetZ = opts.originZ() == null ? (int) Math.floor(pos.z) + opts.dz() : opts.originZ();
         int playerFloorY = (int) Math.floor(pos.y);
 
         BlockSelection selection = resolvePrefab(prefabId);
@@ -232,7 +249,10 @@ public final class PlacePrefabTool implements Tool {
         int appliedBuryDepth = 0;
         int prefabMinY = 0;
 
-        if (opts.placeInAir() || !opts.groundSnap()) {
+        if (opts.originY() != null) {
+            targetY = opts.originY();
+            appliedStrategy = "explicit_origin";
+        } else if (opts.placeInAir() || !opts.groundSnap()) {
             targetY = playerFloorY + opts.dy();
         } else {
             int[] prefabMin;
@@ -386,7 +406,7 @@ public final class PlacePrefabTool implements Tool {
         b.append(",\"origin\":[").append(targetX).append(',').append(targetY).append(',').append(targetZ).append(']');
         b.append(",\"elapsed_ms\":").append(elapsedMs);
         if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
-        b.append(",\"restorable\":").append(snapshotBlocks != null);
+        b.append(",\"restorable\":").append(journalId > 0 && snapshotBlocks != null);
         if (profile != null) {
             b.append(",\"ground_y\":").append(chosenGroundY);
             b.append(",\"applied_strategy\":\"").append(escapeJson(appliedStrategy)).append('"');
@@ -508,6 +528,15 @@ public final class PlacePrefabTool implements Tool {
         return fallback;
     }
 
+    private static Integer optionalInt(@Nonnull Map<String, Object> args, @Nonnull String key) {
+        Object v = args.get(key);
+        if (v instanceof Number n) return n.intValue();
+        if (v instanceof String s) {
+            try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return null; }
+        }
+        return null;
+    }
+
     private static boolean boolArg(@Nonnull Map<String, Object> args, @Nonnull String key, boolean fallback) {
         Object v = args.get(key);
         if (v == null) return fallback;
@@ -530,6 +559,7 @@ public final class PlacePrefabTool implements Tool {
     /** Parsed-and-clamped arg bundle handed to {@link #placeOnWorldThread}. */
     private record PlacementOptions(
             int dx, int dy, int dz,
+            Integer originX, Integer originY, Integer originZ,
             boolean placeInAir,
             boolean groundSnap,
             int buryDepthOverride,

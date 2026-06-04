@@ -2,6 +2,7 @@ package com.codelabchaos.synthoverseer.tools.creator;
 
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
+import com.codelabchaos.synthoverseer.tools.place.BlockSnapshots;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.place.ground.GroundSurveyHelpers;
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
@@ -302,6 +303,29 @@ public final class MaterializeBuildingTool implements Tool {
         // Place. BlockSelection.place registers the LIFO entry on Hytale's BuilderTools
         // undo stack — undo_last_placement (which wraps /undo) reverts it. v1 does not
         // capture a per-cell snapshot here; remove_placement N-back is a polish item.
+        int snapMinX = Integer.MAX_VALUE, snapMinY = Integer.MAX_VALUE, snapMinZ = Integer.MAX_VALUE;
+        int snapMaxX = Integer.MIN_VALUE, snapMaxY = Integer.MIN_VALUE, snapMaxZ = Integer.MIN_VALUE;
+        for (BlockPlacement p : placements) {
+            if (p.x() < snapMinX) snapMinX = p.x();
+            if (p.x() > snapMaxX) snapMaxX = p.x();
+            if (p.y() < snapMinY) snapMinY = p.y();
+            if (p.y() > snapMaxY) snapMaxY = p.y();
+            if (p.z() < snapMinZ) snapMinZ = p.z();
+            if (p.z() > snapMaxZ) snapMaxZ = p.z();
+        }
+        int snapDimX = 0, snapDimY = 0, snapDimZ = 0;
+        int[] snapshot = null;
+        if (snapMinX <= snapMaxX) {
+            snapDimX = snapMaxX - snapMinX + 1;
+            snapDimY = snapMaxY - snapMinY + 1;
+            snapDimZ = snapMaxZ - snapMinZ + 1;
+            int volume = snapDimX * snapDimY * snapDimZ;
+            if (volume > 0 && volume <= PlacementJournal.MAX_SNAPSHOT_VOLUME) {
+                snapshot = BlockSnapshots.capture(world, snapMinX, snapMinY, snapMinZ,
+                        snapDimX, snapDimY, snapDimZ);
+            }
+        }
+
         long t0 = System.nanoTime();
         Vector3i origin = new Vector3i(originX, originY, originZ);
         try {
@@ -318,7 +342,7 @@ public final class MaterializeBuildingTool implements Tool {
         // save_prefab) from catalog prefab placements. No snapshot: building footprints are
         // large and we lean on Hytale's native /undo for these — LIFO-undo-only.
         long journalId = 0L;
-        int[] size = new int[]{ spec.footprint().length(), spec.height() + roofYOffset(spec), spec.footprint().width() };
+        int[] size = new int[]{ snapDimX, snapDimY, snapDimZ };
         try {
             journalId = journal.append(
                     playerUuid,
@@ -326,9 +350,9 @@ public final class MaterializeBuildingTool implements Tool {
                     spec.name(),
                     originX, originY, originZ,
                     size,
-                    originX, originY, originZ,
-                    0, 0, 0,
-                    null);
+                    snapMinX, snapMinY, snapMinZ,
+                    snapDimX, snapDimY, snapDimZ,
+                    snapshot);
         } catch (Throwable t) {
             LOG.log(Level.WARNING, "[materialize_building] journal append failed (non-fatal)", t);
         }
@@ -341,6 +365,7 @@ public final class MaterializeBuildingTool implements Tool {
                 + " elapsed=" + elapsedMs + "ms");
 
         return buildOkResponse(spec, originX, originY, originZ, build, elapsedMs, journalId,
+                journalId > 0 && snapshot != null,
                 profileFinal, appliedStrategyFinal);
     }
 
@@ -391,6 +416,7 @@ public final class MaterializeBuildingTool implements Tool {
                                           int originX, int originY, int originZ,
                                           @Nonnull PrefabHelper.BuildResult build,
                                           long elapsedMs, long journalId,
+                                          boolean restorable,
                                           GroundSurveyHelpers.TerrainProfile profile,
                                           @Nonnull String appliedStrategy) {
         String summary = "Materialised '" + spec.name() + "' at ("
@@ -409,6 +435,7 @@ public final class MaterializeBuildingTool implements Tool {
         b.append("\"skipped\":").append(build.skippedCount()).append(',');
         b.append("\"elapsed_ms\":").append(elapsedMs);
         if (journalId > 0) b.append(",\"journal_id\":").append(journalId);
+        b.append(",\"restorable\":").append(restorable);
         if (!build.unknownIds().isEmpty()) {
             b.append(",\"unknown_ids\":[");
             for (int i = 0; i < build.unknownIds().size(); i++) {

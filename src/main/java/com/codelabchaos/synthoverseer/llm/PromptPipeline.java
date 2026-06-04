@@ -7,6 +7,7 @@ import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
@@ -161,7 +163,11 @@ public final class PromptPipeline {
                      @Nonnull Completion completion) {
         long callId = CALL_COUNTER.incrementAndGet();
 
-        ChatRequest request = buildRequest(systemPrompt, userPrompt, playerEntity, store);
+        UUID playerUuid = resolvePlayerUuid(playerEntity, store);
+        ChatRequest request = buildRequest(systemPrompt, userPrompt, playerEntity, store, playerUuid);
+        if (playerUuid != null) {
+            plugin.conversationStore().appendUser(playerUuid, userPrompt);
+        }
 
         boolean hasPlayer = playerEntity != null && playerEntity.isValid();
         LOG.info("[pipeline #" + callId + "] submit"
@@ -200,6 +206,10 @@ public final class PromptPipeline {
                 LOG.info("[pipeline #" + callId + "] resolved in " + elapsed + "ms"
                         + " (stub=" + response.stub() + ", content-len=" + response.content().length() + ")");
                 ChatResponse finalResponse = response;
+                if (playerUuid != null) {
+                    String text = finalResponse.content().isBlank() ? "(empty reply)" : finalResponse.content();
+                    plugin.conversationStore().appendAssistant(playerUuid, text, toolNames(finalResponse.toolCalls()));
+                }
                 phase.set("dispatching-completion");
                 long dispatchedAt = System.currentTimeMillis();
                 world.execute(() -> {
@@ -282,6 +292,7 @@ public final class PromptPipeline {
         // id it already fetched). When a hit fires, we skip execution and feed back the
         // prior result wrapped in a brief instruction so the model stops repeating.
         Map<String, String> seenToolResults = new HashMap<>();
+        List<ToolCall> usedToolCalls = new ArrayList<>();
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
             phase.set("round-" + (round + 1) + "-llm");
@@ -299,7 +310,10 @@ public final class PromptPipeline {
                 if (round > 0) {
                     LOG.info("[pipeline #" + callId + "] tool-loop done after " + round + " round(s)");
                 }
-                return response;
+                return usedToolCalls.isEmpty()
+                        ? response
+                        : new ChatResponse(response.content(), response.model(), response.finishReason(),
+                                response.stub(), usedToolCalls);
             }
 
             // Model wants tools. Run them (or replay dedup'd results) and feed results back.
@@ -325,6 +339,7 @@ public final class PromptPipeline {
                     result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
                     seenToolResults.put(dedupKey, result);
                 }
+                usedToolCalls.add(call);
                 conversation.add(ChatMessage.toolResult(call.id(), result));
                 if (progressIdx++ > 0) progressDesc.append(", ");
                 progressDesc.append(call.name());
@@ -342,14 +357,19 @@ public final class PromptPipeline {
         progress.onProgress("tool budget reached, finalising answer…");
         phase.set("final-shot-no-tools");
         ChatRequest finalShot = request.withoutTools();
-        return plugin.llmClient().chat(finalShot);
+        ChatResponse finalResponse = plugin.llmClient().chat(finalShot);
+        return usedToolCalls.isEmpty()
+                ? finalResponse
+                : new ChatResponse(finalResponse.content(), finalResponse.model(), finalResponse.finishReason(),
+                        finalResponse.stub(), usedToolCalls);
     }
 
     @Nonnull
     private ChatRequest buildRequest(@Nonnull String systemPrompt,
                                      @Nonnull String userPrompt,
                                      @Nullable Ref<EntityStore> playerEntity,
-                                     @Nonnull Store<EntityStore> store) {
+                                     @Nonnull Store<EntityStore> store,
+                                     @Nullable UUID playerUuid) {
         OverseerConfig config = plugin.config();
         String model = config.model() != null ? config.model() : "stub";
 
@@ -360,6 +380,15 @@ public final class PromptPipeline {
         // dropped lore/world-state segments from RCON-driven calls.
         Ref<EntityStore> safePlayer = (playerEntity != null && playerEntity.isValid()) ? playerEntity : null;
         ChatRequest base = plugin.promptBuilder().build(model, systemPrompt, userPrompt, config, safePlayer, store);
+        if (playerUuid != null) {
+            String history = plugin.conversationStore().renderForPrompt(playerUuid);
+            if (!history.isBlank()) {
+                List<ChatMessage> messages = new ArrayList<>(base.messages());
+                ChatMessage first = messages.get(0);
+                messages.set(0, ChatMessage.system(first.content() + "\n\n" + history));
+                base = base.withMessages(messages);
+            }
+        }
 
         // Advertise enabled tools to the model. Empty array → field omitted entirely by
         // ChatRequest encoder, which keeps requests cheap on providers that don't support tools.
@@ -370,6 +399,23 @@ public final class PromptPipeline {
                     base.temperature(), base.maxTokens(), toolsJson);
         }
         return base;
+    }
+
+    @Nullable
+    private static UUID resolvePlayerUuid(@Nullable Ref<EntityStore> playerEntity,
+                                          @Nonnull Store<EntityStore> store) {
+        if (playerEntity == null || !playerEntity.isValid()) return null;
+        PlayerRef playerRef = store.getComponent(playerEntity, PlayerRef.getComponentType());
+        return playerRef == null ? null : playerRef.getUuid();
+    }
+
+    @Nonnull
+    private static List<String> toolNames(@Nonnull List<ToolCall> calls) {
+        List<String> out = new ArrayList<>();
+        for (ToolCall call : calls) {
+            if (!out.contains(call.name())) out.add(call.name());
+        }
+        return out;
     }
 
     /** Guard the callback so a buggy completion can't kill the world's task queue silently. */

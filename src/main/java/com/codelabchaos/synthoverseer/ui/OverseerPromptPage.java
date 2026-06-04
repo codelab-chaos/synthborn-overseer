@@ -19,6 +19,7 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -74,15 +75,25 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                     + "undo_last_placement, remove_placement <id>, or describe it — never deny "
                     + "having placed it.";
 
-    private enum Role { USER, ASSISTANT, SYSTEM }
+    private enum Role { USER, ASSISTANT, SYSTEM, STATUS }
 
-    private record ChatMsg(Role role, String text) {}
+    private record ChatMsg(Role role, String text, List<String> tools) {
+        ChatMsg {
+            tools = List.copyOf(tools);
+        }
+
+        ChatMsg(Role role, String text) {
+            this(role, text, List.of());
+        }
+    }
 
     private final SynthOverseerPlugin plugin;
+    private UUID playerUuid;
+    private boolean loadedPersistedHistory = false;
     private final Object lock = new Object();
     private final List<ChatMsg> history = new ArrayList<>();
     private boolean thinking = false;
-    private String statusText = "";
+    private String progressText = "";
     /**
      * Set true in {@link #onDismiss}. Pipeline callbacks (progress + completion) capture
      * {@code this} via lambda, so the page stays referenced until the in-flight LLM call
@@ -101,7 +112,6 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         this.plugin = plugin;
         synchronized (lock) {
             String mode = plugin.config().isStubMode() ? " (stub mode — set OVERSEER_LLM_BASE_URL/MODEL for real replies)" : "";
-            history.add(new ChatMsg(Role.SYSTEM, "Connected to Overseer" + mode + ". Type a prompt below. Enter or click Send."));
         }
     }
 
@@ -112,19 +122,23 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
         List<ChatMsg> snapshot;
         boolean currentlyThinking;
-        String currentStatus;
+        String currentProgress;
         synchronized (lock) {
+            loadPersistedHistoryLocked(ref, store);
             snapshot = new ArrayList<>(history);
             currentlyThinking = thinking;
-            currentStatus = statusText;
+            currentProgress = progressText;
         }
 
         cmd.clear("#MessageList");
         for (ChatMsg msg : snapshot) {
             cmd.appendInline("#MessageList", buildRow(msg));
         }
+        if (currentlyThinking) {
+            String text = currentProgress == null || currentProgress.isBlank() ? "Thinking..." : currentProgress;
+            cmd.appendInline("#MessageList", buildRow(new ChatMsg(Role.STATUS, text)));
+        }
 
-        cmd.set("#Status.Text", currentStatus);
         cmd.set("#SendButton.Disabled", currentlyThinking);
 
         EventData sendPayload = EventData.of("Action", "send").append("@Prompt", "#PromptField.Value");
@@ -145,9 +159,6 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
         String prompt = data.prompt == null ? "" : data.prompt.trim();
         if (prompt.isEmpty()) {
-            synchronized (lock) {
-                statusText = "Type a prompt first.";
-            }
             rebuild();
             return;
         }
@@ -159,7 +170,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
             }
             appendLocked(new ChatMsg(Role.USER, prompt));
             thinking = true;
-            statusText = "Thinking…";
+            progressText = "Thinking...";
         }
         rebuild();
 
@@ -171,7 +182,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 msg -> {
                     if (disposed) return;  // page closed mid-pipeline; nothing to update
                     synchronized (lock) {
-                        statusText = msg;
+                        progressText = msg == null || msg.isBlank() ? "Thinking..." : msg;
                     }
                     try {
                         rebuild();
@@ -192,17 +203,17 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 // Full diagnostic is in the server log (PromptPipeline + OpenAiClient
                 // both log the stack/body). Bubble shows a clean one-liner — see
                 // LlmClientException.userMessage().
-                reply = new ChatMsg(Role.SYSTEM, "Error: " + LlmClientException.userMessage(error));
+                reply = new ChatMsg(Role.ASSISTANT, "Error: " + LlmClientException.userMessage(error));
             } else {
                 String content = response.content().isBlank() ? "(empty reply)" : response.content();
                 String prefix = response.stub() ? "[stub] " : "";
-                reply = new ChatMsg(Role.ASSISTANT, prefix + content);
+                reply = new ChatMsg(Role.ASSISTANT, prefix + content, toolNames(response));
             }
 
             synchronized (lock) {
                 appendLocked(reply);
                 thinking = false;
-                statusText = "";
+                progressText = "";
             }
             try {
                 rebuild();
@@ -246,8 +257,8 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         disposed = true;
         synchronized (lock) {
             history.clear();
-            statusText = "";
             thinking = false;
+            progressText = "";
         }
         LOG.fine("[overseer-ui] page dismissed; cleanup complete.");
     }
@@ -266,39 +277,39 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
      */
     private static String buildRow(ChatMsg msg) {
         boolean isUser = msg.role() == Role.USER;
-        boolean isSystem = msg.role() == Role.SYSTEM;
 
         String author = switch (msg.role()) {
             case USER -> "You";
             case ASSISTANT -> "Overseer";
             case SYSTEM -> "System";
+            case STATUS -> "Overseer";
         };
         String authorColor = switch (msg.role()) {
             case USER -> "#80deea";
             case ASSISTANT -> "#4dd0e1";
             case SYSTEM -> "#888888";
+            case STATUS -> "#4dd0e1";
         };
         String bubbleBg = switch (msg.role()) {
             case USER -> "#1e3a5a";       // warm blue — the player's voice
             case ASSISTANT -> "#152a3a";  // cool slate — the Overseer's voice
             case SYSTEM -> "#0a0a14";     // panel-matching, low-key
+            case STATUS -> "#101f2c";     // transient progress while the model/tool loop runs
         };
         // LabelAlignment enum values are Start | Center | End (NOT Left | Right | Center).
         // See _references/.../enums/labelalignment.md.
-        String textAlign = isUser ? "End" : (isSystem ? "Center" : "Start");
+        String textAlign = isUser ? "End" : "Start";
 
         // Bubble anchor inside the full-width row container.
         // - USER: anchored to the right edge with fixed width
         // - ASSISTANT: anchored to the left edge with fixed width
         // - SYSTEM: stretched edge-to-edge for a banner feel
-        // Width 300 fits inside the docked 420-px drawer's inner MessageList area
-        // (420 panel - 40 panel padding - 24 list padding = 356 inner width) while leaving
+        // Width 420 fits inside the docked 560-px drawer's inner MessageList area
+        // (560 panel - 40 panel padding - 24 list padding = 496 inner width) while leaving
         // a visible asymmetric margin on the opposite side.
-        String bubbleAnchor = isSystem
-                ? "(Left: 0, Right: 0, Top: 0, Bottom: 0)"
-                : (isUser
-                    ? "(Right: 0, Width: 300, Top: 0, Bottom: 0)"
-                    : "(Left: 0, Width: 300, Top: 0, Bottom: 0)");
+        String bubbleAnchor = isUser
+                ? "(Right: 0, Width: 420, Top: 0, Bottom: 0)"
+                : "(Left: 0, Width: 420, Top: 0, Bottom: 0)";
 
         // Body uses Label + Wrap: true (NOT MultilineTextField). The MTF experiment
         // (customui-learnings.md, 2026-05-28) confirmed that MTF.AutoGrow does not push the
@@ -313,15 +324,74 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // backticks. Real bold/italic rendering is queued as a follow-up — needs a static .ui
         // test bed to nail down the markup syntax before going back to dynamic.
         String body = MarkdownRenderer.strip(msg.text());
-        return "Group { Anchor: (Height: 100, Bottom: 16); LayoutMode: Full;"
+        boolean hasTools = msg.role() == Role.ASSISTANT && !msg.tools().isEmpty();
+        String toolText = hasTools ? "tools: " + String.join(", ", msg.tools()) : "";
+        int bodyLines = wrappedLines(body, 52);
+        int toolLines = hasTools ? wrappedLines(toolText, 58) : 0;
+        int bodyHeight = Math.min(184, Math.max(36, bodyLines * 17));
+        int toolsHeight = hasTools ? Math.min(44, Math.max(13, toolLines * 13)) : 0;
+        int bubbleHeight = 16 + 14 + 4 + bodyHeight + (hasTools ? 6 + toolsHeight : 0);
+        int rowHeight = bubbleHeight + 14;
+        String toolsLine = hasTools
+                ? "Label { Anchor: (Height: " + toolsHeight + ", Top: 6); Style: (FontSize: 10, TextColor: #90a4ae, HorizontalAlignment: "
+                    + textAlign + ", Wrap: true); Text: \"" + escape(toolText) + "\"; }"
+                : "";
+        return "Group { Anchor: (Height: " + rowHeight + ", Bottom: 16); LayoutMode: Full;"
                 + "Group { Anchor: " + bubbleAnchor + "; Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
                 + "Background: (Color: " + bubbleBg + ");"
                 + "Label { Anchor: (Height: 14); Style: (FontSize: 11, TextColor: " + authorColor
                 + ", FontName: \"Secondary\", HorizontalAlignment: " + textAlign + "); Text: \"" + escape(author) + "\"; }"
-                + "Label { Anchor: (Top: 4, Bottom: 0); Style: (FontSize: 13, TextColor: #e8e8ec, HorizontalAlignment: " + textAlign + ", Wrap: true);"
+                + "Label { Anchor: (Top: 4, Height: " + bodyHeight + "); Style: (FontSize: 13, TextColor: #e8e8ec, HorizontalAlignment: " + textAlign + ", Wrap: true);"
                 + " Text: \"" + escape(body) + "\"; }"
+                + toolsLine
                 + "}"
                 + "}";
+    }
+
+    private void loadPersistedHistoryLocked(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
+        if (loadedPersistedHistory) return;
+        loadedPersistedHistory = true;
+        PlayerRef playerRef = store.getComponent(ref, PlayerRef.getComponentType());
+        if (playerRef == null || playerRef.getUuid() == null) return;
+        playerUuid = playerRef.getUuid();
+        List<ConversationStore.Entry> persisted = plugin.conversationStore().recent(playerUuid, MAX_HISTORY);
+        if (persisted.isEmpty()) return;
+
+        List<ChatMsg> loaded = new ArrayList<>(persisted.size() + history.size());
+        for (ConversationStore.Entry e : persisted) {
+            if (e.role() == ConversationStore.Role.SYSTEM) continue;
+            Role role = switch (e.role()) {
+                case USER -> Role.USER;
+                case ASSISTANT -> Role.ASSISTANT;
+                case SYSTEM -> Role.SYSTEM;
+            };
+            loaded.add(new ChatMsg(role, e.text(), e.tools()));
+        }
+        loaded.addAll(history);
+        history.clear();
+        history.addAll(loaded);
+        while (history.size() > MAX_HISTORY) {
+            history.removeFirst();
+        }
+    }
+
+    @Nonnull
+    private static List<String> toolNames(@Nonnull com.codelabchaos.synthoverseer.llm.ChatResponse response) {
+        List<String> names = new ArrayList<>();
+        for (com.codelabchaos.synthoverseer.tools.ToolCall call : response.toolCalls()) {
+            if (!names.contains(call.name())) names.add(call.name());
+        }
+        return names;
+    }
+
+    private static int wrappedLines(@Nonnull String text, int charsPerLine) {
+        if (text.isBlank()) return 1;
+        int lines = 0;
+        for (String paragraph : text.split("\\R", -1)) {
+            int len = paragraph.trim().length();
+            lines += Math.max(1, (len + charsPerLine - 1) / charsPerLine);
+        }
+        return lines;
     }
 
     private static String escape(String s) {

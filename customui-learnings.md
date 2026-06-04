@@ -419,3 +419,20 @@ Client-side parse and binding failures surface **only in the client log** (`%APP
 - `Failed to parse or resolve document for Custom UI AppendInline command. Selector: <X>` — your `appendInline` string is malformed (typo in an enum value, missing semicolon, unbalanced braces).
 
 When in doubt, paste the offending markup into a minimal `.ui` file in `_references/.../examples/` and try it standalone — easier to bisect than chasing it inside a 5000-line page.
+
+## 2026-06-04 - Slot 1 is a dev prefab-ghost visual probe
+
+`OverseerKeybindListener` also hijacks hotbar slot `1` (`SwapFrom targetSlot=0`) as a
+manual visual-tech test. Pressing `1` cancels/resyncs the predicted slot switch, raycasts from
+the cached true client camera pitch, and stores a pending `PrefabPreviewStore` preview for
+`Monuments/Encounter/City_Ruins/Lampposts/Farm/Encounter_City_Ruins_001` at the block the
+player is looking at. It renders the current reversible block-shell ghost only; no LLM and no
+sonar are involved.
+
+The preview remains compatible with the normal command path: `/os-prefab-place confirm`,
+`/os-prefab-place cancel`, and `/os-prefab-place left|right|forward|back|up|down [blocks]`
+operate on the slot-1 preview. This is intentionally a throwaway probe for deciding which
+ghost/hologram visual technique is viable before implementing the generalized M6
+`manifest_ghost` / `dismiss_ghost` tool family.
+
+---

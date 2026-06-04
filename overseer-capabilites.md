@@ -62,13 +62,17 @@ Replies today appear all at once after the full pipeline resolves. Streaming tok
 
 A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
 
-### [ ] Overseer Can Preview A Prefab As A Ghost Before Final Placement
+### [~] Overseer Can Preview A Prefab As A Ghost Before Final Placement
 
-A full ghost-placement flow should show the selected prefab's actual shape at a proposed origin, ask the player "is this the spot?", then either finalize the real prefab or dismiss/adjust the preview. The bbox preview/confirm loop exists via `highlight_volume`, `/os-prefab-preview`, and `/os-prefab-place`; this remaining capability is the richer transparent-block or particle-skeleton visualization.
+`preview_prefab({prefab_id,...})` and `/os-prefab-preview` draw a reversible fullbright marker shell around the pending prefab bbox using `Build_Lightsource_Yellow`, while keeping the existing particle highlight as a second visual channel. `confirm_prefab_preview`, `cancel_prefab_preview`, and `/os-prefab-place confirm|cancel` restore the temporary shell before placing/dismissing. This is a practical v1 marker, not the final polished non-collidable translucent prefab hologram.
 
-### [ ] Players Can Nudge A Pending Prefab Preview Before Confirming
+### [ ] Overseer Can Use A Custom Blockbench Floating Card Signpost
 
-`/os-prefab-preview` can create and store a highlighted pending preview, and `/os-prefab-place confirm|cancel` can finalize or dismiss it. A direct adjust command such as `/os-prefab-adjust <dx> <dy> <dz>` should move the stored preview and redraw the highlight without rerunning sonar.
+Create a polished non-collidable signpost/card asset in Blockbench or prefab/blockymodel format, with an adjustable post and a floating card/text surface. The current SDK-native voxel tag implementation uses a normal block marker plus `Nameplate` hologram text; this future version should package the visual as a reusable mod-provided object/prefab and expose a cleaner "set text on floating card" surface if the asset/UI pipeline allows it.
+
+### [x] Players Can Nudge A Pending Prefab Preview Before Confirming
+
+`nudge_prefab_preview({dx,dy,dz})` and `/os-prefab-place nudge <dx> <dy> <dz>` move the stored pending preview and redraw both the highlight and temporary marker shell without rerunning sonar. Player-friendly nudges are also supported via `nudge_prefab_preview({direction,blocks?})` or `/os-prefab-place left|right|forward|back|up|down [blocks]`; relative horizontal nudges use the player's current body yaw, while exact `dx/dy/dz` is deterministic.
 
 ### [ ] Overseer Can Warp The Player To Coordinates Or A Named Point
 
@@ -178,13 +182,21 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 
 `highlight_volume({min_x, min_y, min_z, max_x, max_y, max_z, label?, color?, duration_seconds?})` draws a pulsing particle wireframe around a bbox. A single cube is `min == max`; a rectangle is a one-block-thick bbox; a placed prefab can be highlighted by `journal_id`. Pairs with `list_highlights` and `clear_highlight` for confirmation loops. See `HighlightVolumeTool`.
 
+### [X] Overseer Tool: Tags A Voxel With A Visible Signpost And Floating Text
+
+`set_voxel_tag({x?, y?, z?, dx?, dy?, dz?, text, kind?, place_marker?, spawn_hologram?})` stores durable Overseer metadata for a voxel in `<save>/mods/synthoverseer/voxel_tags.json`, tries to place a visible sign/fence marker above the tagged voxel, and spawns a floating Hytale `Nameplate` hologram with the text. `list_voxel_tags` browses nearby tags and `remove_voxel_tag` deletes tag metadata plus current-session hologram refs. Marker blocks are normal world blocks and may need normal build/undo cleanup. See `SetVoxelTagTool`.
+
 ### [X] Overseer Tool: Evaluates A Prefab Footprint Before Placing It
 
 `prefab_placement_sonar({prefab_id, center_x?, center_z?, search_radius?, margin?, candidate_step?, max_candidates?})` scans the surface under and around a prefab footprint, reports ground height, slope, collision risk, and ranked candidate origins. Its `best_origin` is directly usable by `place_prefab` with `origin_x`, `origin_y`, and `origin_z`. See `PrefabPlacementSonarTool`.
 
+### [X] Overseer Tool: Runs A Prefab Preview Approval Loop
+
+`preview_prefab({prefab_id,...})` runs `prefab_placement_sonar`, stores a pending per-player preview, draws the temporary marker shell/particle bbox, and returns the proposed origin. `nudge_prefab_preview({dx,dy,dz})` or `{direction,blocks?}` moves it. `confirm_prefab_preview({})` places the stored prefab at the previewed origin. `cancel_prefab_preview({})` restores temporary blocks and dismisses the preview. These tools let `/os` and `/os ui` handle "show me first", "a little left", "confirm", and "cancel" without enabling broad command execution.
+
 ### [X] Players Can Run Prefab Placement Preview Commands Without The LLM
 
-`/os-mark` highlights cubes, rectangles, volumes, previous placements, and clears highlights. `/os-prefab-sonar` runs a footprint-aware scan at the player's position. `/os-prefab-preview` runs sonar, highlights the chosen candidate bbox, and stores a pending preview; `/os-prefab-place confirm|cancel|auto|<prefab_id> [origin_x origin_y origin_z]` finalizes, dismisses, algorithmically places a sonar-ranked fit, or directly places a prefab. These commands double as runtime tests and player-operable controls.
+`/os-mark` highlights cubes, rectangles, volumes, previous placements, and clears highlights. `/os-prefab-sonar` runs a footprint-aware scan at the player's position. `/os-prefab-preview` runs sonar, highlights the chosen candidate bbox, draws a reversible fullbright marker shell, and stores a pending preview; `/os-prefab-place nudge <dx> <dy> <dz>` or `/os-prefab-place left|right|forward|back|up|down [blocks]` adjusts it; `/os-prefab-place confirm|cancel|auto|<prefab_id> [origin_x origin_y origin_z]` finalizes, dismisses, algorithmically places a sonar-ranked fit, or directly places a prefab. These commands double as runtime tests and player-operable controls; the LLM-facing equivalents are `preview_prefab`, `nudge_prefab_preview`, `confirm_prefab_preview`, and `cancel_prefab_preview`.
 
 ### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
 

@@ -7,12 +7,14 @@ import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.highlight.ClearHighlightTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPlacementSonarTool;
+import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewDebugOverlay;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPreviewStore;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandContext;
 import com.hypixel.hytale.server.core.command.system.basecommands.AbstractWorldCommand;
+import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
@@ -70,8 +72,12 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
         String sub = args[0].toLowerCase(java.util.Locale.ROOT);
         try {
             switch (sub) {
-                case "confirm" -> confirmPreview(context, toolCtx, uuid);
-                case "cancel", "clear", "dismiss" -> cancelPreview(context, toolCtx, uuid);
+                case "confirm" -> confirmPreview(context, toolCtx, uuid, player);
+                case "cancel", "clear", "dismiss" -> cancelPreview(context, toolCtx, uuid, player);
+                case "nudge", "move", "adjust" -> nudgePreview(context, toolCtx, uuid, player, args);
+                case "up", "down", "north", "south", "east", "west",
+                        "left", "right", "forward", "back", "backward" ->
+                        nudgePreview(context, toolCtx, uuid, player, args);
                 case "auto" -> placeAuto(context, toolCtx, args);
                 default -> placeDirect(context, toolCtx, args);
             }
@@ -144,7 +150,8 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
 
     private void confirmPreview(@Nonnull CommandContext context,
                                 @Nonnull ToolCallContext toolCtx,
-                                @Nonnull UUID uuid) throws Exception {
+                                @Nonnull UUID uuid,
+                                @Nonnull PlayerRef player) throws Exception {
         PrefabPreviewStore.Preview preview = plugin.prefabPreviewStore().get(uuid);
         if (preview == null) {
             context.sendMessage(Message.raw("[/os-prefab-place] no pending preview. Run /os-prefab-preview first.")
@@ -153,15 +160,19 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
         }
         Map<String, Object> args = placementArgs(preview.prefabId(),
                 preview.originX(), preview.originY(), preview.originZ());
+        plugin.prefabPreviewGhostRenderer().clear(uuid, toolCtx.world());
+        clearHighlight(toolCtx, preview.highlightId());
+        PrefabPreviewDebugOverlay.clearFor(player);
         String result = executePlace(toolCtx, args);
         if (isError(result)) {
+            PrefabPreviewDebugOverlay.sendPreview(player, preview, false);
+            plugin.prefabPreviewStore().put(uuid, preview.movedBy(0, 0, 0, 0));
             context.sendMessage(Message.raw("[/os-prefab-place] " + truncate(result, 420))
                     .color(Color.RED));
             return;
         }
 
         plugin.prefabPreviewStore().remove(uuid);
-        clearHighlight(toolCtx, preview.highlightId());
         context.sendMessage(Message.raw("[/os-prefab-place] placed preview at ("
                 + preview.originX() + "," + preview.originY() + "," + preview.originZ() + "). "
                 + summarizePlacement(result)).color(Color.GREEN));
@@ -169,16 +180,48 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
 
     private void cancelPreview(@Nonnull CommandContext context,
                                @Nonnull ToolCallContext toolCtx,
-                               @Nonnull UUID uuid) throws Exception {
+                               @Nonnull UUID uuid,
+                               @Nonnull PlayerRef player) throws Exception {
         PrefabPreviewStore.Preview preview = plugin.prefabPreviewStore().remove(uuid);
         if (preview == null) {
             context.sendMessage(Message.raw("[/os-prefab-place] no pending preview to cancel.")
                     .color(Color.GRAY));
             return;
         }
+        plugin.prefabPreviewGhostRenderer().clear(uuid, toolCtx.world());
         clearHighlight(toolCtx, preview.highlightId());
+        PrefabPreviewDebugOverlay.clearFor(player);
         context.sendMessage(Message.raw("[/os-prefab-place] cancelled preview for " + preview.prefabId() + ".")
                 .color(Color.GRAY));
+    }
+
+    private void nudgePreview(@Nonnull CommandContext context,
+                              @Nonnull ToolCallContext toolCtx,
+                              @Nonnull UUID uuid,
+                              @Nonnull PlayerRef player,
+                              @Nonnull String[] args) throws Exception {
+        PrefabPreviewStore.Preview preview = plugin.prefabPreviewStore().get(uuid);
+        if (preview == null) {
+            context.sendMessage(Message.raw("[/os-prefab-place] no pending preview. Run /os-prefab-preview first.")
+                    .color(Color.YELLOW));
+            return;
+        }
+        int[] delta = parseNudgeDelta(toolCtx, args);
+        if (delta[0] == 0 && delta[1] == 0 && delta[2] == 0) {
+            context.sendMessage(Message.raw("[/os-prefab-place] nudge delta is zero.").color(Color.YELLOW));
+            return;
+        }
+
+        clearHighlight(toolCtx, preview.highlightId());
+        PrefabPreviewStore.Preview shifted = preview.movedBy(delta[0], delta[1], delta[2], 0);
+        plugin.prefabPreviewStore().put(uuid, shifted);
+        PrefabPreviewDebugOverlay.sendPreview(player, shifted, true);
+
+        context.sendMessage(Message.raw("[/os-prefab-place] nudged preview by ("
+                + delta[0] + "," + delta[1] + "," + delta[2] + ") to origin=("
+                + shifted.originX() + "," + shifted.originY() + "," + shifted.originZ()
+                + "), debug outline.")
+                .color(Color.GREEN));
     }
 
     private void placeDirect(@Nonnull CommandContext context,
@@ -261,10 +304,101 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
     private static void sendUsage(@Nonnull CommandContext context) {
         context.sendMessage(Message.raw("Usage: /os-prefab-place confirm | cancel")
                 .color(Color.GRAY));
+        context.sendMessage(Message.raw("   or: /os-prefab-place nudge <dx> <dy> <dz>")
+                .color(Color.GRAY));
+        context.sendMessage(Message.raw("   or: /os-prefab-place left|right|forward|back|up|down [blocks]")
+                .color(Color.GRAY));
         context.sendMessage(Message.raw("   or: /os-prefab-place <prefab_id> [origin_x origin_y origin_z]")
                 .color(Color.GRAY));
         context.sendMessage(Message.raw("   or: /os-prefab-place auto <prefab_id> [radius] [margin] [candidate_index] [candidate_step] [min_score] [force]")
                 .color(Color.GRAY));
+    }
+
+    @Nonnull
+    private static int[] parseNudgeDelta(@Nonnull ToolCallContext toolCtx,
+                                         @Nonnull String[] args) throws BadArgs {
+        if (args.length == 4 && ("nudge".equalsIgnoreCase(args[0])
+                || "move".equalsIgnoreCase(args[0]) || "adjust".equalsIgnoreCase(args[0]))) {
+            return new int[] {
+                    intArg(args[1], "dx"),
+                    intArg(args[2], "dy"),
+                    intArg(args[3], "dz")
+            };
+        }
+        if (args.length == 1 || args.length == 2) {
+            String dir = args[0].toLowerCase(java.util.Locale.ROOT);
+            int amount = args.length == 2 ? intArg(args[1], "blocks") : 1;
+            if (amount < 0) {
+                amount = -amount;
+                dir = opposite(dir);
+            }
+            return switch (dir) {
+                case "up" -> new int[] { 0, amount, 0 };
+                case "down" -> new int[] { 0, -amount, 0 };
+                case "north" -> new int[] { 0, 0, -amount };
+                case "south" -> new int[] { 0, 0, amount };
+                case "east" -> new int[] { amount, 0, 0 };
+                case "west" -> new int[] { -amount, 0, 0 };
+                case "forward" -> scale(horizontalForward(toolCtx), amount);
+                case "back", "backward" -> scale(horizontalForward(toolCtx), -amount);
+                case "right" -> scale(horizontalRight(toolCtx), amount);
+                case "left" -> scale(horizontalRight(toolCtx), -amount);
+                default -> throw new BadArgs("Unknown nudge direction '" + args[0] + "'.");
+            };
+        }
+        throw new BadArgs("Nudge expects: nudge <dx> <dy> <dz> or left|right|forward|back|up|down [blocks].");
+    }
+
+    @Nonnull
+    private static String opposite(@Nonnull String dir) {
+        return switch (dir.toLowerCase(java.util.Locale.ROOT)) {
+            case "up" -> "down";
+            case "down" -> "up";
+            case "north" -> "south";
+            case "south" -> "north";
+            case "east" -> "west";
+            case "west" -> "east";
+            case "left" -> "right";
+            case "right" -> "left";
+            case "forward" -> "back";
+            case "back", "backward" -> "forward";
+            default -> dir;
+        };
+    }
+
+    @Nonnull
+    private static int[] horizontalForward(@Nonnull ToolCallContext toolCtx) throws BadArgs {
+        double yawDeg = playerYaw(toolCtx);
+        double yawRad = Math.toRadians(yawDeg);
+        return dominantCardinal(-Math.sin(yawRad), -Math.cos(yawRad));
+    }
+
+    @Nonnull
+    private static int[] horizontalRight(@Nonnull ToolCallContext toolCtx) throws BadArgs {
+        double yawDeg = playerYaw(toolCtx);
+        double yawRad = Math.toRadians(yawDeg);
+        return dominantCardinal(Math.cos(yawRad), -Math.sin(yawRad));
+    }
+
+    private static double playerYaw(@Nonnull ToolCallContext toolCtx) throws BadArgs {
+        Ref<EntityStore> playerEntity = toolCtx.playerEntity();
+        if (playerEntity == null) throw new BadArgs("Relative nudges require a player context.");
+        TransformComponent transform = toolCtx.store().getComponent(playerEntity, TransformComponent.getComponentType());
+        if (transform == null || transform.getRotation() == null) {
+            throw new BadArgs("Player has no rotation; use nudge <dx> <dy> <dz> instead.");
+        }
+        return transform.getRotation().yaw();
+    }
+
+    @Nonnull
+    private static int[] dominantCardinal(double x, double z) {
+        if (Math.abs(x) >= Math.abs(z)) return new int[] { x >= 0 ? 1 : -1, 0, 0 };
+        return new int[] { 0, 0, z >= 0 ? 1 : -1 };
+    }
+
+    @Nonnull
+    private static int[] scale(@Nonnull int[] unit, int amount) {
+        return new int[] { unit[0] * amount, unit[1] * amount, unit[2] * amount };
     }
 
     @Nonnull

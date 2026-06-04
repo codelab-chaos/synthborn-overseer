@@ -312,7 +312,7 @@ public final class HighlightVolumeTool implements Tool {
                                 new org.joml.Vector3f(0, 0, 0), rotation);
                 ParticleUtil.spawnParticleEffect(wp,
                         new org.joml.Vector3d(e[0], e[1], e[2]),
-                        java.util.List.of(),   // empty audience = broadcast to all
+                        java.util.List.of(audienceRef),
                         context.store());
                 spawned++;
             } catch (Throwable t) {

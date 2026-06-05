@@ -58,7 +58,6 @@ public final class OverseerKeybindListener {
 
     private static final String GHOST_TEST_PREFAB_ID =
             "Monuments/Encounter/City_Ruins/Lampposts/Farm/Encounter_City_Ruins_001";
-    private static final int GHOST_TEST_HOTBAR_SLOT = 0;
     private static final int GHOST_TEST_MAX_DISTANCE = 96;
 
     /** 0-based hotbar slot index. Slot 8 = keyboard "9". */
@@ -79,7 +78,7 @@ public final class OverseerKeybindListener {
     public void register() {
         if (inboundFilter != null) return;
         inboundFilter = PacketAdapters.registerInbound((PlayerPacketFilter) this::onInboundPacket);
-        plugin.getLogger().at(Level.INFO).log("[overseer-keybind] hijacking hotbar slot 9 (UI) and slot 1 (prefab outline)");
+        plugin.getLogger().at(Level.INFO).log("[overseer-keybind] hijacking hotbar slot 9 (UI)");
     }
 
     public void shutdown() {
@@ -130,8 +129,6 @@ public final class OverseerKeybindListener {
             resyncHotbar(playerRef, selected);
             if (selectedAction == Action.TOGGLE_UI) {
                 togglePromptPage(playerRef);
-            } else if (selectedAction == Action.PREVIEW_GHOST) {
-                previewGhostAtGaze(playerRef, world);
             }
         });
 
@@ -151,7 +148,6 @@ public final class OverseerKeybindListener {
             return null;
         }
         if (chain.data.targetSlot == OVERSEER_HOTBAR_SLOT) return Action.TOGGLE_UI;
-        if (chain.data.targetSlot == GHOST_TEST_HOTBAR_SLOT) return Action.PREVIEW_GHOST;
         return null;
     }
 
@@ -420,8 +416,7 @@ public final class OverseerKeybindListener {
     }
 
     private enum Action {
-        TOGGLE_UI,
-        PREVIEW_GHOST
+        TOGGLE_UI
     }
 
     private record EditorPreviewResult(boolean ok, @Nonnull String message) {}

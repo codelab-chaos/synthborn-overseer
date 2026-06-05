@@ -17,13 +17,16 @@
     "player-state": "Mutates the calling player's state (stats, effects, inventory, gamemode, position).",
     "teleports": "Moves the player. Pair with cooldown awareness if the LLM is calling repeatedly.",
     "writes-inventory": "Adds or removes items from a player's inventory.",
-    "read-only": "Pure read; no side effects."
+    "read-only": "Pure read; no side effects.",
+    "block-command": "Native /block, /blockselect, or /blockset command.",
+    "bulk": "May scan or modify a broad area.",
+    "experimental": "Needs live validation before relying on it for important edits."
   },
   "version": 3,
   "commands": [
     {
       "name": "pos1",
-      "category": "selection",
+      "category": "buildertools",
       "description": "Set the FIRST corner of the world-editor selection. Pair with pos2 to define a bounding box. Required before fillblocks / clearblocks / replace / copy / cut / move / hollow / stack / wall.",
       "params": [
         {"name": "x", "type": "integer", "required": true, "desc": "World X (absolute integer)"},
@@ -37,7 +40,7 @@
     },
     {
       "name": "pos2",
-      "category": "selection",
+      "category": "buildertools",
       "description": "Set the SECOND corner of the world-editor selection. Use after pos1 to define the bounding box. Most other commands need both pos1 AND pos2 set.",
       "params": [
         {"name": "x", "type": "integer", "required": true, "desc": "World X"},
@@ -51,15 +54,343 @@
     },
     {
       "name": "deselect",
-      "category": "selection",
+      "category": "buildertools",
       "description": "Clear the current world-editor selection. Use between unrelated region ops so a stale bbox doesn't get reused by accident. Cheap and safe.",
       "params": [],
       "tags": ["selection-op", "no-args"],
       "examples": [{}]
     },
     {
+      "name": "block get",
+      "category": "blocks",
+      "description": "Read the block at an exact coordinate. The command prints details to player chat; the tool response only confirms dispatch.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ],
+      "tags": ["read-only", "block-command"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7}
+      ]
+    },
+    {
+      "name": "block getstate",
+      "category": "blocks",
+      "description": "Read the block state at an exact coordinate. The command prints details to player chat; the tool response only confirms dispatch.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ],
+      "tags": ["read-only", "block-command"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7}
+      ]
+    },
+    {
+      "name": "block set",
+      "category": "blocks",
+      "description": "Set one exact voxel to a block id. This is the native slash-command equivalent of a single-block edit. Prefer this for precise block replacement; prefer BuilderTools for regions.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"},
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to set"}
+      ],
+      "tags": ["writes-blocks", "block-command", "destructive"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7, "block": "Rock_Stone"}
+      ]
+    },
+    {
+      "name": "block setstate",
+      "category": "blocks",
+      "description": "Set the raw block state at an exact coordinate. Use sparingly until we validate the state string format in live runs.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"},
+        {"name": "state", "type": "string", "required": true, "desc": "Block state payload accepted by Hytale's parser"}
+      ],
+      "tags": ["writes-blocks", "block-command", "destructive", "experimental"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7, "state": "Rock_Stone"}
+      ]
+    },
+    {
+      "name": "block setticking",
+      "category": "blocks",
+      "description": "Enable ticking for the block at an exact coordinate. Useful when staged test blocks need server ticking to update.",
+      "params": [
+        {"name": "x", "type": "integer", "required": true, "desc": "World X"},
+        {"name": "y", "type": "integer", "required": true, "desc": "World Y"},
+        {"name": "z", "type": "integer", "required": true, "desc": "World Z"}
+      ],
+      "tags": ["writes-blocks", "block-command"],
+      "examples": [
+        {"x": -240, "y": 64, "z": -7}
+      ]
+    },
+    {
+      "name": "block row",
+      "category": "blocks",
+      "description": "Spawn base blocks matching a wildcard in a line from the player's feet in the facing direction. Good for quick visual catalogs; not for careful building.",
+      "params": [
+        {"name": "query", "type": "string", "required": true, "desc": "Block wildcard or query"}
+      ],
+      "tags": ["writes-blocks", "block-command", "destructive", "experimental"],
+      "examples": [
+        {"query": "Rock_*"}
+      ]
+    },
+    {
+      "name": "block bulk replace",
+      "category": "blocks",
+      "description": "Replace blocks around the player in bulk. Radius is in chunks according to the native command docs, so use tiny values and ask before broad edits.",
+      "params": [
+        {"name": "find", "type": "string", "required": true, "desc": "Block id to find"},
+        {"name": "replace_with", "type": "string", "required": true, "desc": "Block id to replace matches with"},
+        {"name": "radius", "type": "integer", "required": true, "desc": "Search radius in chunks"}
+      ],
+      "tags": ["writes-blocks", "block-command", "bulk", "destructive", "experimental"],
+      "examples": [
+        {"find": "Soil_Dirt", "replace_with": "Rock_Stone", "radius": 1}
+      ]
+    },
+    {
+      "name": "block bulk find",
+      "category": "blocks",
+      "description": "Find a block starting from a chunk coordinate. The command prints results to player chat or logs; the tool response only confirms dispatch.",
+      "params": [
+        {"name": "chunk_x", "type": "integer", "required": true, "desc": "Start chunk X"},
+        {"name": "chunk_z", "type": "integer", "required": true, "desc": "Start chunk Z"},
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to find"},
+        {"name": "count", "type": "integer", "required": true, "desc": "Maximum matches to report"},
+        {"name": "timeout", "type": "integer", "required": true, "desc": "Timeout in seconds"}
+      ],
+      "tags": ["read-only", "block-command", "bulk", "experimental"],
+      "examples": [
+        {"chunk_x": -16, "chunk_z": 0, "block": "Rock_Stone", "count": 10, "timeout": 5}
+      ]
+    },
+    {
+      "name": "block bulk find-here",
+      "category": "blocks",
+      "description": "Find a block around the player. Radius is in chunks. The command prints results to player chat or logs; the tool response only confirms dispatch.",
+      "params": [
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to find"},
+        {"name": "radius", "type": "integer", "required": true, "desc": "Search radius in chunks"}
+      ],
+      "tags": ["read-only", "block-command", "bulk", "experimental"],
+      "examples": [
+        {"block": "Rock_Stone", "radius": 1}
+      ]
+    },
+    {
+      "name": "block inspectphys",
+      "category": "blocks",
+      "description": "Show a nearby debug overlay for physics/deco blocks. The optional all flag asks the native command to include all matches.",
+      "params": [
+        {"name": "all", "type": "string", "required": false, "desc": "Optional literal --all"}
+      ],
+      "tags": ["read-only", "block-command", "experimental"],
+      "examples": [
+        {},
+        {"all": "--all"}
+      ]
+    },
+    {
+      "name": "block inspectfiller",
+      "category": "blocks",
+      "description": "Show a debug overlay for filler data in the current chunk.",
+      "params": [],
+      "tags": ["read-only", "block-command", "no-args", "experimental"],
+      "examples": [{}]
+    },
+    {
+      "name": "block inspectrotation",
+      "category": "blocks",
+      "description": "Inspect rotated blocks in the current chunk.",
+      "params": [],
+      "tags": ["read-only", "block-command", "no-args", "experimental"],
+      "examples": [{}]
+    },
+    {
+      "name": "blockselect",
+      "category": "blocks",
+      "description": "Set up the BuilderTools clipboard with selected blocks for easy testing. If regex is omitted, Hytale uses the command default.",
+      "params": [
+        {"name": "regex", "type": "string", "required": false, "desc": "Optional block id regex or wildcard accepted by the native command"}
+      ],
+      "tags": ["affects-clipboard", "block-command", "experimental"],
+      "examples": [
+        {},
+        {"regex": "Rock_.*"}
+      ]
+    },
+    {
+      "name": "blockset",
+      "category": "blocks",
+      "description": "List block sets and contents. The command prints details to player chat; the tool response only confirms dispatch.",
+      "params": [
+        {"name": "name", "type": "string", "required": false, "desc": "Optional block set name to inspect"}
+      ],
+      "tags": ["read-only", "block-command"],
+      "examples": [
+        {},
+        {"name": "stone"}
+      ]
+    },
+    {
+      "name": "selectchunk",
+      "category": "buildertools",
+      "description": "Set the current BuilderTools selection to the chunk the player is in.",
+      "params": [],
+      "tags": ["selection-op", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "selectchunksection",
+      "category": "buildertools",
+      "description": "Set the current BuilderTools selection to the chunk section the player is in.",
+      "params": [],
+      "tags": ["selection-op", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "expand",
+      "category": "buildertools",
+      "description": "Expand the current selection. Argument syntax is native BuilderTools syntax; pass the tail exactly as the player would type it.",
+      "params": [
+        {"name": "args", "type": "string", "required": true, "desc": "Native expand arguments, e.g. direction and distance"}
+      ],
+      "tags": ["selection-op", "requires-selection", "experimental"],
+      "examples": [
+        {"args": "north 3"}
+      ]
+    },
+    {
+      "name": "contract",
+      "category": "buildertools",
+      "description": "Contract the current selection. Argument syntax is native BuilderTools syntax; pass the tail exactly as the player would type it.",
+      "params": [
+        {"name": "args", "type": "string", "required": true, "desc": "Native contract arguments, e.g. direction and distance"}
+      ],
+      "tags": ["selection-op", "requires-selection", "experimental"],
+      "examples": [
+        {"args": "north 1"}
+      ]
+    },
+    {
+      "name": "shrink",
+      "category": "buildertools",
+      "description": "Shrink the current selection. Argument syntax is native BuilderTools syntax; pass the tail exactly as the player would type it.",
+      "params": [
+        {"name": "args", "type": "string", "required": true, "desc": "Native shrink arguments"}
+      ],
+      "tags": ["selection-op", "requires-selection", "experimental"],
+      "examples": [
+        {"args": "1"}
+      ]
+    },
+    {
+      "name": "shift",
+      "category": "buildertools",
+      "description": "Shift the current selection without necessarily moving its contents. Argument syntax is native BuilderTools syntax.",
+      "params": [
+        {"name": "args", "type": "string", "required": true, "desc": "Native shift arguments"}
+      ],
+      "tags": ["selection-op", "requires-selection", "experimental"],
+      "examples": [
+        {"args": "north 2"}
+      ]
+    },
+    {
+      "name": "selectionhistory",
+      "category": "buildertools",
+      "description": "Open or print BuilderTools selection history depending on the native command behavior. Avoid during normal conversation if it opens UI.",
+      "params": [],
+      "tags": ["selection-op", "no-args", "experimental"],
+      "examples": [{}]
+    },
+    {
+      "name": "set",
+      "category": "buildertools",
+      "description": "Set every block in the current selection to one block id. This is the selection-level set command; different from 'block set'.",
+      "params": [
+        {"name": "block", "type": "string", "required": true, "desc": "Block id to set across the current selection"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "destructive"],
+      "examples": [
+        {"block": "Rock_Stone"}
+      ]
+    },
+    {
+      "name": "walls",
+      "category": "buildertools",
+      "description": "Set walls of the current selection. Supports native optional tail for thickness/floor/roof/perimeter after the block id.",
+      "params": [
+        {"name": "block", "type": "string", "required": true, "desc": "Block id for the walls"},
+        {"name": "options", "type": "string", "required": false, "desc": "Optional native args such as thickness/floor/roof/perimeter flags"}
+      ],
+      "tags": ["requires-selection", "writes-blocks", "reversible-via-undo"],
+      "examples": [
+        {"block": "Rock_Stone"},
+        {"block": "Wood_Softwood_Planks", "options": "2"}
+      ]
+    },
+    {
+      "name": "clearentities",
+      "category": "buildertools",
+      "description": "Remove entities inside the current selection. Useful for cleanup before saving a prefab, but destructive.",
+      "params": [],
+      "tags": ["requires-selection", "destructive", "reversible-via-undo", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "repairfillers",
+      "category": "buildertools",
+      "description": "Repair filler data in or near the current selection. Keep experimental until we validate exact scope.",
+      "params": [],
+      "tags": ["requires-selection", "reversible-via-undo", "no-args", "experimental"],
+      "examples": [{}]
+    },
+    {
+      "name": "gmask",
+      "category": "buildertools",
+      "description": "Set the global BuilderTools block mask. This affects later editor operations, so clear or replace stale masks deliberately.",
+      "params": [
+        {"name": "args", "type": "string", "required": true, "desc": "Native mask expression"}
+      ],
+      "tags": ["selection-op", "experimental"],
+      "examples": [
+        {"args": "Soil_Dirt"}
+      ]
+    },
+    {
+      "name": "clearhistory",
+      "category": "buildertools",
+      "description": "Clear BuilderTools edit history. This removes the undo safety net, so use only when the player explicitly asks.",
+      "params": [],
+      "tags": ["history-op", "destructive", "no-args"],
+      "examples": [{}]
+    },
+    {
+      "name": "settoolhistorysize",
+      "category": "buildertools",
+      "description": "Set BuilderTools history size.",
+      "params": [
+        {"name": "size", "type": "integer", "required": true, "desc": "New history size"}
+      ],
+      "tags": ["history-op", "experimental"],
+      "examples": [
+        {"size": 64}
+      ]
+    },
+    {
       "name": "fillblocks",
-      "category": "write",
+      "category": "buildertools",
       "description": "Fill every cell of the current pos1..pos2 selection with one block id. ALWAYS OVERWRITES — existing blocks are replaced. Block ids are Hytale snake_case (e.g. 'Rock_Stone', 'Wood_Trunk_Oak', 'Soil_Grass'). Reversible via undo. Typical 'build me a 10x10 floor of stone' usage.",
       "params": [
         {"name": "block", "type": "string", "required": true, "desc": "Block id to fill the selection with"}
@@ -72,7 +403,7 @@
     },
     {
       "name": "clearblocks",
-      "category": "write",
+      "category": "buildertools",
       "description": "Set every cell of the current pos1..pos2 selection to Empty (air). Equivalent to fillblocks with the air id but safer and clearer in intent. Reversible via undo. Use to dig out an area before building, or to demolish a structure.",
       "params": [],
       "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "destructive", "no-args"],
@@ -80,7 +411,7 @@
     },
     {
       "name": "replace",
-      "category": "write",
+      "category": "buildertools",
       "description": "Replace every occurrence of one block id with another inside the current pos1..pos2 selection. Cells that don't match 'from_block' are left alone. The renovation primitive — use for 'change all the dirt walls to stone' instead of clearing and rebuilding.",
       "params": [
         {"name": "from_block", "type": "string", "required": true, "desc": "Block id to match"},
@@ -94,7 +425,7 @@
     },
     {
       "name": "hollow",
-      "category": "write",
+      "category": "buildertools",
       "description": "Hollow out the interior of the current pos1..pos2 selection — keep the outer shell, set the interior to Empty. Turns a solid cube into a room with walls/floor/ceiling in one step. Reversible via undo.",
       "params": [],
       "tags": ["requires-selection", "writes-blocks", "reversible-via-undo", "no-args"],
@@ -102,7 +433,7 @@
     },
     {
       "name": "copy",
-      "category": "clipboard",
+      "category": "buildertools",
       "description": "Copy the contents of the current pos1..pos2 selection into the player's clipboard. Source world is NOT modified. Paste later with the paste command to duplicate the region.",
       "params": [],
       "tags": ["requires-selection", "affects-clipboard", "no-args"],
@@ -110,7 +441,7 @@
     },
     {
       "name": "cut",
-      "category": "clipboard",
+      "category": "buildertools",
       "description": "Like copy, but ALSO clears the source region to Empty. Useful for relocating a structure in one step: cut → move player → paste. Reversible via undo.",
       "params": [],
       "tags": ["requires-selection", "writes-blocks", "affects-clipboard", "reversible-via-undo", "destructive", "no-args"],
@@ -118,7 +449,7 @@
     },
     {
       "name": "paste",
-      "category": "clipboard",
+      "category": "buildertools",
       "description": "Paste the clipboard contents into the world. Without args, anchors at the player's current pos1 (or current standing position depending on Hytale's mode). Reversible via undo.",
       "params": [],
       "tags": ["writes-blocks", "affects-clipboard", "reversible-via-undo", "no-args"],
@@ -126,7 +457,7 @@
     },
     {
       "name": "move",
-      "category": "transform",
+      "category": "buildertools",
       "description": "Translate the contents of the current pos1..pos2 selection by (dx, dy, dz) blocks. The source cells become Empty; destination cells receive the moved contents. The 'shift this whole house 2 east' tool. Reversible via undo.",
       "params": [
         {"name": "dx", "type": "integer", "required": true, "desc": "Translation along +X"},
@@ -141,7 +472,7 @@
     },
     {
       "name": "flip",
-      "category": "transform",
+      "category": "buildertools",
       "description": "Mirror the contents of the current pos1..pos2 selection along an axis (x, y, or z). Useful for symmetry — flip a built house to its mirror image. Reversible via undo.",
       "params": [
         {"name": "axis", "type": "string", "required": true, "desc": "Axis to mirror across: 'x', 'y', or 'z'"}
@@ -154,7 +485,7 @@
     },
     {
       "name": "rotate",
-      "category": "transform",
+      "category": "buildertools",
       "description": "Rotate the contents of the current pos1..pos2 selection by 90 / 180 / 270 degrees around the vertical (Y) axis. Useful for re-orienting a structure to face a different direction. Reversible via undo.",
       "params": [
         {"name": "degrees", "type": "integer", "required": true, "desc": "Rotation angle: 90, 180, or 270"}
@@ -167,7 +498,7 @@
     },
     {
       "name": "undo",
-      "category": "history",
+      "category": "buildertools",
       "description": "Undo the most recent BuilderTools edit (LIFO). Covers fillblocks / clearblocks / replace / copy / cut / paste / move / flip / rotate / hollow / stack / wall — every write command in this catalog. The engine's stack survives server restarts. Prefer /osu (Overseer slash command) when iterating mid-session — same effect, no LLM round-trip.",
       "params": [],
       "tags": ["history-op", "no-args"],
@@ -175,7 +506,7 @@
     },
     {
       "name": "redo",
-      "category": "history",
+      "category": "buildertools",
       "description": "Re-apply the most recently undone BuilderTools edit. Pair with undo for 'wait, actually keep that' flows.",
       "params": [],
       "tags": ["history-op", "no-args"],
@@ -183,7 +514,7 @@
     },
     {
       "name": "wall",
-      "category": "shape",
+      "category": "buildertools",
       "description": "Build a wall along the PERIMETER of the current pos1..pos2 selection out of the given block id. Sets the outer ring of cells to the block and leaves the interior alone. Useful for room walls / fences / boundaries. Reversible via undo.",
       "params": [
         {"name": "block", "type": "string", "required": true, "desc": "Block id for the wall"}
@@ -196,7 +527,7 @@
     },
     {
       "name": "stack",
-      "category": "shape",
+      "category": "buildertools",
       "description": "Stack N copies of the current pos1..pos2 selection along a direction. Useful for repeating a column / pillar / wall section. Direction is the axis with sign. Reversible via undo.",
       "params": [
         {"name": "count", "type": "integer", "required": true, "desc": "Number of stacked copies (1-32)"},

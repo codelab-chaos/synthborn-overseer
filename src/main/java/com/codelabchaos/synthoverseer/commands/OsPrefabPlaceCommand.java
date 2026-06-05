@@ -162,18 +162,19 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
                 preview.originX(), preview.originY(), preview.originZ());
         plugin.prefabPreviewGhostRenderer().clear(uuid, toolCtx.world());
         clearHighlight(toolCtx, preview.highlightId());
-        PrefabPreviewDebugOverlay.clearFor(player);
         String result = executePlace(toolCtx, args);
         if (isError(result)) {
-            PrefabPreviewDebugOverlay.sendPreview(player, preview, false);
+            PrefabPreviewDebugOverlay.sendPreviews(player, plugin.prefabPreviewStore().all(uuid),
+                    preview.previewId(), preview.previewId());
             plugin.prefabPreviewStore().put(uuid, preview.movedBy(0, 0, 0, 0));
             context.sendMessage(Message.raw("[/os-prefab-place] " + truncate(result, 420))
                     .color(Color.RED));
             return;
         }
 
-        plugin.prefabPreviewStore().remove(uuid);
-        context.sendMessage(Message.raw("[/os-prefab-place] placed preview at ("
+        plugin.prefabPreviewStore().remove(uuid, preview.previewId());
+        PrefabPreviewDebugOverlay.sendPreviews(player, plugin.prefabPreviewStore().all(uuid), null, null);
+        context.sendMessage(Message.raw("[/os-prefab-place] placed " + preview.previewId() + " at ("
                 + preview.originX() + "," + preview.originY() + "," + preview.originZ() + "). "
                 + summarizePlacement(result)).color(Color.GREEN));
     }
@@ -190,8 +191,9 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
         }
         plugin.prefabPreviewGhostRenderer().clear(uuid, toolCtx.world());
         clearHighlight(toolCtx, preview.highlightId());
-        PrefabPreviewDebugOverlay.clearFor(player);
-        context.sendMessage(Message.raw("[/os-prefab-place] cancelled preview for " + preview.prefabId() + ".")
+        PrefabPreviewDebugOverlay.sendPreviews(player, plugin.prefabPreviewStore().all(uuid), null, null);
+        context.sendMessage(Message.raw("[/os-prefab-place] cancelled " + preview.previewId()
+                        + " for " + preview.prefabId() + ".")
                 .color(Color.GRAY));
     }
 
@@ -215,9 +217,10 @@ public final class OsPrefabPlaceCommand extends AbstractWorldCommand {
         clearHighlight(toolCtx, preview.highlightId());
         PrefabPreviewStore.Preview shifted = preview.movedBy(delta[0], delta[1], delta[2], 0);
         plugin.prefabPreviewStore().put(uuid, shifted);
-        PrefabPreviewDebugOverlay.sendPreview(player, shifted, true);
+        PrefabPreviewDebugOverlay.sendPreviews(player, plugin.prefabPreviewStore().all(uuid),
+                shifted.previewId(), null);
 
-        context.sendMessage(Message.raw("[/os-prefab-place] nudged preview by ("
+        context.sendMessage(Message.raw("[/os-prefab-place] nudged " + shifted.previewId() + " by ("
                 + delta[0] + "," + delta[1] + "," + delta[2] + ") to origin=("
                 + shifted.originX() + "," + shifted.originY() + "," + shifted.originZ()
                 + "), debug outline.")

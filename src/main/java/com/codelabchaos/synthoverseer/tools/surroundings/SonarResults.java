@@ -165,24 +165,36 @@ public final class SonarResults {
         if (openVoxels == 0) {
             b.append("null,");
         } else {
+            b.append("{\"min\":[")
+                    .append(cx + openMinX).append(',').append(cy + openMinY).append(',').append(cz + openMinZ)
+                    .append("],");
+            b.append("\"max\":[")
+                    .append(cx + openMaxX).append(',').append(cy + openMaxY).append(',').append(cz + openMaxZ)
+                    .append("]},");
+        }
+        b.append("\"open_bbox_offset\":");
+        if (openVoxels == 0) {
+            b.append("null,");
+        } else {
             b.append("{\"min\":[").append(openMinX).append(',').append(openMinY).append(',').append(openMinZ).append("],");
             b.append("\"max\":[").append(openMaxX).append(',').append(openMaxY).append(',').append(openMaxZ).append("]},");
         }
 
-        // Boundary is a mixed array: non-notable cells emit as compact [dx,dy,dz] triples,
-        // notable cells emit as {"at":[dx,dy,dz],"id":"..."} objects. Single array, no
-        // cross-referencing needed.
+        // Boundary uses absolute world coords in "at"; "offset" preserves scan-relative
+        // coordinates for spatial reasoning.
         b.append("\"boundary\":[");
         for (int i = 0; i < boundary.size(); i++) {
             if (i > 0) b.append(',');
             int[] c = boundary.get(i);
             String id = boundaryIds.get(i);
-            if (id == null) {
-                b.append('[').append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
-            } else {
-                b.append("{\"at\":[").append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
-                b.append(",\"id\":\"").append(escape(id)).append("\"}");
+            b.append("{\"at\":[")
+                    .append(cx + c[0]).append(',').append(cy + c[1]).append(',').append(cz + c[2])
+                    .append(']');
+            b.append(",\"offset\":[").append(c[0]).append(',').append(c[1]).append(',').append(c[2]).append(']');
+            if (id != null) {
+                b.append(",\"id\":\"").append(escape(id)).append("\"");
             }
+            b.append('}');
         }
         b.append("],");
         b.append("\"notable_count\":").append(notableCount).append(',');
@@ -194,7 +206,10 @@ public final class SonarResults {
         for (int i = 0; i < nearbyEntities.size(); i++) {
             if (i > 0) b.append(',');
             NearbyEntity e = nearbyEntities.get(i);
-            b.append("{\"at\":[").append(e.dx()).append(',').append(e.dy()).append(',').append(e.dz()).append(']');
+            b.append("{\"at\":[")
+                    .append(cx + e.dx()).append(',').append(cy + e.dy()).append(',').append(cz + e.dz())
+                    .append(']');
+            b.append(",\"offset\":[").append(e.dx()).append(',').append(e.dy()).append(',').append(e.dz()).append(']');
             b.append(",\"kind\":\"").append(escape(e.kind())).append("\"}");
         }
         b.append(']');

@@ -27,6 +27,7 @@ class BlockRoleCatalogTest {
             "roof_blocks",
             "door_blocks",
             "window_blocks",
+            "fence_blocks",
             "decorative_blocks"
     );
 
@@ -58,6 +59,16 @@ class BlockRoleCatalogTest {
                 "wall_blocks should include Rock_Stone (the universal fallback); found " + walls);
         assertTrue(walls.contains("Wood_Softwood_Planks"),
                 "wall_blocks should include Wood_Softwood_Planks (the warm-wood default); found " + walls);
+    }
+
+    @Test
+    void fenceBlocksContainsStapleWoodFenceIds() {
+        BlockRoleCatalog catalog = BlockRoleCatalog.load();
+        List<String> fences = catalog.get("fence_blocks");
+        assertTrue(fences.contains("Wood_Softwood_Fence"),
+                "fence_blocks should include Wood_Softwood_Fence; found " + fences);
+        assertTrue(fences.contains("Wood_Hardwood_Fence"),
+                "fence_blocks should include Wood_Hardwood_Fence; found " + fences);
     }
 
     @Test

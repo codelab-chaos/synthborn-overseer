@@ -129,7 +129,7 @@ public final class PrefabHelper {
                 continue;
             }
             try {
-                selection.addBlockAtWorldPos(p.x(), p.y(), p.z(), blockId, 0, 0, 0);
+                selection.addBlockAtWorldPos(p.x(), p.y(), p.z(), blockId, p.rotation(), 0, 0);
                 placed++;
             } catch (Throwable t) {
                 LOG.log(Level.WARNING, "[prefab-helper] addBlockAtWorldPos failed at ("

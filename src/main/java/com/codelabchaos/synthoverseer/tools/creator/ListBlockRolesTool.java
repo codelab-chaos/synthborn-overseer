@@ -46,7 +46,7 @@ public final class ListBlockRolesTool implements Tool {
 
     private static final String DESCRIPTION =
             "List the block ids available for each structural role (wall, floor, roof, door, "
-                    + "window, decorative). Use this when authoring a BuildingSpec so material "
+                    + "window, fence, decorative). Use this when authoring a BuildingSpec so material "
                     + "choices come from the live catalog rather than guessing block ids. "
                     + "Optionally pass a single role to narrow the result; otherwise all roles "
                     + "are returned. The catalog is small (a few dozen ids total) — safe to "
@@ -57,7 +57,7 @@ public final class ListBlockRolesTool implements Tool {
                     + "\"properties\":{"
                     + "\"role\":{\"type\":\"string\",\"description\":\"Optional. One of "
                     + "wall_blocks, floor_blocks, roof_blocks, door_blocks, window_blocks, "
-                    + "decorative_blocks. If omitted, every role is returned.\"}"
+                    + "fence_blocks, decorative_blocks. If omitted, every role is returned.\"}"
                     + "},"
                     + "\"required\":[]}";
 
@@ -77,6 +77,8 @@ public final class ListBlockRolesTool implements Tool {
                     "Single-block entryway placed on the south/north/east/west wall at floor level.",
             "window_blocks",
                     "Single-block opening placed on a wall above floor level — translucent or framed.",
+            "fence_blocks",
+                    "Low boundary material for yards, farms, pens, railings, and outdoor edges.",
             "decorative_blocks",
                     "Interior accent: lights, furniture, storage. Not load-bearing — placed last, optional."
     );

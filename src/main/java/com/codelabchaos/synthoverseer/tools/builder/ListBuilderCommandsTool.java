@@ -22,7 +22,7 @@ public final class ListBuilderCommandsTool implements Tool {
     public static final String NAME = "list_builder_commands";
 
     private static final String DESCRIPTION =
-            "List the catalog of Hytale BuilderTools commands you can dispatch via "
+            "List the catalog of Hytale block, BuilderTools, and creator-mode console commands you can dispatch via "
                     + "run_builder_command. Each entry shows name, category, description, "
                     + "and the args it accepts. Filter by category or substring to narrow "
                     + "results. Call this before dispatching to confirm arg shapes — the "
@@ -33,12 +33,12 @@ public final class ListBuilderCommandsTool implements Tool {
             "{\"type\":\"object\","
                     + "\"properties\":{"
                     + "\"category\":{\"type\":\"string\",\"description\":\"Optional filter: "
-                    + "selection, write, clipboard, transform, history, or shape.\"},"
+                    + "blocks, buildertools, warp, weather, player, stats, effects, or sound.\"},"
                     + "\"tag\":{\"type\":\"string\",\"description\":\"Optional capability "
                     + "filter. Common: requires-selection (needs pos1+pos2 first), "
                     + "writes-blocks (modifies world), reversible-via-undo (/undo reverts), "
                     + "destructive (overwrites significant state), affects-clipboard, "
-                    + "selection-op, history-op, no-args.\"},"
+                    + "selection-op, history-op, block-command, bulk, experimental, no-args.\"},"
                     + "\"substring\":{\"type\":\"string\",\"description\":\"Optional "
                     + "case-insensitive substring match against name or description.\"}},"
                     + "\"required\":[]}";

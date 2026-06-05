@@ -72,13 +72,15 @@ public final class PlaceBlocksTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     private static final String DESCRIPTION =
-            "Place one or more blocks of a single type near the player. Supports four shapes: "
+            "Place one or more blocks of a single type at an exact world anchor or near the player. Supports four shapes: "
                     + "single (one block), row (line along x or z), column (vertical line, +y), "
                     + "wall (vertical rectangle perpendicular to axis). Always overwrites — "
                     + "existing blocks at the target positions are replaced. Block ids are "
                     + "Hytale's snake_case names (e.g. \"Rock_Stone\", \"Wood_Trunk_Oak\"). "
-                    + "Offsets dx/dy/dz are relative to the player and capped at " + MAX_OFFSET
-                    + " blocks. Total blocks per call is capped at " + MAX_BLOCKS_PER_CALL
+                    + "Use x/y/z together for an exact absolute world anchor. If x/y/z are omitted, "
+                    + "dx/dy/dz are relative to the player and capped at " + MAX_OFFSET
+                    + " blocks. When x/y/z are supplied, dx/dy/dz are ignored. "
+                    + "Total blocks per call is capped at " + MAX_BLOCKS_PER_CALL
                     + " — if you need a bigger structure, split into multiple calls or use a prefab. "
                     + "Examples: a torch right in front: shape=single, dx=1; a 5-block stone wall "
                     + "to the north: shape=wall, axis=z, length=5, height=1, dz=2. "
@@ -93,6 +95,9 @@ public final class PlaceBlocksTool implements Tool {
                     + "\\\"Rock_Stone\\\", \\\"Wood_Trunk_Oak\\\". Must be a placeable block.\"},"
                     + "\"shape\":{\"type\":\"string\",\"enum\":[\"single\",\"row\",\"column\",\"wall\"],"
                     + "\"description\":\"Shape to place.\"},"
+                    + "\"x\":{\"type\":\"integer\",\"description\":\"Absolute world X anchor. Use with y and z; ignores dx/dy/dz.\"},"
+                    + "\"y\":{\"type\":\"integer\",\"description\":\"Absolute world Y anchor. Use with x and z; ignores dx/dy/dz.\"},"
+                    + "\"z\":{\"type\":\"integer\",\"description\":\"Absolute world Z anchor. Use with x and y; ignores dx/dy/dz.\"},"
                     + "\"dx\":{\"type\":\"integer\",\"description\":\"X offset from player (default 0); "
                     + "capped at +/-" + MAX_OFFSET + ".\"},"
                     + "\"dy\":{\"type\":\"integer\",\"description\":\"Y offset from player (default 0); "
@@ -139,9 +144,16 @@ public final class PlaceBlocksTool implements Tool {
             return "{\"error\":\"missing 'block' argument\"}";
         }
         String shape = stringArg(args, "shape", "single").toLowerCase();
-        int dx = clampOffset(intArg(args, "dx", 0));
-        int dy = clampOffset(intArg(args, "dy", 0));
-        int dz = clampOffset(intArg(args, "dz", 0));
+        Integer xArg = optionalInt(args, "x");
+        Integer yArg = optionalInt(args, "y");
+        Integer zArg = optionalInt(args, "z");
+        boolean explicitAnchor = xArg != null || yArg != null || zArg != null;
+        if (explicitAnchor && (xArg == null || yArg == null || zArg == null)) {
+            return "{\"error\":\"x, y, and z must be supplied together for absolute placement\"}";
+        }
+        int dx = explicitAnchor ? 0 : clampOffset(intArg(args, "dx", 0));
+        int dy = explicitAnchor ? 0 : clampOffset(intArg(args, "dy", 0));
+        int dz = explicitAnchor ? 0 : clampOffset(intArg(args, "dz", 0));
         int length = Math.max(1, intArg(args, "length", 1));
         int width = Math.max(1, intArg(args, "width", 1));
         int height = Math.max(1, intArg(args, "height", 1));
@@ -177,13 +189,16 @@ public final class PlaceBlocksTool implements Tool {
         final String finalAxis = axis;
         final String finalBlockName = blockName;
         final BlockType finalBlockType = blockType;
+        final BlockAnchor explicitBlockAnchor = explicitAnchor
+                ? new BlockAnchor("absolute", xArg, yArg, zArg)
+                : null;
 
         CompletableFuture<String> result = new CompletableFuture<>();
         world.execute(() -> {
             try {
                 result.complete(placeOnWorldThread(playerEntity, store, world,
                         finalBlockName, finalBlockType, finalShape, finalAxis,
-                        relativeCoords));
+                        explicitBlockAnchor, relativeCoords));
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }
@@ -206,6 +221,7 @@ public final class PlaceBlocksTool implements Tool {
                                       @Nonnull BlockType blockType,
                                       @Nonnull String shape,
                                       @Nonnull String axis,
+                                      BlockAnchor explicitBlockAnchor,
                                       @Nonnull List<int[]> relativeCoords) {
         TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
         if (transform == null) {
@@ -215,6 +231,9 @@ public final class PlaceBlocksTool implements Tool {
         int px = (int) Math.floor(pos.x);
         int py = (int) Math.floor(pos.y);
         int pz = (int) Math.floor(pos.z);
+        BlockAnchor anchor = explicitBlockAnchor != null
+                ? explicitBlockAnchor
+                : new BlockAnchor("player_relative", px, py, pz);
 
         // BlockType.fromString gave us the type; we still need the int id for setBlock's
         // 4th arg. The static helper resolves String key → int (or UNKNOWN_ID on miss).
@@ -235,14 +254,15 @@ public final class PlaceBlocksTool implements Tool {
         int sMinX = Integer.MAX_VALUE, sMinY = Integer.MAX_VALUE, sMinZ = Integer.MAX_VALUE;
         int sMaxX = Integer.MIN_VALUE, sMaxY = Integer.MIN_VALUE, sMaxZ = Integer.MIN_VALUE;
         for (int[] rel : relativeCoords) {
-            int wy = py + rel[1];
+            int wy = anchor.worldY(rel[1]);
             if (wy < 0 || wy > 255) continue;
-            int wx = px + rel[0], wz = pz + rel[2];
+            int wx = anchor.worldX(rel[0]), wz = anchor.worldZ(rel[2]);
             if (wx < sMinX) sMinX = wx; if (wx > sMaxX) sMaxX = wx;
             if (wy < sMinY) sMinY = wy; if (wy > sMaxY) sMaxY = wy;
             if (wz < sMinZ) sMinZ = wz; if (wz > sMaxZ) sMaxZ = wz;
         }
-        int snapMinX = px, snapMinY = py, snapMinZ = pz, snapDimX = 0, snapDimY = 0, snapDimZ = 0;
+        int snapMinX = anchor.baseX(), snapMinY = anchor.baseY(), snapMinZ = anchor.baseZ();
+        int snapDimX = 0, snapDimY = 0, snapDimZ = 0;
         int[] snapshot = null;
         if (sMinX <= sMaxX) {
             snapMinX = sMinX; snapMinY = sMinY; snapMinZ = sMinZ;
@@ -261,9 +281,9 @@ public final class PlaceBlocksTool implements Tool {
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 
         for (int[] rel : relativeCoords) {
-            int wx = px + rel[0];
-            int wy = py + rel[1];
-            int wz = pz + rel[2];
+            int wx = anchor.worldX(rel[0]);
+            int wy = anchor.worldY(rel[1]);
+            int wz = anchor.worldZ(rel[2]);
             if (wy < 0 || wy > 255) {
                 failed++;
                 continue;
@@ -295,7 +315,10 @@ public final class PlaceBlocksTool implements Tool {
         PlayerRef playerRef = store.getComponent(playerEntity, PlayerRef.getComponentType());
         String who = (playerRef != null) ? playerRef.getUsername() : "<unknown>";
         LOG.info("[place_blocks] by=" + who + " block=" + blockName + " shape=" + shape
-                + " axis=" + axis + " placed=" + placed + " failed=" + failed
+                + " axis=" + axis
+                + " anchor_mode=" + anchor.mode()
+                + " anchor=(" + anchor.baseX() + "," + anchor.baseY() + "," + anchor.baseZ() + ")"
+                + " placed=" + placed + " failed=" + failed
                 + " from=(" + (placed > 0 ? minX + "," + minY + "," + minZ : "none") + ")"
                 + " to=(" + (placed > 0 ? maxX + "," + maxY + "," + maxZ : "none") + ")"
                 + " elapsed=" + elapsedMs + "ms");
@@ -327,6 +350,8 @@ public final class PlaceBlocksTool implements Tool {
         b.append("{\"placed\":").append(placed);
         b.append(",\"block\":\"").append(escapeJson(blockName)).append('"');
         b.append(",\"shape\":\"").append(escapeJson(shape)).append('"');
+        b.append(",\"anchor_mode\":\"").append(anchor.mode()).append('"');
+        b.append(",\"anchor\":[").append(anchor.baseX()).append(',').append(anchor.baseY()).append(',').append(anchor.baseZ()).append(']');
         b.append(",\"origin\":[").append(minX).append(',').append(minY).append(',').append(minZ).append(']');
         b.append(",\"end\":[").append(maxX).append(',').append(maxY).append(',').append(maxZ).append(']');
         if (failed > 0) b.append(",\"failed\":").append(failed);
@@ -336,7 +361,14 @@ public final class PlaceBlocksTool implements Tool {
         return b.toString();
     }
 
-    /** Pure math: list of (rx, ry, rz) offsets RELATIVE TO PLAYER for the chosen shape. */
+    /** Resolves shape-relative coordinates into world coordinates. */
+    private record BlockAnchor(@Nonnull String mode, int baseX, int baseY, int baseZ) {
+        int worldX(int dx) { return baseX + dx; }
+        int worldY(int dy) { return baseY + dy; }
+        int worldZ(int dz) { return baseZ + dz; }
+    }
+
+    /** Pure math: list of (rx, ry, rz) offsets relative to the resolved anchor. */
     @Nonnull
     private static List<int[]> planShape(@Nonnull String shape,
                                          int dx, int dy, int dz,
@@ -399,6 +431,16 @@ public final class PlaceBlocksTool implements Tool {
             try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return fallback; }
         }
         return fallback;
+    }
+
+    private static Integer optionalInt(@Nonnull Map<String, Object> args, @Nonnull String key) {
+        Object v = args.get(key);
+        if (v == null) return null;
+        if (v instanceof Number n) return n.intValue();
+        if (v instanceof String s) {
+            try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return null; }
+        }
+        return null;
     }
 
     @Nonnull

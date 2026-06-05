@@ -87,6 +87,26 @@ final class PrefabPreviewToolSupport {
         result.get(WORLD_HOP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
     }
 
+    static void redrawDebugOverlays(@Nonnull ToolCallContext context,
+                                    @Nonnull UUID uuid,
+                                    @Nullable String activePreviewId,
+                                    @Nullable String invalidPreviewId) throws Exception {
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        context.world().execute(() -> {
+            try {
+                PlayerRef player = playerRef(context);
+                PrefabPreviewDebugOverlay.sendPreviews(player,
+                        context.plugin().prefabPreviewStore().all(uuid),
+                        activePreviewId,
+                        invalidPreviewId);
+                result.complete(null);
+            } catch (Throwable t) {
+                result.completeExceptionally(t);
+            }
+        });
+        result.get(WORLD_HOP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
     static void clearDebugOverlay(@Nonnull ToolCallContext context) throws Exception {
         CompletableFuture<Void> result = new CompletableFuture<>();
         context.world().execute(() -> {
@@ -149,6 +169,7 @@ final class PrefabPreviewToolSupport {
         StringBuilder b = new StringBuilder(320);
         b.append("{\"ok\":true");
         b.append(",\"action\":\"").append(escape(action)).append('"');
+        b.append(",\"preview_id\":\"").append(escape(preview.previewId())).append('"');
         b.append(",\"prefab_id\":\"").append(escape(preview.prefabId())).append('"');
         b.append(",\"origin\":[").append(preview.originX()).append(',').append(preview.originY()).append(',')
                 .append(preview.originZ()).append(']');
@@ -169,6 +190,21 @@ final class PrefabPreviewToolSupport {
             try { return Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) { return fallback; }
         }
         return fallback;
+    }
+
+    @Nullable
+    static PrefabPreviewStore.Preview previewArg(@Nonnull ToolCallContext context,
+                                                 @Nonnull UUID uuid,
+                                                 @Nonnull Map<String, Object> args) {
+        String previewId = optionalString(args, "preview_id");
+        return previewId == null
+                ? context.plugin().prefabPreviewStore().get(uuid)
+                : context.plugin().prefabPreviewStore().get(uuid, previewId);
+    }
+
+    @Nullable
+    static String previewIdArg(@Nonnull Map<String, Object> args) {
+        return optionalString(args, "preview_id");
     }
 
     @Nullable

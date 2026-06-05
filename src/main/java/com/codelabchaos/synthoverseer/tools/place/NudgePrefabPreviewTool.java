@@ -12,10 +12,11 @@ public final class NudgePrefabPreviewTool implements Tool {
     public static final String NAME = "nudge_prefab_preview";
 
     private static final String DESCRIPTION =
-            "Move the player's active prefab preview before final placement. Use exact dx/dy/dz "
+            "Move one of the player's active prefab previews before final placement. Use exact dx/dy/dz "
                     + "for deterministic shifts, or direction plus blocks for player-friendly "
-                    + "nudges such as left/right/forward/back/up/down. Redraws the white wireframe "
-                    + "bbox outline. Does not place the prefab.";
+                    + "nudges such as left/right/forward/back/up/down. Redraws all active debug wireframe "
+                    + "bbox outlines so multi-preview comparisons stay visible. Does not place the prefab. "
+                    + "Pass preview_id to move a specific option; omitted preview_id targets the latest preview.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{"
@@ -23,7 +24,8 @@ public final class NudgePrefabPreviewTool implements Tool {
                     + "\"dy\":{\"type\":\"integer\",\"description\":\"Exact Y delta. Use with dx and dz.\"},"
                     + "\"dz\":{\"type\":\"integer\",\"description\":\"Exact Z delta. Use with dx and dy.\"},"
                     + "\"direction\":{\"type\":\"string\",\"enum\":[\"left\",\"right\",\"forward\",\"back\",\"backward\",\"up\",\"down\",\"north\",\"south\",\"east\",\"west\"],\"description\":\"Optional named direction when not using dx/dy/dz.\"},"
-                    + "\"blocks\":{\"type\":\"integer\",\"description\":\"Blocks to move for direction mode. Default 1.\"}"
+                    + "\"blocks\":{\"type\":\"integer\",\"description\":\"Blocks to move for direction mode. Default 1.\"},"
+                    + "\"preview_id\":{\"type\":\"string\",\"description\":\"Optional preview id to move. Defaults to the latest preview.\"}"
                     + "},\"required\":[]}";
 
     @Override @Nonnull public String name() { return NAME; }
@@ -37,7 +39,7 @@ public final class NudgePrefabPreviewTool implements Tool {
         if (uuid == null) {
             return PrefabPreviewToolSupport.error("no player context — nudge_prefab_preview requires an in-game caller");
         }
-        PrefabPreviewStore.Preview preview = context.plugin().prefabPreviewStore().get(uuid);
+        PrefabPreviewStore.Preview preview = PrefabPreviewToolSupport.previewArg(context, uuid, args);
         if (preview == null) {
             return PrefabPreviewToolSupport.error("no pending prefab preview; call preview_prefab first");
         }
@@ -48,16 +50,15 @@ public final class NudgePrefabPreviewTool implements Tool {
         }
 
         PrefabPreviewToolSupport.clearHighlight(context, preview.highlightId());
-        PrefabPreviewToolSupport.clearDebugOverlay(context);
         PrefabPreviewStore.Preview shifted = preview.movedBy(delta[0], delta[1], delta[2], 0);
         context.plugin().prefabPreviewStore().put(uuid, shifted);
-        PrefabPreviewToolSupport.sendDebugOverlay(context, shifted, true);
+        PrefabPreviewToolSupport.redrawDebugOverlays(context, uuid, shifted.previewId(), null);
 
         PrefabPreviewGhostRenderer.Result ghost = PrefabPreviewToolSupport.NO_GHOST;
         String base = PrefabPreviewToolSupport.renderPreviewJson(shifted, ghost, "nudged");
         return base.substring(0, base.length() - 1)
                 + ",\"delta\":[" + delta[0] + "," + delta[1] + "," + delta[2] + "]"
-                + ",\"next\":\"Ask the player whether to confirm, cancel, or nudge again.\"}";
+                + ",\"next\":\"Ask the player whether to confirm, cancel, or nudge this preview_id again.\"}";
     }
 
     @Nonnull

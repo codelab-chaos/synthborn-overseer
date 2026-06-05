@@ -8,13 +8,17 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.math.vector.Rotation3f;
+import com.hypixel.hytale.protocol.Color;
+import com.hypixel.hytale.server.core.asset.type.particle.config.WorldParticle;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
+import com.hypixel.hytale.server.core.universe.world.ParticleUtil;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.chunk.EntityChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import org.joml.Vector3d;
+import org.joml.Vector3f;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayDeque;
@@ -36,7 +40,7 @@ import java.util.logging.Logger;
  * <h2>What the LLM gets</h2>
  *
  * A JSON {@link SonarResults}: bounding box of the open space the player can move through,
- * the list of solid boundary voxels (relative coords), and per-id annotations for any
+ * the list of solid boundary voxels (absolute coords plus offsets), and per-id annotations for any
  * notable blocks on that boundary (ore, wood-trunk, chests, benches, doors, plants, fluids).
  *
  * <h2>Algorithm</h2>
@@ -106,6 +110,11 @@ public final class SurroundingsTool implements Tool {
     private static final int DEFAULT_CAMERA_DISTANCE = 16;
     private static final int HARD_MAX_CAMERA_DISTANCE = 32;
     private static final double RAY_STEP = 0.5;
+    private static final int RIPPLE_MAX_RADIUS = 24;
+    private static final int RIPPLE_POINTS_PER_RING = 16;
+    private static final long RIPPLE_STEP_MS = 180L;
+    private static final String RIPPLE_PARTICLE_ID = "Blue_Beam";
+    private static final Color RIPPLE_COLOR = new Color((byte) 0, (byte) 96, (byte) 127);
     private final PlayerLookTracker lookTracker;
 
     public SurroundingsTool(@Nonnull PlayerLookTracker lookTracker) {
@@ -119,14 +128,15 @@ public final class SurroundingsTool implements Tool {
                     + "object in every direction and returns a 3D \"image\" of the visible "
                     + "blocks — crawlers expand through AIR only and report SOLID boundary "
                     + "blocks where they stop. Returns: open-space bounding box, boundary "
-                    + "block positions relative to the scan centre, annotated ids for notable "
+                    + "block positions as absolute world coords plus scan-relative offsets, annotated ids for notable "
                     + "boundary blocks (Ore_*, Wood_Trunk_*, Furniture_Chest_*, Bench_*, "
                     + "Door_*, Plant_*, Fluid_*), and a forward-facing lidar-style camera-view "
                     + "depth grid (camera grid only included when scanning at the player's "
                     + "position — there's no \"facing\" at a remote centre). Defaults the "
                     + "centre to the calling player; pass center_x/y/z (all three) to scan "
-                    + "elsewhere. Coords are [dx,dy,dz] offsets from the scan centre; +x east, "
-                    + "+y up, +z south. For finding blocks BURIED behind walls (ore deposits, "
+                    + "elsewhere. Boundary and entity entries use at=[x,y,z] absolute world coords; "
+                    + "offset=[dx,dy,dz] is relative to the scan centre (+x east, +y up, +z south). "
+                    + "For finding blocks BURIED behind walls (ore deposits, "
                     + "hidden chests), use prospect_blocks instead. For wide-area surface "
                     + "terrain (where can I build?, what's to the north?), use scan_terrain. "
                     + "For directional distance-to-the-horizon at long range (how far to the "
@@ -208,7 +218,7 @@ public final class SurroundingsTool implements Tool {
         CompletableFuture<String> result = new CompletableFuture<>();
         world.execute(() -> {
             try {
-                result.complete(scanOnWorldThread(playerRef, store, world, radius, cameraDistance,
+                result.complete(scanOnWorldThread(context, playerRef, store, world, radius, cameraDistance,
                         useOverride, overrideX, overrideY, overrideZ));
             } catch (Throwable t) {
                 result.completeExceptionally(t);
@@ -235,7 +245,8 @@ public final class SurroundingsTool implements Tool {
 
     /** Runs on the world thread. Resolves centre (player or override), BFS-crawls open space, builds summary. */
     @Nonnull
-    private String scanOnWorldThread(@javax.annotation.Nullable Ref<EntityStore> playerEntity,
+    private String scanOnWorldThread(@Nonnull ToolCallContext context,
+                                     @javax.annotation.Nullable Ref<EntityStore> playerEntity,
                                      @Nonnull Store<EntityStore> store,
                                      @Nonnull World world,
                                      int radius,
@@ -288,6 +299,8 @@ public final class SurroundingsTool implements Tool {
             cameraEyeY = pos.y + 1.6;
             cameraEyeZ = pos.z;
         }
+
+        scheduleQueryRipple(context, world, playerEntity, cx, cy, cz, radius);
 
         SonarResults summary = new SonarResults(cx, cy, cz, radius);
 
@@ -414,6 +427,75 @@ public final class SurroundingsTool implements Tool {
                 + " names-cached=" + names.cachedSize());
 
         return summary.toJson();
+    }
+
+    /**
+     * Player-only visual feedback for sonar reads. We do not emit one particle per probed
+     * voxel: large scans can touch tens of thousands of cells. Instead, emit a short
+     * expanding ring sequence around the scan center so the player can see that the
+     * Overseer just "pinged" the area.
+     */
+    private static void scheduleQueryRipple(@Nonnull ToolCallContext context,
+                                            @Nonnull World world,
+                                            @javax.annotation.Nullable Ref<EntityStore> audienceRef,
+                                            int cx, int cy, int cz,
+                                            int scanRadius) {
+        if (audienceRef == null) return;
+        int visualRadius = Math.max(2, Math.min(scanRadius, RIPPLE_MAX_RADIUS));
+        int[] rings = new int[] {
+                0,
+                Math.max(2, visualRadius / 4),
+                Math.max(3, visualRadius / 2),
+                Math.max(4, (visualRadius * 3) / 4),
+                visualRadius
+        };
+        for (int i = 0; i < rings.length; i++) {
+            final int ring = rings[i];
+            try {
+                context.plugin().executor().schedule(
+                        () -> world.execute(() -> emitRippleRing(context, audienceRef, cx, cy, cz, ring)),
+                        i * RIPPLE_STEP_MS,
+                        TimeUnit.MILLISECONDS);
+            } catch (Throwable t) {
+                LOG.log(Level.FINE, "[query_surroundings] ripple schedule failed", t);
+                return;
+            }
+        }
+    }
+
+    private static void emitRippleRing(@Nonnull ToolCallContext context,
+                                       @Nonnull Ref<EntityStore> audienceRef,
+                                       int cx, int cy, int cz,
+                                       int radius) {
+        try {
+            if (radius <= 0) {
+                spawnRippleParticle(context, audienceRef, cx + 0.5, cy + 1.2, cz + 0.5);
+                return;
+            }
+            for (int i = 0; i < RIPPLE_POINTS_PER_RING; i++) {
+                double a = (Math.PI * 2.0 * i) / RIPPLE_POINTS_PER_RING;
+                double x = cx + 0.5 + Math.cos(a) * radius;
+                double z = cz + 0.5 + Math.sin(a) * radius;
+                spawnRippleParticle(context, audienceRef, x, cy + 1.2, z);
+            }
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[query_surroundings] ripple emit failed", t);
+        }
+    }
+
+    private static void spawnRippleParticle(@Nonnull ToolCallContext context,
+                                            @Nonnull Ref<EntityStore> audienceRef,
+                                            double x, double y, double z) {
+        WorldParticle particle = new WorldParticle(
+                RIPPLE_PARTICLE_ID,
+                RIPPLE_COLOR,
+                0.35f,
+                new Vector3f(0, 0, 0),
+                new com.hypixel.hytale.protocol.Direction(0f, 0f, 0f));
+        ParticleUtil.spawnParticleEffect(particle,
+                new Vector3d(x, y, z),
+                java.util.List.of(audienceRef),
+                context.store());
     }
 
     @Nonnull

@@ -127,7 +127,9 @@ public class OsCommand extends AbstractWorldCommand {
                     // Tool-call progress ("looked up: …") gets the readable slate-blue;
                     // generic status pings (thinking…, tool budget reached…) stay gray so
                     // the eye doesn't get pulled to them on every keepalive.
-                    Color color = msg.startsWith("looked up:") ? TOOL_CALL_COLOR : Color.GRAY;
+                    Color color = msg.startsWith("looked up:") || msg.startsWith("using tools:")
+                            ? TOOL_CALL_COLOR
+                            : Color.GRAY;
                     context.sendMessage(Message.raw("[overseer] " + msg).color(color));
                 },
                 (response, error) -> {

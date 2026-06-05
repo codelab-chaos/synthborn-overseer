@@ -190,6 +190,7 @@ public final class PromptPipeline {
         // written at each meaningful transition in the pipeline. Volatile-via-AtomicReference
         // for visibility — the watchdog runs on a separate daemon thread, not the executor.
         AtomicReference<String> phase = new AtomicReference<>("init");
+        BusyParticleIndicator busyIndicator = BusyParticleIndicator.start(plugin, playerEntity, store, world, callId);
 
         plugin.executor().submit(() -> {
             long t0 = System.currentTimeMillis();
@@ -227,6 +228,9 @@ public final class PromptPipeline {
                 world.execute(() -> dispatchSafely(callId, completion, null, e));
             } finally {
                 watchdog.interrupt();
+                if (busyIndicator != null) {
+                    busyIndicator.close();
+                }
             }
         });
     }
@@ -322,6 +326,7 @@ public final class PromptPipeline {
                     + response.toolCalls().size() + " tool call(s) requested");
             conversation.add(ChatMessage.assistantToolCalls(response.content(), response.toolCalls()));
 
+            progress.onProgress("using tools: " + toolNames(response.toolCalls()));
             StringBuilder progressDesc = new StringBuilder("looked up: ");
             int progressIdx = 0;
             for (ToolCall call : response.toolCalls()) {

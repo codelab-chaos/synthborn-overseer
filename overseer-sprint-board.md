@@ -854,6 +854,19 @@ Recommended v0 lean:
 - Use `prefab_placement_sonar` + bbox/footprint marker for safe placement decisions.
 - Promote transparent placeholder or particle-skeleton ghost only after the spike proves cleanup and visual fidelity.
 
+#### Story M5.6b: Better Overseer Particle / Effect Tool (backlog, 2026-06-04)
+
+Status: Backlog. The Overseer needs a reliable, player-visible effect primitive for lightweight feedback: "I am scanning", "I am using tools", "this is the point/line/area I mean", and quick confirmation pulses that do not place blocks or require full ghost mode.
+
+Proposed surface: add a deterministic dev/player command first, then an LLM-facing tool once visibility is proven. The command should let us spawn one-shot and short-loop effects at explicit coordinates, relative to the player, or relative to the player's gaze (`front`, `left`, `right`, `look_target`). It should support named presets such as `dot`, `ellipsis`, `pulse`, `ring`, `line`, `bbox_corners`, and `path_points`, plus color, scale, duration, cadence, and audience scope.
+
+Acceptance:
+
+- `/os-particle-test` or equivalent can show a fixed orange/green/blue ellipsis near the player, a single point at look target, and a small ring/line at explicit coordinates.
+- The implementation records which particle ids, color ranges, scales, rotations, and audience-list shapes are actually visible in `overseer-discoveries.md`.
+- After runtime proof, expose a constrained `show_effect` tool for the LLM. It must be non-destructive, per-player by default, TTL-bound, capped by count/radius, and default-deny until the presets are known-good.
+- Use this tool to replace ad hoc particle calls in `query_surroundings`, `highlight_volume` where appropriate, and any future LLM-busy indicator.
+
 #### Story M5.7: Console Commands For Placement Preview + Runtime Testing (backlog, 2026-06-02)
 
 Status: In Progress / bbox-preview shipped. `/os-mark` shipped as the first slice (cube / rect / volume / placement / clear), backed by the existing `highlight_volume` and `clear_highlight` tools. `/os-prefab-sonar` shipped as the second slice, backed by `prefab_placement_sonar`. `/os-prefab-preview` and `/os-prefab-place confirm|cancel|direct|auto` ship the first preview/finalize loop plus one-shot algorithmic placement using bbox/sonar data. Nudge/adjust and full ghost visualization remain open.
@@ -1186,6 +1199,7 @@ If `Glass_Clear` fails one of these, fall back candidates: `Glass_Frosted`, `Mag
 #### Risks / open questions remaining
 
 - **Particle visual fidelity.** No stock "wireframe edge" particle exists. Composite of point particles every 2-3 blocks along edges; tune density during implementation. May look chunky for very small (3×3) ghosts; acceptable for the volume sizes this is meant for (>10 cells).
+- **Particle visibility is not yet trustworthy.** Live testing has now failed to show both the older `query_surroundings`/sonar particle feedback and the newer LLM-busy ellipsis spike, even though the server-side `ParticleUtil.spawnParticleEffect` calls compile and run. Before relying on particles for ghost preview, add a deterministic `/os-particle-test` or equivalent runtime harness that tries known particle ids, scale/color variants, audience shapes, and fixed world positions, then records which combinations are actually visible to the calling player.
 - **Lighting recalc storms.** Placing Glass_Clear at 1000+ cells (large build ghosts) might trigger client-side lighting passes that stutter. Mitigation: cap build-ghost cell count to match the same 4096-cell ceiling as M6.1 volume tools; very large builds preview as selection ghosts only (outline + a chat-text summary of what would land).
 - **Chunk-unload during long previews.** If the player walks far away while a 10-minute ghost is pending, chunk data may unload+reload. Placeholders survive (persistent), but verify the restore-on-dismiss path handles "chunk not currently loaded" by either loading or deferring. Implementation detail; not a blocker.
 - **Particle effect tuning.** Pick which of the existing effects looks best for the volume outline + ground line. Likely a quick "try Crystal, GlassMagic, Totem_Heal_Lines_Constant" iteration during implementation, not a story-level decision.

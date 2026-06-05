@@ -114,23 +114,20 @@ public final class OsPrefabPreviewCommand extends AbstractWorldCommand {
             return;
         }
 
+        String previewId = plugin.prefabPreviewStore().nextId(uuid);
         PrefabPreviewStore.Preview preview = new PrefabPreviewStore.Preview(
+                previewId,
                 selection.prefabId(),
                 selection.originX(), selection.originY(), selection.originZ(),
                 selection.minX(), selection.minY(), selection.minZ(),
                 selection.maxX(), selection.maxY(), selection.maxZ(),
                 0,
                 System.currentTimeMillis());
-        PrefabPreviewStore.Preview existing = plugin.prefabPreviewStore().remove(uuid);
-        if (existing != null) {
-            plugin.highlightRegistry().remove(uuid, existing.highlightId());
-            plugin.prefabPreviewGhostRenderer().clear(uuid, world);
-            PrefabPreviewDebugOverlay.clearFor(player);
-        }
         plugin.prefabPreviewStore().put(uuid, preview);
-        PrefabPreviewDebugOverlay.sendPreview(player, preview, true);
+        PrefabPreviewDebugOverlay.sendPreviews(player, plugin.prefabPreviewStore().all(uuid), preview.previewId(), null);
 
-        context.sendMessage(Message.raw("[/os-prefab-preview] candidate " + parsed.candidateIndex()
+        context.sendMessage(Message.raw("[/os-prefab-preview] " + previewId
+                + " candidate " + parsed.candidateIndex()
                 + " origin=(" + selection.originX() + "," + selection.originY() + "," + selection.originZ() + ")"
                 + " score=" + selection.score() + " " + selection.decision())
                 .color(Color.GREEN));

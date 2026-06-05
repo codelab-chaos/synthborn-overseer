@@ -46,6 +46,9 @@ class BlockRoleHarvesterTest {
             "Furniture_Human_Ruins_Door_Medium", "Furniture_Temple_Dark_Door_Medium",
             // Windows
             "Furniture_Village_Window", "Furniture_Ancient_Window", "Furniture_Temple_Dark_Window",
+            // Fences
+            "Wood_Softwood_Fence", "Wood_Hardwood_Fence", "Wood_Deadwood_Fence",
+            "Wood_Softwood_Fence_Gate", "Wood_Goldenwood_Fence_Cross_Junction",
             // Decorative
             "Furniture_Crude_Candle", "Furniture_Crude_Brazier",
             "Furniture_Crude_Bed", "Furniture_Crude_Table",
@@ -122,6 +125,19 @@ class BlockRoleHarvesterTest {
         List<String> windows = out.get("window_blocks");
         assertTrue(windows.contains("Furniture_Village_Window"));
         assertTrue(windows.contains("Furniture_Temple_Dark_Window"));
+    }
+
+    @Test
+    void fencesBucketContainsPlainFenceBlocksOnly() {
+        Map<String, List<String>> out = BlockRoleHarvester.harvest(REAL_IDS);
+        List<String> fences = out.get("fence_blocks");
+        assertTrue(fences.contains("Wood_Softwood_Fence"));
+        assertTrue(fences.contains("Wood_Hardwood_Fence"));
+        assertTrue(fences.contains("Wood_Deadwood_Fence"));
+        assertFalse(fences.contains("Wood_Softwood_Fence_Gate"),
+                "gates are interactive openings, not plain fence boundary blocks");
+        assertFalse(fences.contains("Wood_Goldenwood_Fence_Cross_Junction"),
+                "junction variants should not be surfaced as authorable blocks");
     }
 
     @Test

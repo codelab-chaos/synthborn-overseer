@@ -12,5 +12,8 @@ import javax.annotation.Nonnull;
  * into the appropriate SDK calls and for resolving each {@link #blockId()} via
  * {@code BlockType.fromString}.
  */
-public record BlockPlacement(int x, int y, int z, @Nonnull String blockId) {
+public record BlockPlacement(int x, int y, int z, @Nonnull String blockId, int rotation) {
+    public BlockPlacement(int x, int y, int z, @Nonnull String blockId) {
+        this(x, y, z, blockId, 0);
+    }
 }

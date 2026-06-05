@@ -650,6 +650,74 @@ Risks / things to watch:
 
 Related: [[sprint-board:Story 4.X]] `/os-test-village` is the existing precedent for "call the tool directly from a slash command with hardcoded args to validate mechanics without paying for an LLM round-trip." This story generalises that pattern across the whole tool registry.
 
+2026-06-05 addendum - RCON-safe block placement validation lane:
+
+Goal: start with a very small runtime suite we can run often and grow. The suite should prove real world state, not screenshots and not log-only success. The minimum viable loop is: health -> place known blocks at absolute coordinates -> inspect exact voxels -> cleanup -> inspect again.
+
+Prerequisites:
+
+- **`inspect_blocks` read-only tool**: accepts absolute voxel positions and returns exact block ids/names at those positions. Must work from SynthRCON / console without player context. This is the assertion primitive for runtime tests.
+- **RCON-safe absolute `place_blocks` mode**: when complete `x/y/z` is supplied, `place_blocks` should not require an online player or live player transform. Relative `dx/dy/dz` remains player-only. No-player absolute calls either skip per-player journaling or journal under an explicit system/admin owner; do not fork the placement logic.
+- **Shared placement transform**: keep one write path. Resolve anchor first (`absolute` vs `player_relative`), then apply the existing shape-relative offsets through a small transform. This prevents duplicated row/column/wall behavior.
+
+Initial grouped smoke script:
+
+- `node tools/smoke/overseer-runtime-smoke.js --save overseer-test`
+- Runs through SynthRCON and emits machine-readable pass/fail JSON plus terse console output.
+- Uses a reserved test pad / coordinate range in `overseer-test` so cleanup is deterministic.
+
+Initial checks:
+
+- `health`: SynthRCON responds.
+- `boot_tools`: `SynthOverseer setup complete` includes expected tools (`query_surroundings`, `place_blocks`, future `inspect_blocks`).
+- `query_surroundings_absolute_output`: scan a small known area and assert returned boundary/entity `at` fields are absolute coords, with `offset` present only as secondary context.
+- `place_blocks_absolute_single`: place one block at `x/y/z`, inspect that exact voxel.
+- `place_blocks_absolute_row`: place a short row from `x/y/z`, inspect every expected voxel.
+- `place_blocks_absolute_ignores_offsets`: pass `x/y/z` plus bogus `dx/dy/dz`; assert the absolute anchor wins.
+- `cleanup_restore`: restore the original blocks and inspect that they returned to their pre-test ids.
+
+Validation rule: every mutating test must assert by querying world state after the request. Logs can explain failures, but logs are not the pass condition. The smoke result should include the exact requested positions, expected block ids, observed block ids, and cleanup result so failures are actionable.
+
+Non-goals for the first slice:
+
+- LLM prompt correctness. These tests call tools / RCON surfaces directly.
+- Native BuilderTools `/set` coverage. `/set` and `block set` still dispatch through `run_builder_command` as a player and use Hytale's undo stack. They are separate from the `place_blocks` runtime-test primitive.
+- Visual validation. Particles/highlights can be tested later, but the first lane should be voxel-state assertions.
+
+#### Story M5.3b: `build_fence_line` state-aware fence builder (backlog, 2026-06-05)
+
+The latest remote fence test exposed a tool-boundary problem: Hytale fence blocks do not reliably auto-connect like Minecraft fences. A row of `Wood_Softwood_Fence` block ids is not enough; each cell may need explicit side connection / orientation state. The LLM should not guess per-block fence states.
+
+Backlog a dedicated higher-level tool, tentatively `build_fence_line`, instead of overloading generic `place_blocks`.
+
+Design sketch:
+
+- Inputs: `start:[x,y,z]`, `end:[x,y,z]`, `block`, `follow_ground?` default true, optional `max_length`.
+- The LLM chooses only the start/end points and material. The tool determines axis, ground height, per-cell side connections, validation, and undo.
+- Only cardinal lines in v1. Diagonal and cornered fences are rejected or handled later by a separate polyline/corner variant.
+- Ground-following mode walks x/z from start to end, finds the top buildable ground, and places the fence at `ground_y + 1` for each cell.
+- Connection state rules are deterministic once the Hytale state shape is known:
+  - X-axis middle cells connect east+west; endpoints connect only inward.
+  - Z-axis middle cells connect north+south; endpoints connect only inward.
+  - Future corner/T/cross support combines side connections explicitly.
+- Journals every changed voxel with pre-state so `undo_last_placement` and `remove_placement` work the same way as other write tools.
+- Returns intended orientation/connection data immediately, e.g. `{axis:"z", direction:"north_south", connections:{start:["south"], middle:["north","south"], end:["north"]}}`.
+- Once `inspect_blocks` can read block state, also return `verified_connections` / `verified:false` and fail clearly when the readback does not match the intended state.
+
+Prerequisites:
+
+- Discover the exact Hytale block-state keys/values for plain fence blocks (`Wood_*_Fence`).
+- Add or extend a readback primitive (`inspect_blocks` / `block_at`) so tool tests can assert id and state, not only id.
+- Add a state-aware write path that can set block state directly or call the native command/API and capture success in tool output.
+
+#### Spike M5.3c: `/os-house` procedural cottage command (parked, 2026-06-05)
+
+Status: Parked. See `docs/procbuild/procedural-house-spike.md`.
+
+Outcome: useful engineering spike, not a Creator feature. It proved gaze picking with `PlayerLookTracker`, placement journaling, and per-block rotation plumbing through `BlockPlacement` -> `PrefabHelper` -> `BlockSelection`. Visual quality was poor: raw block-by-block cottages needed too much hand-authored roof/opening/orientation grammar and still looked like stamped boxes.
+
+Decision: keep the rotation support and isolated `tools/procbuild` scratchpad for now; do not promote `/os-house` as a supported player-facing building command. Future house/town work should use curated native prefabs or prefab-derived modules instead of hand-tuning this generator.
+
 #### Story M5.4: `prefab_placement_sonar` Tool — Footprint-Aware Surface Fit Scan (backlog, 2026-06-02)
 
 Status: In Progress. v0 tool implemented and registered: footprint-aware candidate scan, foundation-depth suggestion, conservative collision count, ranked origins, compact JSON output, and exact-origin handoff into `place_prefab`. Still needs dedicated tests around ranking/refusal behavior.
@@ -984,7 +1052,8 @@ M6 turns the Overseer from a *builder* into a *renovator and director*: edit wha
 2. **M6.2** — Ghost Preview Mode + volume outline rendering. **Foundation for region operations** — copy/move/paste must NOT ship without it, because the LLM picking the wrong source region without a visible volume indicator turns into "Overseer ate my house" the first time it misinterprets a player's verbal description.
 3. **M6.3** — `move_volume` (requires M6.2 — the source bbox must be visualised as a ghost outline before the move commits).
 4. **M6.4** — `copy_region` / `paste_region` (requires M6.2 — both the source-capture region AND the destination paste origin must be ghost-previewed).
-5. **M6.5** — `flatten_area` (composite of M6.1; uses ghost preview from M6.2 for large bboxes).
+5. **M6.4b** — `save_selected_area` / `save_area_as_prefab` (persistent version of capturing a selected/approved area for reuse as a prefab).
+6. **M6.5** — `flatten_area` (composite of M6.1; uses ghost preview from M6.2 for large bboxes).
 6. **M6.6** — persistent placement journal (infrastructure, parallel-developable with the above).
 7. **M6.7** — renovation primer that teaches the LLM when to reach for which tool, including when to default to ghost mode.
 
@@ -1154,6 +1223,31 @@ Risks:
 - Same block-entity caveats as `move_volume`.
 
 Lower priority than M6.3 because the "I want a copy of this" need is also served by `save_prefab` (which captures a region as a prefab in the catalog and can be re-placed forever). The point of `copy_region` is the *ephemeral* case — "duplicate this once, right now" — without polluting the saved-prefab list.
+
+### Story M6.4b: `save_selected_area` / `save_area_as_prefab` (backlog, 2026-06-04)
+
+Status: Backlog. Persistent capture path for creator workflows. Hytale already provides the player-facing selection UX through the creative Selection Tool; this story is about letting Overseer save that selected or approved area as a reusable prefab.
+
+`save_selected_area({name, include_entities?, include_empty?, overwrite?})` captures the calling player's active BuilderTools Selection Tool region and writes it as a Hytale-native server prefab under `synthoverseer/<name>`. It also updates the Overseer's saved-prefab catalog sidecar so `list_saved_prefabs`, `prefab_details`, and `place_prefab` can discover and reuse it.
+
+`save_area_as_prefab({name, min_x, min_y, min_z, max_x, max_y, max_z, include_entities?, include_empty?, overwrite?})` captures an explicit bbox. This covers areas chosen by `highlight_volume`, recent placement journal bounds, or generated building footprints. A visual highlight is only a coordinate source; it is not the same as BuilderTools selection state.
+
+Implementation notes:
+
+- Selection capture path: use `BuilderToolsPlugin.computeSelectionCopy(...)` to obtain the player's current `BlockSelection`. Fail clearly if no player context, no active selection, or BuilderTools refuses the selection.
+- Explicit bbox path: build a `BlockSelection` by reading blocks from `World` over `min..max`, using the lower corner or requested anchor as the prefab anchor.
+- Save path: start with `PrefabStore.get().saveServerPrefab("synthoverseer/<name>", selection, overwrite)` for blocks-only v1. Investigate `PrefabSaver.savePrefab(...)` + `PrefabSaverSettings` for `include_entities`, `include_empty`, anchors, and support-value cleanup.
+- Catalog path: add a `SavedPrefabCatalog.Entry` with source=`selected_area` or `explicit_area`, bbox/footprint, block count, tags/rating/comment if supplied, and saved_by.
+- Guardrails: default-deny tool config, audit-log name/bounds/options, cap volume size, validate id names, refuse overwrite unless `overwrite=true`.
+- UX: before saving an explicit bbox chosen by the LLM, show/refresh a debug outline and ask for player approval unless the player explicitly asked to save the current visible/selected area.
+
+Follow-up spike: richer selected preview before saving. Ideally the player sees the selected building/area in a native-looking preview state, not only a bounding box. Research whether BuilderTools selection packets or prefab editor preview state can show the actual selected blocks without committing a paste.
+
+Acceptance:
+
+- Player manually selects a small house with the creative Selection Tool, calls `/os save this selected area as "tiny_house"`, and `place_prefab({prefab_id:"synthoverseer/tiny_house"})` can re-place it.
+- Overseer highlights a bbox around a generated building, player approves, `save_area_as_prefab` saves it, and `list_saved_prefabs` shows it.
+- `include_entities=true` is either supported via `PrefabSaverSettings` or returns a clear "not supported yet" warning instead of silently dropping entities.
 
 ### Story M6.5: `flatten_area` — composite leveling tool (backlog, 2026-05-29)
 

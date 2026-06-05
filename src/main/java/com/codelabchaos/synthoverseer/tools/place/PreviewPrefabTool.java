@@ -16,12 +16,13 @@ public final class PreviewPrefabTool implements Tool {
 
     private static final String DESCRIPTION =
             "Preview a prefab placement for the player instead of immediately placing it. "
-                    + "Runs prefab_placement_sonar, stores the selected candidate as the "
-                    + "player's pending prefab preview, draws a white wireframe bbox outline, "
-                    + "and returns the origin/bbox. Use this when the "
-                    + "player asks to preview, approve, adjust, or inspect a prefab placement "
-                    + "before committing. Follow with nudge_prefab_preview, confirm_prefab_preview, "
-                    + "or cancel_prefab_preview.";
+                    + "Runs prefab_placement_sonar, stores the selected candidate as a named "
+                    + "per-player prefab preview, redraws all active debug wireframe bbox outlines, "
+                    + "and returns preview_id plus origin/bbox. Multi-preview comparison is supported: "
+                    + "call preview_prefab repeatedly without preview_id to create preview_1, preview_2, "
+                    + "etc. for side-by-side visible options. Pass preview_id to replace one option. "
+                    + "Follow with nudge_prefab_preview, confirm_prefab_preview, or cancel_prefab_preview "
+                    + "using preview_id when the player chooses a specific option.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{"
@@ -31,7 +32,8 @@ public final class PreviewPrefabTool implements Tool {
                     + "\"candidate_index\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Which ranked candidate to preview. Default 0.\"},"
                     + "\"candidate_step\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":8,\"description\":\"Candidate spacing. Default 2.\"},"
                     + "\"center_x\":{\"type\":\"integer\",\"description\":\"Optional world X search center.\"},"
-                    + "\"center_z\":{\"type\":\"integer\",\"description\":\"Optional world Z search center.\"}"
+                    + "\"center_z\":{\"type\":\"integer\",\"description\":\"Optional world Z search center.\"},"
+                    + "\"preview_id\":{\"type\":\"string\",\"description\":\"Optional stable id to replace, such as preview_1. If omitted, creates the next preview id.\"}"
                     + "},\"required\":[\"prefab_id\"]}";
 
     @Override @Nonnull public String name() { return NAME; }
@@ -70,14 +72,18 @@ public final class PreviewPrefabTool implements Tool {
         String sonarJson = sonar.execute(context, sonarArgs);
         PreviewSelection selection = selectCandidate(sonarJson, candidateIndex);
 
-        PrefabPreviewStore.Preview existing = context.plugin().prefabPreviewStore().remove(uuid);
+        String previewId = PrefabPreviewToolSupport.previewIdArg(args);
+        if (previewId == null) {
+            previewId = context.plugin().prefabPreviewStore().nextId(uuid);
+        }
+        PrefabPreviewStore.Preview existing = context.plugin().prefabPreviewStore().remove(uuid, previewId);
         if (existing != null) {
             PrefabPreviewToolSupport.clearHighlight(context, existing.highlightId());
             PrefabPreviewToolSupport.clearGhost(context, uuid);
-            PrefabPreviewToolSupport.clearDebugOverlay(context);
         }
 
         PrefabPreviewStore.Preview preview = new PrefabPreviewStore.Preview(
+                previewId,
                 selection.prefabId(),
                 selection.originX(), selection.originY(), selection.originZ(),
                 selection.minX(), selection.minY(), selection.minZ(),
@@ -85,7 +91,7 @@ public final class PreviewPrefabTool implements Tool {
                 0,
                 System.currentTimeMillis());
         context.plugin().prefabPreviewStore().put(uuid, preview);
-        PrefabPreviewToolSupport.sendDebugOverlay(context, preview, true);
+        PrefabPreviewToolSupport.redrawDebugOverlays(context, uuid, preview.previewId(), null);
 
         PrefabPreviewGhostRenderer.Result ghost = PrefabPreviewToolSupport.NO_GHOST;
         String base = PrefabPreviewToolSupport.renderPreviewJson(preview, ghost, "previewed");
@@ -93,7 +99,8 @@ public final class PreviewPrefabTool implements Tool {
                 + ",\"candidate_index\":" + candidateIndex
                 + ",\"candidate_score\":" + selection.score()
                 + ",\"candidate_decision\":\"" + PrefabPreviewToolSupport.escape(selection.decision()) + "\""
-                + ",\"next\":\"Ask the player whether to confirm, cancel, or nudge the preview.\"}";
+                + ",\"preview_count\":" + context.plugin().prefabPreviewStore().all(uuid).size()
+                + ",\"next\":\"For comparison, you may call preview_prefab again to add another visible box. Otherwise ask the player whether to confirm, cancel, or nudge this preview_id.\"}";
     }
 
     @Nonnull

@@ -34,6 +34,10 @@ import java.util.logging.Logger;
  *
  * <h2>Why we don't dispatch arbitrary commands</h2>
  *
+ * The catalog now includes broad creator-mode buckets such as native block commands and
+ * BuilderTools selection/clipboard/transform/history commands; prune entries as live tests
+ * tell us which ones are useful.
+ *
  * The dispatcher validates the command name against this catalog before forwarding to
  * {@code CommandManager}. Unrecognised commands return a structured error rather than
  * silently invoking whatever Hytale would interpret the string as. Matches the spirit of

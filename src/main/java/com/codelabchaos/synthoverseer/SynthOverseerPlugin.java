@@ -1,6 +1,7 @@
 package com.codelabchaos.synthoverseer;
 
 import com.codelabchaos.synthoverseer.commands.OsCommand;
+import com.codelabchaos.synthoverseer.commands.OsHouseCommand;
 import com.codelabchaos.synthoverseer.commands.OsListCommand;
 import com.codelabchaos.synthoverseer.commands.OsMarkCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabPlaceCommand;
@@ -15,6 +16,7 @@ import com.codelabchaos.synthoverseer.config.SystemPropertyReader;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextRegistry;
 import com.codelabchaos.synthoverseer.context.PromptBuilder;
+import com.codelabchaos.synthoverseer.context.providers.ConstructionBlocksPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
@@ -322,6 +324,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new HytaleLoreProvider(),
                 new PlayerInfoProvider(playerLookTracker),
                 new CreatorPrimerProvider(),
+                new ConstructionBlocksPrimerProvider(),
                 // Operator-authored files under <save>/mods/synthoverseer/context/.
                 // Hot-read every prompt turn so prefab/style/placement guidance can evolve
                 // while the server is running.
@@ -482,6 +485,9 @@ public class SynthOverseerPlugin extends JavaPlugin {
         getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
         getCommandRegistry().registerCommand(new OsuCommand(this));
         getCommandRegistry().registerCommand(new OsListCommand(this));
+        // Experimental procedural-house spike. Useful for dev validation of gaze picking,
+        // placement journaling, and per-block rotations; not a supported Creator feature.
+        getCommandRegistry().registerCommand(new OsHouseCommand(this));
         getCommandRegistry().registerCommand(new OsMarkCommand(this));
         getCommandRegistry().registerCommand(new OsPrefabSonarCommand(this));
         getCommandRegistry().registerCommand(new OsPrefabPreviewCommand(this));

@@ -39,6 +39,7 @@ bin/
 
 ### VS Code ###
 .vscode/
+!.vscode/settings.json.example
 
 ### OS ###
 .DS_Store
@@ -46,3 +47,4 @@ bin/
 
 ### Synth Overseer ###
 overseer-config.json
+remote-host.env

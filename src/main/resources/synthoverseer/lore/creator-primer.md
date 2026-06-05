@@ -8,6 +8,18 @@ Ask: "build me a Tudor shed here"
 
 Flow: optional `scan_terrain` if location matters -> `list_block_roles` -> `propose_building({full BuildingSpec})` -> player review -> `revise_spec({patches:[...]})` ops: set/add_opening/remove_opening/swap_block_role -> `materialize_building({})` default origin=player -> optional `save_prefab({name,tags?,rating?})`.
 
+Small house basics:
+
+- Door bottom must be flush with exterior ground or have steps/ramp.
+- Door opening must be 2 blocks tall.
+- Windows start 1 block above the floor; never put windows at floor level.
+- Keep windows centered on wall spans when possible.
+- Default small house footprint: 5x5, 5x7, or 7x7; use 3-block interior wall height.
+- Avoid tower proportions unless the player asks.
+- Roof should overhang walls by 1 block when possible.
+- Front wall should face the player or the requested approach direction.
+- If overriding placement, pass complete `origin_x`, `origin_y`, and `origin_z`; partial origins fall back to player position.
+
 ## Village / Multi-Prefab
 
 Ask: "build me a Tudor hamlet around a well"
@@ -29,7 +41,11 @@ Ask: "plant an oak", "place that dungeon room here"
 
 Flow: `search_prefabs({category,name_substring,contains_block,max_width?,max_height?,max_depth?})` over bundled 7800 Hytale prefabs -> `list_saved_prefabs({style_substring?,tag?,min_rating?})` for Overseer outputs -> preview or place.
 
-If the player asks to preview, approve, adjust, or "show me before placing": `preview_prefab({prefab_id,...})` -> ask the player whether to confirm, cancel, or nudge -> `nudge_prefab_preview({dx,dy,dz})` or direction nudges until it looks right -> `confirm_prefab_preview({})` only after approval. Use `cancel_prefab_preview({})` for "never mind", "clear it", or rejected previews. The preview draws temporary fullbright marker blocks and a particle bbox, then restores them on cancel/confirm.
+If the player asks to preview, approve, adjust, compare options, or "show me before placing": use `preview_prefab({prefab_id,...})`. It draws a temporary client-visible debug wireframe bbox and returns a `preview_id`.
+
+Multi-preview comparison is supported. To show two or more candidate locations at once, call `preview_prefab` multiple times without `preview_id`; each call creates the next id (`preview_1`, `preview_2`, ...), redraws all active boxes, and returns `preview_count`. Then tell the player which visible option is which and ask which one to confirm, nudge, or cancel. Use `preview_id` on `nudge_prefab_preview`, `confirm_prefab_preview`, or `cancel_prefab_preview` when referring to a specific box. If no `preview_id` is supplied, those tools target the latest preview. Use `cancel_prefab_preview({all:true})` to clear every preview.
+
+Single-preview flow: `preview_prefab({prefab_id,...})` -> ask the player whether to confirm, cancel, or nudge -> `nudge_prefab_preview({preview_id?,dx,dy,dz})` or direction nudges until it looks right -> `confirm_prefab_preview({preview_id?})` only after approval. Use `cancel_prefab_preview({preview_id?})` for "never mind", "clear it", or rejected previews.
 
 If the player clearly asks for immediate placement and the prefab is low-risk: `place_prefab({prefab_id,dx?,dy?,dz?})` at player+offset.
 

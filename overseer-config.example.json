@@ -14,6 +14,10 @@
   "context": {
     "player-location": { "enabled": true },
     "world-time":      { "enabled": true },
+    "construction-blocks-primer": {
+      "enabled": true,
+      "_note": "Creator block-builder prompt guidance. Disable with the related block tools when you want creator mode without direct block/BuilderTools construction."
+    },
     "runtime-context": {
       "enabled": true,
       "_note": "Hot-read .md/.txt/.json files from <save>/mods/synthoverseer/context/ every prompt turn."
@@ -31,6 +35,9 @@
         "query_surroundings":     { "enabled": true },
         "prospect_blocks":        { "enabled": true },
         "scan_terrain":           { "enabled": true },
+        "place_blocks":           { "enabled": true },
+        "list_builder_commands":  { "enabled": true },
+        "run_builder_command":    { "enabled": true },
         "preview_prefab":         { "enabled": true },
         "nudge_prefab_preview":   { "enabled": true },
         "confirm_prefab_preview": { "enabled": true },

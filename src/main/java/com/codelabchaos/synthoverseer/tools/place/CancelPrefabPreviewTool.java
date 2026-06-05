@@ -7,17 +7,21 @@ import javax.annotation.Nonnull;
 import java.util.Map;
 import java.util.UUID;
 
-/** Dismiss the player's active prefab preview and restore temporary markers. */
+/** Dismiss one or all active prefab previews. */
 public final class CancelPrefabPreviewTool implements Tool {
     public static final String NAME = "cancel_prefab_preview";
 
     private static final String DESCRIPTION =
-            "Cancel the player's active prefab preview without placing it. Clears the preview "
-                    + "outline and removes the "
-                    + "pending preview state. Use when the player says never mind, cancel, "
-                    + "clear the preview, or rejects a proposed placement.";
+            "Cancel one active prefab preview without placing it, or cancel all active previews. "
+                    + "After removal, redraws any remaining debug wireframe boxes. Pass preview_id to "
+                    + "cancel a specific visible option; omitted preview_id targets the latest preview. "
+                    + "Use all=true for 'clear every preview', 'clear the boxes', or a rejected comparison set.";
 
-    private static final String SCHEMA = "{\"type\":\"object\",\"properties\":{},\"required\":[]}";
+    private static final String SCHEMA =
+            "{\"type\":\"object\",\"properties\":{"
+                    + "\"preview_id\":{\"type\":\"string\",\"description\":\"Optional preview id to cancel. Defaults to the latest preview.\"},"
+                    + "\"all\":{\"type\":\"boolean\",\"description\":\"If true, cancel all active prefab previews.\"}"
+                    + "},\"required\":[]}";
 
     @Override @Nonnull public String name() { return NAME; }
     @Override @Nonnull public String description() { return DESCRIPTION; }
@@ -30,14 +34,31 @@ public final class CancelPrefabPreviewTool implements Tool {
         if (uuid == null) {
             return PrefabPreviewToolSupport.error("no player context — cancel_prefab_preview requires an in-game caller");
         }
-        PrefabPreviewStore.Preview preview = context.plugin().prefabPreviewStore().remove(uuid);
+        boolean all = Boolean.TRUE.equals(args.get("all"));
+        if (all) {
+            java.util.List<PrefabPreviewStore.Preview> removed = context.plugin().prefabPreviewStore().removeAll(uuid);
+            PrefabPreviewGhostRenderer.Result ghost = PrefabPreviewToolSupport.clearGhost(context, uuid);
+            for (PrefabPreviewStore.Preview preview : removed) {
+                PrefabPreviewToolSupport.clearHighlight(context, preview.highlightId());
+            }
+            PrefabPreviewToolSupport.clearDebugOverlay(context);
+            return "{\"ok\":true,\"action\":\"cancelled\",\"cleared\":" + !removed.isEmpty()
+                    + ",\"preview_count\":" + removed.size()
+                    + ",\"ghost_markers\":" + ghost.placedOrRestored()
+                    + ",\"ghost_failed\":" + ghost.failed() + "}";
+        }
+
+        String previewId = PrefabPreviewToolSupport.previewIdArg(args);
+        PrefabPreviewStore.Preview preview = previewId == null
+                ? context.plugin().prefabPreviewStore().remove(uuid)
+                : context.plugin().prefabPreviewStore().remove(uuid, previewId);
         if (preview == null) {
             return "{\"ok\":true,\"action\":\"cancelled\",\"cleared\":false,\"note\":\"no pending prefab preview\"}";
         }
 
         PrefabPreviewGhostRenderer.Result ghost = PrefabPreviewToolSupport.clearGhost(context, uuid);
         PrefabPreviewToolSupport.clearHighlight(context, preview.highlightId());
-        PrefabPreviewToolSupport.clearDebugOverlay(context);
+        PrefabPreviewToolSupport.redrawDebugOverlays(context, uuid, null, null);
         String base = PrefabPreviewToolSupport.renderPreviewJson(preview, ghost, "cancelled");
         return base.substring(0, base.length() - 1) + ",\"cleared\":true}";
     }

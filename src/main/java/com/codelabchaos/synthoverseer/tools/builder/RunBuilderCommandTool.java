@@ -67,8 +67,9 @@ public final class RunBuilderCommandTool implements Tool {
      * Hytale's {@code /undo} only, not selective {@code remove_placement}.
      */
     private static final Set<String> WORLD_MUTATING = Set.of(
-            "fillblocks", "clearblocks", "replace", "hollow",
-            "cut", "paste", "move", "flip", "rotate", "wall", "stack");
+            "block set", "block setstate", "block setticking", "block row", "block bulk replace",
+            "set", "fillblocks", "clearblocks", "replace", "hollow", "walls", "clearentities",
+            "repairfillers", "cut", "paste", "move", "flip", "rotate", "wall", "stack");
 
     private static final String DESCRIPTION =
             "Dispatch a catalog-known Hytale console command on behalf of the calling player. "
@@ -79,6 +80,8 @@ public final class RunBuilderCommandTool implements Tool {
                     + "set|list|remove, weather set|get|reset, gamemode, give, heal, kill, "
                     + "whereami, sleep, spawn, inventory clear|backpack|see, player stats "
                     + "get|set|settomax|add|reset|dump, player effect apply|clear, sound 2d|3d. "
+                    + "The catalog also includes native /block commands and broader BuilderTools "
+                    + "selection, clipboard, transform, history, and volume edit commands. "
                     + "Call list_builder_commands first to discover args + permission group for "
                     + "a specific command. Required permission varies (hytale:WorldEditor / "
                     + "hytale:Builder / hytale:Adventurer / anyone) — surfaced per-command in "
@@ -111,7 +114,7 @@ public final class RunBuilderCommandTool implements Tool {
             first = false;
             b.append('"').append(c.name()).append('"');
         }
-        b.append("],\"description\":\"BuilderTools command to dispatch. Use list_builder_commands "
+        b.append("],\"description\":\"Catalog command to dispatch. Use list_builder_commands "
                 + "to see args for each.\"},");
         b.append("\"args\":{\"type\":\"object\",\"description\":\"Args dict for the chosen "
                 + "command. Key names + types must match the command's params (see "

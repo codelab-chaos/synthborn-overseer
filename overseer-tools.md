@@ -1,0 +1,56 @@
+# SynthOverseer Tools
+
+Alphabetical list of registered LLM tools and their purpose.
+
+- `bench_recipes` - List recipes for a crafting bench.
+- `cancel_prefab_preview` - Discard a pending prefab preview.
+- `clear_highlight` - Clear one or all active highlights.
+- `confirm_prefab_preview` - Place a pending prefab preview.
+- `craftable_from_inventory` - Check what the player can craft from inventory.
+- `exec_command` - Execute a native command; default-disabled.
+- `forget` - Delete persistent memory.
+- `get_time` - Read world time.
+- `get_weather` - Read weather.
+- `highlight_volume` - Show a bbox or placement with particles.
+- `lidar_sphere` - Run a 360-degree voxel ray scan.
+- `list_block_roles` - Provide valid block ids by structural role.
+- `list_builder_commands` - List curated BuilderTools commands.
+- `list_commands` - List native commands; default-disabled.
+- `list_highlights` - List active highlights.
+- `list_memories` - List persistent memory entries.
+- `list_placements` - List recent placement journal entries.
+- `list_saved_prefabs` - Search Overseer-saved prefabs.
+- `list_voxel_tags` - Read voxel tags.
+- `lookup_recipe` - Inspect a crafting recipe.
+- `materialize_building` - Compile and place the current building spec.
+- `materialize_village` - Compile and place the current village plan.
+- `npc_details` - Inspect one indexed NPC.
+- `nudge_prefab_preview` - Move a pending prefab preview.
+- `place_blocks` - Place small bounded block shapes.
+- `place_prefab` - Directly place a prefab.
+- `prefab_details` - Inspect one prefab's size and block makeup.
+- `prefab_placement_sonar` - Score nearby prefab placement spots.
+- `preview_prefab` - Create a prefab placement preview.
+- `propose_building` - Store a typed `BuildingSpec`.
+- `propose_village` - Store a typed village plan.
+- `prospect_blocks` - Inspect nearby block and material makeup.
+- `query_surroundings` - Read nearby reachable world context.
+- `rate_prefab` - Rate or comment on a saved prefab.
+- `read_server_log` - Tail or grep the current server log.
+- `recall` - Search and read persistent memory.
+- `remember` - Write persistent memory.
+- `remove_placement` - Remove a journaled placement.
+- `remove_voxel_tag` - Delete voxel tags.
+- `revise_spec` - Patch the current `BuildingSpec`.
+- `route_path` - Stamp or plan a path route.
+- `run_builder_command` - Dispatch a curated BuilderTools command; default-disabled.
+- `save_prefab` - Save the current spec as a native prefab and catalog entry.
+- `scan_terrain` - Find usable terrain or building plots.
+- `search_npc` - Find indexed NPCs.
+- `search_prefabs` - Search the bundled Hytale prefab catalog.
+- `set_time` - Set world time; default-disabled.
+- `set_voxel_tag` - Attach a label to a voxel or area.
+- `teleport_player` - Teleport the player; default-disabled.
+- `undo_last_n_placements` - Undo several recent placements.
+- `undo_last_placement` - Undo the latest placement.
+- `update_memory` - Edit persistent memory.

@@ -11,6 +11,7 @@ import org.joml.Vector3f;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 
 /**
  * Per-player prefab preview outline using Hytale debug geometry.
@@ -39,6 +40,39 @@ public final class PrefabPreviewDebugOverlay {
         addBoxEdges(player, preview.minX(), preview.minY(), preview.minZ(),
                 preview.maxX(), preview.maxY(), preview.maxZ(),
                 valid ? DebugUtils.COLOR_WHITE : DebugUtils.COLOR_RED);
+    }
+
+    public static void sendPreviews(@Nullable PlayerRef player,
+                                    @Nonnull List<PrefabPreviewStore.Preview> previews,
+                                    @Nullable String activePreviewId,
+                                    @Nullable String invalidPreviewId) {
+        if (player == null) return;
+        clearFor(player);
+        for (int i = 0; i < previews.size(); i++) {
+            PrefabPreviewStore.Preview preview = previews.get(i);
+            addBoxEdges(player, preview.minX(), preview.minY(), preview.minZ(),
+                    preview.maxX(), preview.maxY(), preview.maxZ(),
+                    colorFor(preview, i, activePreviewId, invalidPreviewId));
+        }
+    }
+
+    @Nonnull
+    private static Vector3f colorFor(@Nonnull PrefabPreviewStore.Preview preview,
+                                     int index,
+                                     @Nullable String activePreviewId,
+                                     @Nullable String invalidPreviewId) {
+        if (invalidPreviewId != null && invalidPreviewId.equals(preview.previewId())) {
+            return DebugUtils.COLOR_RED;
+        }
+        if (activePreviewId != null && activePreviewId.equals(preview.previewId())) {
+            return DebugUtils.COLOR_WHITE;
+        }
+        return switch (index % 4) {
+            case 0 -> DebugUtils.COLOR_CYAN;
+            case 1 -> DebugUtils.COLOR_YELLOW;
+            case 2 -> DebugUtils.COLOR_BLUE;
+            default -> DebugUtils.COLOR_GREEN;
+        };
     }
 
     private static void addBoxEdges(@Nonnull PlayerRef player,

@@ -31,11 +31,11 @@ class ListBlockRolesToolTest {
         Map<String, Object> result = asObject(Json.parse(json));
 
         assertEquals(1, ((Number) result.get("version")).intValue());
-        assertEquals(6, ((Number) result.get("role_count")).intValue(),
-                "should advertise the 6 known structural roles");
+        assertEquals(7, ((Number) result.get("role_count")).intValue(),
+                "should advertise the 7 known structural roles");
 
         List<Object> roles = asList(result.get("roles"));
-        assertEquals(6, roles.size());
+        assertEquals(7, roles.size());
 
         // Spot-check the first entry's shape: role name, purpose hint, blocks array.
         Map<String, Object> first = asObject(roles.get(0));
@@ -68,6 +68,13 @@ class ListBlockRolesToolTest {
         String json = TOOL.execute(null, Map.of("role", "wall_blocks"));
         assertTrue(json.contains("Vertical wall material"),
                 "wall_blocks purpose hint should describe vertical wall use; got: " + json);
+    }
+
+    @Test
+    void fenceBlocksPurposeMentionsBoundaries() throws Exception {
+        String json = TOOL.execute(null, Map.of("role", "fence_blocks"));
+        assertTrue(json.contains("Low boundary material"),
+                "fence_blocks purpose hint should describe boundary use; got: " + json);
     }
 
     @Test

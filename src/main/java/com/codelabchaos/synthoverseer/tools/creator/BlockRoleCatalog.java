@@ -70,6 +70,7 @@ public final class BlockRoleCatalog {
             "roof_blocks",
             "door_blocks",
             "window_blocks",
+            "fence_blocks",
             "decorative_blocks"
     );
 

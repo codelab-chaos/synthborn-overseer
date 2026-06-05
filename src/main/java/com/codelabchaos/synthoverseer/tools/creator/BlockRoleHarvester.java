@@ -65,7 +65,8 @@ public final class BlockRoleHarvester {
             Pattern.compile("(?i)^(Debug|_Debug)"),
             Pattern.compile("_Stairs(_|$)"),           // not standalone-placeable as walls
             Pattern.compile("_Stalactite_|_Icicle"),   // formations, not authored blocks
-            Pattern.compile("_Cobble_Wall(_|$)")       // partial blocks
+            Pattern.compile("_Cobble_Wall(_|$)"),      // partial blocks
+            Pattern.compile("_Fence_(Gate|Platform|Cross_Junction|T_Junction)(_|$)")
     );
 
     /**
@@ -79,6 +80,8 @@ public final class BlockRoleHarvester {
             new RoleRule("window_blocks", Pattern.compile("^Furniture_.*_Window(?:_.*)?$")),
             // Roofs — Cloth_Roof_* and Wood_*_Roof*.
             new RoleRule("roof_blocks", Pattern.compile("^(Cloth_Roof_|Wood_.*_Roof).*")),
+            // Plain fence blocks. Gates/junction/platform variants are excluded above.
+            new RoleRule("fence_blocks", Pattern.compile("^Wood_[A-Za-z0-9]+_Fence$")),
             // Decorative furniture — lights, storage, seating, beds, ladders, etc.
             new RoleRule("decorative_blocks", Pattern.compile(
                     "^Furniture_.*_(Candle|Brazier|Lantern|Chest|Bookcase|Bed|Shelf|Table|Stool|Ladder|Counter|Barrel|Crate|Coffin|Wardrobe|Bench|Platform)(?:_.*)?$")),

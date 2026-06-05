@@ -58,13 +58,19 @@ This should use the mechanical spawn tool, terrain/gaze context, `query_surround
 
 Replies today appear all at once after the full pipeline resolves. Streaming token-by-token to the chat or `/os ui` panel would feel responsive on slow models and let the player interrupt mid-reply.
 
-### [ ] Overseer Can Save A Region As A Prefab
+### [ ] Overseer Can Save A Selected Area As A Reusable Prefab
 
-A `save_prefab({name, region})` tool would let the player select a region in-game and have the Overseer save it via `PrefabStore.saveServerPrefab(...)` for later placement. Requires a region-selection UX path.
+The region-selection UX is already available through Hytale's creative Selection Tool. `save_selected_area({name, include_entities?, include_empty?, overwrite?})` should save the player's active BuilderTools Selection Tool region as a Hytale-native server prefab under `synthoverseer/<name>`, then add/update the Overseer's saved-prefab catalog so `list_saved_prefabs`, `prefab_details`, and `place_prefab` can reuse it later.
 
-### [~] Overseer Can Preview A Prefab As A Ghost Before Final Placement
+`save_area_as_prefab({name, min_x, min_y, min_z, max_x, max_y, max_z, include_entities?, include_empty?, overwrite?})` should save an explicit bbox, so the Overseer can turn a highlighted volume, a placement journal bbox, or a generated building footprint into a reusable prefab without requiring the player to manually use the creative Selection Tool. If the source is only a visual highlight, the tool must treat the highlight as coordinates, not as BuilderTools selection state.
 
-`preview_prefab({prefab_id,...})` and `/os-prefab-preview` draw a reversible fullbright marker shell around the pending prefab bbox using `Build_Lightsource_Yellow`, while keeping the existing particle highlight as a second visual channel. `confirm_prefab_preview`, `cancel_prefab_preview`, and `/os-prefab-place confirm|cancel` restore the temporary shell before placing/dismissing. This is a practical v1 marker, not the final polished non-collidable translucent prefab hologram.
+The player-facing workflow is: highlight/select an area -> ask the player to approve the bounds -> save the area as a prefab -> reuse it in future creator/village workflows. Use SDK paths such as `BuilderToolsPlugin.computeSelectionCopy(...)`, `BlockSelection`, `PrefabStore.saveServerPrefab(...)`, or `PrefabSaver.savePrefab(...)` for richer save flags.
+
+Later spike: make the selected building/area visible as a richer selected preview before saving, ideally showing the building inside the selected bounds rather than only a bbox outline.
+
+### [~] Overseer Can Preview One Or More Prefabs Before Final Placement
+
+`preview_prefab({prefab_id,...})` and `/os-prefab-preview` draw a client-visible debug wireframe bbox around a proposed prefab footprint without touching world blocks. Repeated `preview_prefab` calls create multiple visible options (`preview_1`, `preview_2`, ...); `nudge_prefab_preview`, `confirm_prefab_preview`, and `cancel_prefab_preview` accept `preview_id` to adjust, place, or dismiss one option, while `cancel_prefab_preview({all:true})` clears the comparison set. This is a practical v1 outline preview, not the final polished translucent prefab hologram.
 
 ### [ ] Overseer Can Use A Custom Blockbench Floating Card Signpost
 
@@ -72,7 +78,7 @@ Create a polished non-collidable signpost/card asset in Blockbench or prefab/blo
 
 ### [x] Players Can Nudge A Pending Prefab Preview Before Confirming
 
-`nudge_prefab_preview({dx,dy,dz})` and `/os-prefab-place nudge <dx> <dy> <dz>` move the stored pending preview and redraw both the highlight and temporary marker shell without rerunning sonar. Player-friendly nudges are also supported via `nudge_prefab_preview({direction,blocks?})` or `/os-prefab-place left|right|forward|back|up|down [blocks]`; relative horizontal nudges use the player's current body yaw, while exact `dx/dy/dz` is deterministic.
+`nudge_prefab_preview({preview_id?,dx,dy,dz})` and `/os-prefab-place nudge <dx> <dy> <dz>` move the stored pending preview and redraw active debug outlines without rerunning sonar. Player-friendly nudges are also supported via `nudge_prefab_preview({preview_id?,direction,blocks?})` or `/os-prefab-place left|right|forward|back|up|down [blocks]`; relative horizontal nudges use the player's current body yaw, while exact `dx/dy/dz` is deterministic.
 
 ### [ ] Overseer Can Warp The Player To Coordinates Or A Named Point
 
@@ -162,6 +168,12 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 
 `place_blocks({block, shape, dx?, dy?, dz?, length?, width?, height?, axis?})` overwrites blocks at the requested positions. Block ids validated against `BlockType.fromString`. Offsets clamped to ±16, total placement capped at 64 per call. Audit-logged.
 
+### [X] Overseer Tool: Dispatches Curated Block And BuilderTools Commands
+
+`list_builder_commands({category?, tag?, substring?})` browses the curated command catalog. The creator profile exposes the broad `blocks` bucket for native `/block`, `/blockselect`, and `/blockset` commands, plus the broad `buildertools` bucket for selection, clipboard, transforms, history, and area edits such as `pos1`, `pos2`, `set`, `walls`, `copy`, `paste`, `move`, `rotate`, `undo`, and `redo`. `run_builder_command({name,args})` dispatches only catalog-known commands through Hytale's `CommandManager`; it returns dispatch success/failure, while some native read commands still print details to player chat or logs.
+
+Prompt guidance for these commands lives in `construction-blocks-primer.md` via the `construction-blocks-primer` context provider, so operators can disable the block-builder primer independently from the rest of creator mode.
+
 ### [X] Overseer Tool: Places A Hytale-Shipped Prefab At The Player's Location Or Exact Origin
 
 `place_prefab({prefab_id, dx?, dy?, dz?, origin_x?, origin_y?, origin_z?, ground_snap?, bury_depth?, slope_strategy?})` resolves the id against the 7,825 bundled prefabs (asset-store first, then save-store), normalises both `.prefab.json`-suffixed and bare-path forms, materialises via `BlockSelection.place(...)`, and records the placement in `PlacementJournal` so it can be inspected or removed later. Exact origins can come directly from `prefab_placement_sonar.best_origin`; rotation is not implemented yet. Audit-logged. See `PlacePrefabTool`.
@@ -192,11 +204,11 @@ Prints the active mode (live/stub), base URL, model, masked API key state, timeo
 
 ### [X] Overseer Tool: Runs A Prefab Preview Approval Loop
 
-`preview_prefab({prefab_id,...})` runs `prefab_placement_sonar`, stores a pending per-player preview, draws the temporary marker shell/particle bbox, and returns the proposed origin. `nudge_prefab_preview({dx,dy,dz})` or `{direction,blocks?}` moves it. `confirm_prefab_preview({})` places the stored prefab at the previewed origin. `cancel_prefab_preview({})` restores temporary blocks and dismisses the preview. These tools let `/os` and `/os ui` handle "show me first", "a little left", "confirm", and "cancel" without enabling broad command execution.
+`preview_prefab({prefab_id,...})` runs `prefab_placement_sonar`, stores a named per-player preview (`preview_1`, `preview_2`, ...), draws active debug wireframe bbox previews, and returns the proposed origin. Calling it repeatedly without `preview_id` adds multiple visible comparison options. `nudge_prefab_preview({preview_id?,dx,dy,dz})` or `{preview_id?,direction,blocks?}` moves one. `confirm_prefab_preview({preview_id?})` places the chosen preview at its origin. `cancel_prefab_preview({preview_id?})` dismisses one; `cancel_prefab_preview({all:true})` clears all. These tools let `/os` and `/os ui` handle "show me two options", "a little left", "confirm the second one", and "cancel" without enabling broad command execution.
 
 ### [X] Players Can Run Prefab Placement Preview Commands Without The LLM
 
-`/os-mark` highlights cubes, rectangles, volumes, previous placements, and clears highlights. `/os-prefab-sonar` runs a footprint-aware scan at the player's position. `/os-prefab-preview` runs sonar, highlights the chosen candidate bbox, draws a reversible fullbright marker shell, and stores a pending preview; `/os-prefab-place nudge <dx> <dy> <dz>` or `/os-prefab-place left|right|forward|back|up|down [blocks]` adjusts it; `/os-prefab-place confirm|cancel|auto|<prefab_id> [origin_x origin_y origin_z]` finalizes, dismisses, algorithmically places a sonar-ranked fit, or directly places a prefab. These commands double as runtime tests and player-operable controls; the LLM-facing equivalents are `preview_prefab`, `nudge_prefab_preview`, `confirm_prefab_preview`, and `cancel_prefab_preview`.
+`/os-mark` highlights cubes, rectangles, volumes, previous placements, and clears highlights. `/os-prefab-sonar` runs a footprint-aware scan at the player's position. `/os-prefab-preview` runs sonar, draws a debug wireframe bbox, and stores a named pending preview; repeated calls can show multiple boxes. `/os-prefab-place nudge <dx> <dy> <dz>` or `/os-prefab-place left|right|forward|back|up|down [blocks]` adjusts the latest command preview; `/os-prefab-place confirm|cancel|auto|<prefab_id> [origin_x origin_y origin_z]` finalizes, dismisses, algorithmically places a sonar-ranked fit, or directly places a prefab. These commands double as runtime tests and player-operable controls; the richer LLM-facing equivalents are `preview_prefab`, `nudge_prefab_preview`, `confirm_prefab_preview`, and `cancel_prefab_preview`.
 
 ### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
 

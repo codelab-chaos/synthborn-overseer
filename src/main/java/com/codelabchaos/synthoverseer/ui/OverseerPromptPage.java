@@ -184,7 +184,10 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // tool-call loops — see customui-learnings / discoveries on the loopback-stall pattern.
         plugin.pipeline().send(SYSTEM_PROMPT, prompt, ref, store, world,
                 msg -> {
-                    if (disposed) return;  // page closed mid-pipeline; nothing to update
+                    if (disposed) {
+                        deliverDismissedProgress(msg);
+                        return;
+                    }
                     synchronized (lock) {
                         progressText = msg == null || msg.isBlank() ? "Thinking..." : msg;
                     }
@@ -226,6 +229,18 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                 LOG.log(Level.WARNING, "[overseer-ui] rebuild() on completion threw", t);
             }
         });
+    }
+
+    private void deliverDismissedProgress(String message) {
+        try {
+            if (message == null || message.isBlank()) return;
+            Color color = message.startsWith("looked up:") || message.startsWith("using tools:")
+                    ? new Color(0x9AB8D6)
+                    : Color.GRAY;
+            playerRef.sendMessage(Message.raw("[overseer] " + message).color(color));
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[overseer-ui] dismissed progress delivery failed", t);
+        }
     }
 
     private void deliverDismissedReply(com.codelabchaos.synthoverseer.llm.ChatResponse response, Throwable error) {

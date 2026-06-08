@@ -13,11 +13,11 @@ repositories {
 dependencies {
     // Pin to the server build you run (game boot banner: "Booting up HytaleServer - Version: ...").
     // Keep this in sync with the "ServerVersion" range in src/main/resources/manifest.json.
-    compileOnly("com.hypixel.hytale:Server:0.5.3")
+    compileOnly("com.hypixel.hytale:Server:0.5.4")
 
     testImplementation(platform("org.junit:junit-bom:5.10.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    testImplementation("com.hypixel.hytale:Server:0.5.3")
+    testImplementation("com.hypixel.hytale:Server:0.5.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Test-only JSON Schema validator. Used to pin BuildingSpec v1's contract — valid samples

@@ -62,11 +62,18 @@ tasks.build {
 }
 
 // Destination Hytale "mods" folder for the save under test.
-// Override per-invocation: ./gradlew deploy -PmodsDir="C:/path/to/other/save/mods"
+// The Hytale UserData base is resolved per-OS so plain `./gradlew deploy` works on both
+// macbookpro and windowsMSI; on Windows it resolves to the same %APPDATA% path as before.
+// Override per-invocation: ./gradlew deploy -PmodsDir="/path/to/other/save/mods"
 // SynthOverseer runs on its own save so the other crew's SynthUnits work on synthtest-02 is undisturbed.
-// Override with -PmodsDir=... to deploy elsewhere.
-val modsDir = (findProperty("modsDir") as String?)
-    ?: "C:/Users/ccnef/AppData/Roaming/Hytale/UserData/Saves/overseer-test/mods"
+val saveName = "overseer-test"
+val osName = System.getProperty("os.name").lowercase()
+val hytaleSaves = when {
+    osName.contains("win") -> "${System.getenv("APPDATA")}/Hytale/UserData/Saves"
+    osName.contains("mac") -> "${System.getProperty("user.home")}/Library/Application Support/Hytale/UserData/Saves"
+    else -> "${System.getProperty("user.home")}/.local/share/Hytale/UserData/Saves"
+}
+val modsDir = (findProperty("modsDir") as String?) ?: "$hytaleSaves/$saveName/mods"
 
 // Builds the fat jar, then copies it, the example config, and (if present locally) the
 // real overseer-config.json into the save's mods folder.

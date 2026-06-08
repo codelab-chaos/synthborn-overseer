@@ -527,5 +527,205 @@ Unlocked). Packages marked **wired** have a dedicated Overseer tool or catalog e
 
 ---
 
+## 12. DSL execution approaches — three eval/exec options (no macro hybrid)
+
+**Decision (2026-06-07).** Logic lives in an **Overseer-owned eval/exec runtime**, *not* in a
+native-macro hybrid. Native MacroCommands (§2.4, Tier B) remain useful only as optional
+**linear leaf subroutines** a script may call (`run_macro`); they are never the host of control
+flow. Rationale: the macro substrate is commands-only and cannot reach SDK ops
+(`FallingBlock.fallBlock`, `ParticleUtil`, journaled `chunk.setBlock`, `NPCPlugin.spawnNPC`),
+cannot do sub-second/per-tick timing, cannot branch on world state, and has only patchy undo.
+Control flow must live at the same layer as the ops it drives — for us that is the SDK runner.
+
+### 12.0 The principle: AST is the contract, the language is a frontend
+
+Whichever option we pick, the durable asset is **one interpreter + one host API + one scene
+runtime** (scheduler for timing, `world.execute` for every mutation, `PlacementJournal` +
+`BlockSnapshots` for undo, static caps for safety). The three options below differ only in the
+*authoring surface* that compiles/binds down to that runtime. Keeping the **AST/IR as the
+contract** makes the syntax choice reversible — we never rebuild the runner if we change the
+frontend.
+
+### 12.1 Comparison example
+
+All three render the same scene: *rain 20 random stones every 500 ms from 32 blocks above the
+cursor, then carve straight down until solid.* It exercises a **timed loop** and a
+**conditional** — the two things native macros can't express.
+
+**Option A — Typed JSON-AST interpreter (data-as-code IR)**
+
+```json
+{ "name": "stone_rain", "anchor": "$cursor", "limits": { "max_ms": 20000, "max_ops": 500 },
+  "body": [
+    { "op": "repeat", "count": 20, "every_ms": 500, "do": [
+      { "op": "place_falling", "block": { "rand": ["Rock_Stone","Rubble_Stone"] },
+        "at": [0,32,0], "impact": "break" } ]},
+    { "op": "until", "cond": { "solid_at": [0,-1,0] }, "max": 64, "do": [
+      { "op": "move_cursor", "by": [0,-1,0] },
+      { "op": "place", "block": "Empty", "at": [0,0,0] } ]}
+  ]}
+```
+
+**Option B — Custom textual pseudo-language ("OverseerScript")**
+
+```
+scene stone_rain at $cursor limit 20s/500ops {
+  repeat 20 every 500ms {
+    place_falling rand(Rock_Stone, Rubble_Stone) at +0,+32,+0 impact break
+  }
+  until solid(+0,-1,+0) max 64 {
+    cursor += +0,-1,+0
+    place Empty at here
+  }
+}
+```
+
+**Option C — Embedded sandboxed engine (LuaJ recommended; Commons-JEXL lighter alt)**
+
+```lua
+scene("stone_rain", { anchor = cursor, max_ms = 20000, max_ops = 500 }, function(s)
+  for i = 1, 20 do
+    s.place_falling(rand("Rock_Stone","Rubble_Stone"), {0,32,0}, "break"); s.wait(500)
+  end
+  while not s.solid({0,-1,0}) and s.steps < 64 do
+    s.cursor_move({0,-1,0}); s.place("Empty", {0,0,0})
+  end
+end)
+```
+
+### 12.2 Tradeoff matrix
+
+| Dimension | A: JSON-AST | B: Pseudo-lang | C: Embedded (Lua/JEXL) |
+|---|---|---|---|
+| MVP build cost | **Lowest** | Medium (+ parser) | Medium (+ sandbox/bindings) |
+| Surface ergonomics | Verbose, nested | Compact, readable | Familiar, full language |
+| Control-flow ceiling | Only opcodes we add | Whatever the grammar allows | Turing-complete, free |
+| Static validation | **Full** — whitelist ops + bound loops *before* run | Full — parse + check | Minimal — host sandbox only |
+| Runaway protection | Hard caps in interp loop | Hard caps in interp loop | Watchdog timeout + instruction hook |
+| LLM authorability | Good (schema → self-correct on validation error) | Good *with* grammar + examples in prompt | **Best** — model already knows Lua/JS |
+| New deps | none | none (hand-rolled) | LuaJ (small) or `commons-jexl3` |
+| Security surface | tiny | tiny | **largest** — drop `io`/`os`, cap instructions, timeout |
+| Undo / threading | we own both | we own both | we own both; host calls hop to `world.execute` |
+| Best for | safe MVP + IR target | ergonomic authoring | power users / max expressiveness |
+
+**The deciding tension:** Option C is the *most LLM-friendly* (the model knows Lua/JS cold, near-zero
+teaching cost) but the *least statically safe* (Turing-complete — termination can only be watchdogged,
+not proven). Option A is the *safest* (validate the whole program and bound every loop before a single
+block moves — important for an LLM-authored program running unattended on the scheduler) but the
+*clunkiest to author*. B is the middle and is best for **us** (control + safety); a known language is
+best for **the model**.
+
+### 12.3 Library notes (Option C, JVM)
+
+| Engine | Verdict | Notes |
+|---|---|---|
+| **LuaJ** (`org.luaj:luaj-jse`) | **Recommended** | Tiny pure-Java Lua 5.2. Sandbox = build the global table we expose, omit `io`/`os`/`require`. Debug instruction-count hook → infinite-loop kill. Designed for embedded game scripting. |
+| **Commons-JEXL** (`org.apache.commons:commons-jexl3`) | Light alt | Expression+script lang with `if`/`for`/`while`; sandbox via `JexlPermissions`. No native instruction cap — wrap in a wall-clock watchdog. Good if we want "rules + light scripting" more than a full language. |
+| GraalJS (`org.graalvm.js:js`) | Heavy | Powerful, host-access control via `Context`, but large dep; overkill for MVP. |
+| Nashorn / Groovy | Avoid | Nashorn removed from modern JDK; Groovy sandboxing is notoriously hard for untrusted input. |
+
+**Build-cost reality check (LuaJ).** Adding LuaJ to this mod is effectively free: `build.gradle.kts`
+already declares `mavenCentral()`, and the `fatJar` task bundles all of `runtimeClasspath` via
+`zipTree`, so a new `implementation("org.luaj:luaj-jse:3.0.1")` is shaded into the plugin jar with
+**no** shadow plugin, relocation, or vendoring. LuaJ is pure Java, ~500 KB, zero transitive deps,
+and runs fine on the Java 25 toolchain (classpath, not module path). The real cost is **sandbox
+hardening** (§12.6), not the dependency or runtime perf — a tree-walk interpreter is irrelevant
+next to `world.execute` hops for a few-hundred-op scene.
+
+### 12.4 Rule-engine variant (the "and/or" option)
+
+A rule engine is a different **execution model**, not a different syntax: instead of a sequential
+program with a counter, evaluate a set of `when <cond> then <action>` rules each tick until
+quiescence/termination. Strong for **reactive/emergent** scenes (e.g. "for each block exposed to
+air and unsupported → schedule a fall"); weak for **choreographed** sequences (ordering and
+termination get fuzzy). It is *orthogonal* to the syntax choice — layer it as an `every_tick` /
+`rules` mode over Option A or B rather than introducing a 4th language. Light lib: Easy Rules.
+Avoid Drools (too heavy). Most scenes the Overseer authors are choreographed, so this is a
+secondary mode, not the primary engine.
+
+### 12.5 Recommendation & MVP path
+
+**Decision (2026-06-07): prototype on Option C / LuaJ.** The team chose the embedded engine — the
+LLM already authors Lua fluently, the dependency cost is ~0 (above), and the thread-per-scene
+runtime is *simpler* than Option A's resumable async state machine (§12.6). We accept the trade:
+runtime watchdogs instead of static loop-bounding. The mitigation is to **keep a thin host-API
+boundary** (`say` / `wait` / `place` / `fill_box` / `solid_at` …) as the real contract, so a
+JSON-AST frontend (Option A) can be dropped in behind the same API later if Lua's safety story
+ever bites — i.e. §12.0 still holds, we're just starting from the Lua frontend.
+
+1. **Smoke test first** (§12.6): LuaJ runs a sandboxed `say` + `wait` + control-flow script from
+   in-game chat, and bad syntax is caught and reported — *before* any world-mutating opcode.
+2. **Then add world ops** behind the host API: `place`, `fill_box`, `place_falling`, `particle`,
+   `solid_at`, `move_cursor` — each hops to `world.execute`, anchor-relative coords only (no
+   absolute, no `pos1`/`pos2`), journaled through `PlacementJournal`/`BlockSnapshots` for undo.
+3. **Script catalog** (§12.6): JSON-wrapped scripts in the Overseer's own folder, so it can
+   create and re-use scripts. `run_scene` / `save_scene` / `list_scenes` LLM tools wrap the same
+   engine; default-deny writes; audit log.
+4. **Reserve Option A (JSON-AST)** as the safe fallback frontend behind the host API if we need
+   static validation later. **Prototype B** only if neither surface authors well.
+5. **Rule mode (§12.4)** is a later, additive execution mode — not part of the MVP.
+
+> Open items still owned by §10: the `FallingBlock.fallBlock` and server-side ScriptedBrush
+> spikes gate which *opcodes* are real, independent of which *frontend* we pick.
+
+### 12.6 LuaJ MVP — runtime, sandbox, and the script catalog
+
+**Thread-per-scene runtime.** Each running scene gets its own daemon thread (not the world
+thread, not the shared `Overseer-LLM` executor). The Lua runs top-to-bottom synchronously — the
+JVM thread stack *is* the program counter, so there's no resumable interpreter to build. `wait(ms)`
+is a sliced `Thread.sleep` on the scene thread (checks the cancel flag + deadline between slices).
+Every world-mutating host call hops to `world.execute`; world reads hop-and-await. Cancellation is
+a shared `AtomicBoolean` the instruction hook and `wait` both check.
+
+**Sandbox hardening checklist (MVP acceptance criteria).** A LuaJ sandbox is only safe if *all* of
+these hold — they are the real cost of Option C:
+
+- [ ] Build `Globals` manually from `BaseLib` + `TableLib` + `StringLib` + `MathLib` + `Bit32Lib`.
+      **Never** `JsePlatform.standardGlobals()` (it pulls in `luajava` = arbitrary Java reflection
+      = RCE), and prefer `BaseLib` over `JseBaseLib` (no filesystem finder for `loadfile`).
+- [ ] Nil out code-loading / fs / process entries: `load`, `loadfile`, `dofile`, `loadstring`,
+      `require`, `package`, `os`, `io`, `print`, `collectgarbage`.
+- [ ] Install a **debug count hook** (`debug.sethook(hook, "", N)`) that aborts on instruction
+      budget, wall-clock deadline, or cancel — then nil out the `debug` table so scripts can't
+      clear their own hook. This is what kills `while true do end`; a watchdog thread alone can't
+      interrupt a pure-CPU Lua loop.
+- [ ] Hard caps: `max_ms` (wall clock) and `max_instructions`. (Memory has no native cap; the
+      instruction hook is the backstop against runaway table growth.)
+- [ ] Compile (`Globals.load(src, name)`) inside a try/catch on `LuaError` → that's the **syntax
+      gate**; report the error back to chat, never execute a non-compiling script.
+
+**Script catalog (the "own folder" feature).** Scripts are **JSON-wrapped**, not raw `.lua`. The
+envelope is the catalog metadata the LLM needs for recall (list/search by `description`) *without*
+parsing or running Lua — same rationale as `builder-commands.json`. The `lua` body is stored as an
+**array of lines** so it stays readable in the JSON (no `\n`-escaping). Folder:
+`<save>/mods/synthoverseer/scripts/<name>.json`.
+
+```json
+{
+  "name": "stone_rain",
+  "description": "Rain N random stones from above the cursor, then carve down to solid.",
+  "version": 1,
+  "params": [ { "name": "count", "type": "int", "default": 20 } ],
+  "lua": [
+    "for i = 1, count do",
+    "  place_falling(rand('Rock_Stone','Rubble_Stone'), {0,32,0}, 'break')",
+    "  wait(500)",
+    "end",
+    "say('done')"
+  ]
+}
+```
+
+Declared `params` are bound as Lua globals (default value, overridable at invoke time) and form the
+script's "signature" the LLM sees. The catalog read path (`list` / `run <name>`) ships first; the
+`save_scene` write path (Overseer authors a script → persist envelope) reuses the same format so
+create-and-reuse is one folder, one schema.
+
+**In-game surface (dev):** `/os-script eval <lua…>` (instant inline test, no file),
+`/os-script run <name> [k=v…]`, `/os-script list`, `/os-script reload`. These are the no-LLM
+proving ground; the `run_scene`/`save_scene` LLM tools wrap the identical engine + catalog.
+
+---
+
 *This doc should be updated when `run_scene` lands or when `builder-commands.json` version
 bumps. Cross-link from `overseer-sprint-board.md` when Scene DSL becomes an active story.*

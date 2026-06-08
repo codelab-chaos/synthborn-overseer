@@ -24,8 +24,16 @@ import com.codelabchaos.synthoverseer.context.providers.RuntimeContextProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
 import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.input.OverseerKeybindListener;
+import com.codelabchaos.synthoverseer.commands.OsScriptCommand;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
+import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
+import com.codelabchaos.synthoverseer.tools.scene.DeleteScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.ListScriptsTool;
+import com.codelabchaos.synthoverseer.tools.scene.LuaApiTool;
+import com.codelabchaos.synthoverseer.tools.scene.ReadScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.RunScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.SaveScriptTool;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.llm.OpenAiClient;
 import com.codelabchaos.synthoverseer.llm.PromptPipeline;
@@ -154,6 +162,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private HighlightRegistry highlightRegistry;
     private PlayerLookTracker playerLookTracker;
     private OverseerKeybindListener keybindListener;
+    private ScriptCatalog scriptCatalog;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -242,6 +251,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
     @Nonnull
     public HighlightRegistry highlightRegistry() {
         return highlightRegistry;
+    }
+
+    /** Overseer Scene DSL script catalog (<save>/mods/synthoverseer/scripts/). Backs /os-script. */
+    @Nonnull
+    public ScriptCatalog scriptCatalog() {
+        return scriptCatalog;
     }
 
     /** Exposed for direct preview hotkeys that should use the same client camera cache. */
@@ -392,6 +407,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // the plugin instance for the /os-test-village command (which bypasses the LLM).
         currentVillageStore = new CurrentVillageStore();
 
+        // Scene DSL script catalog (overseer-docs/dsl-research.md §12.6, lua-dsl-reference.md).
+        // JSON-wrapped Lua scripts under <save>/mods/synthoverseer/scripts/ — the Overseer's own
+        // create-and-reuse folder. Created (empty) if absent; bundled samples seed on first load.
+        // Built here (ahead of the tool list) because the *_script tools take it as a ctor arg.
+        scriptCatalog = ScriptCatalog.load(synthoverseerDir().resolve("scripts"));
+
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
@@ -443,6 +464,16 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListMemoriesTool(memoryStore),
                 new UpdateMemoryTool(memoryStore),
                 new ForgetTool(memoryStore),
+                // Scene DSL tools (2026-06-07). Full read/write/run CRUD over the Overseer's own
+                // Lua script catalog, backed by the isolated com.codelabchaos.lua sandbox. Gated
+                // by overseer.luascript.enabled (default on) AND each tool's own toggle. lua_api is
+                // the live SDK reference (what's callable from Lua) — see LuaApiCatalog.
+                new LuaApiTool(),
+                new ListScriptsTool(scriptCatalog),
+                new ReadScriptTool(scriptCatalog),
+                new SaveScriptTool(scriptCatalog),
+                new RunScriptTool(scriptCatalog),
+                new DeleteScriptTool(scriptCatalog),
                 // Crafting tools (B-1, 2026-05-29). Read-only; cross-reference
                 // CraftingRecipe.getAssetMap() and the player's inventory.
                 new LookupRecipeTool(),
@@ -489,6 +520,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // placement journaling, and per-block rotations; not a supported Creator feature.
         getCommandRegistry().registerCommand(new OsHouseCommand(this));
         getCommandRegistry().registerCommand(new OsMarkCommand(this));
+        getCommandRegistry().registerCommand(new OsScriptCommand(this));
         getCommandRegistry().registerCommand(new OsPrefabSonarCommand(this));
         getCommandRegistry().registerCommand(new OsPrefabPreviewCommand(this));
         getCommandRegistry().registerCommand(new OsPrefabPlaceCommand(this));

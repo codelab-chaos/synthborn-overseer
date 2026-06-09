@@ -26,14 +26,15 @@ public final class SaveScriptTool implements Tool {
                     + "run_script). The source is compiled before saving — if it has a syntax "
                     + "error it is NOT saved and you get the error to fix.\n"
                     + "SANDBOX: standard Lua control flow + locals + the string/table/math/bit32 "
-                    + "libraries. Host functions: say(text) emits a line, wait(ms) pauses. "
+                    + "libraries. Host functions include say, wait, player, get_block, set_block, "
+                    + "fill_box, place_prefab, particle, and get_time. "
                     + "Declared params are bound as globals (param 'count' → use `count`).\n"
                     + "BLOCKED — do not use: io, os, require, package, load/loadfile/dofile, print, "
                     + "coroutine, debug.\n"
                     + "LIMITS: ~15s wall-clock and an instruction budget abort runaway/infinite "
                     + "loops; wait() is fine. Keep scripts focused. Provide `lua` as the full source.\n"
                     + "Call lua_api for the authoritative, always-current list of host functions and "
-                    + "signatures before authoring.";
+                    + "signatures before authoring. Use check_script for compile-only preflight.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{"

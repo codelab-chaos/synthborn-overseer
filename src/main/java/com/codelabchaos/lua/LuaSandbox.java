@@ -3,6 +3,7 @@ package com.codelabchaos.lua;
 import org.luaj.vm2.Globals;
 import org.luaj.vm2.LoadState;
 import org.luaj.vm2.LuaError;
+import org.luaj.vm2.LuaTable;
 import org.luaj.vm2.LuaValue;
 import org.luaj.vm2.Varargs;
 import org.luaj.vm2.compiler.LuaC;
@@ -14,8 +15,10 @@ import org.luaj.vm2.lib.OneArgFunction;
 import org.luaj.vm2.lib.PackageLib;
 import org.luaj.vm2.lib.StringLib;
 import org.luaj.vm2.lib.TableLib;
+import org.luaj.vm2.lib.VarArgFunction;
 
 import javax.annotation.Nonnull;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -172,6 +175,74 @@ public final class LuaSandbox {
                 return LuaValue.NIL;
             }
         });
+        globals.set("player", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.player()));
+            }
+        });
+        globals.set("get_block", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> LuaValue.valueOf(host.getBlock(
+                        args.checkint(1), args.checkint(2), args.checkint(3))));
+            }
+        });
+        globals.set("set_block", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> LuaValue.valueOf(host.setBlock(
+                        args.checkint(1), args.checkint(2), args.checkint(3), args.checkjstring(4))));
+            }
+        });
+        globals.set("fill_box", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> LuaValue.valueOf(host.fillBox(
+                        args.checkint(1), args.checkint(2), args.checkint(3),
+                        args.checkint(4), args.checkint(5), args.checkint(6),
+                        args.checkjstring(7))));
+            }
+        });
+        globals.set("place_prefab", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.placePrefab(
+                        args.checkjstring(1), args.checkint(2), args.checkint(3), args.checkint(4))));
+            }
+        });
+        globals.set("particle", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> LuaValue.valueOf(host.particle(
+                        args.checkjstring(1), args.checkdouble(2), args.checkdouble(3), args.checkdouble(4))));
+            }
+        });
+        globals.set("get_time", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.getTime()));
+            }
+        });
+    }
+
+    @Nonnull
+    private static LuaValue callHost(@Nonnull HostCall call) {
+        try {
+            return call.call();
+        } catch (LuaError e) {
+            throw e;
+        } catch (Throwable t) {
+            String message = t.getMessage();
+            throw new LuaError(message == null || message.isBlank()
+                    ? t.getClass().getSimpleName()
+                    : message);
+        }
+    }
+
+    @FunctionalInterface
+    private interface HostCall {
+        @Nonnull LuaValue call();
     }
 
     /**
@@ -242,6 +313,20 @@ public final class LuaSandbox {
         if (value == null) return LuaValue.NIL;
         if (value instanceof Number n) return LuaValue.valueOf(n.doubleValue());
         if (value instanceof Boolean b) return LuaValue.valueOf(b);
+        if (value instanceof Map<?, ?> m) {
+            LuaTable table = new LuaTable();
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                if (e.getKey() != null) table.set(String.valueOf(e.getKey()), toLua(e.getValue()));
+            }
+            return table;
+        }
+        if (value instanceof List<?> list) {
+            LuaTable table = new LuaTable();
+            for (int i = 0; i < list.size(); i++) {
+                table.set(i + 1, toLua(list.get(i)));
+            }
+            return table;
+        }
         return LuaValue.valueOf(String.valueOf(value));
     }
 

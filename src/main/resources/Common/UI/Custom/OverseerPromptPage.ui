@@ -5,7 +5,7 @@ Group {
     LayoutMode: Full;
 
     Group #OverseerPanel {
-        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 560);
+        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 840);
         Background: (Color: #1a1a2e(0.97));
         LayoutMode: Top;
         Padding: (Full: 20);
@@ -27,6 +27,11 @@ Group {
                 Anchor: (Top: 32, Left: 0, Right: 36, Height: 14);
                 Style: (FontSize: 11, TextColor: #888888, HorizontalAlignment: Start);
                 Text: "Press ESC, click outside, or X to close";
+            }
+
+            Group #FontSizer {
+                Anchor: (Top: 0, Right: 40, Width: 104, Height: 28);
+                LayoutMode: Left;
             }
 
             // Close X — sits in the top-right corner regardless of header content.
@@ -66,37 +71,6 @@ Group {
         Group #Composer {
             Anchor: (Top: 10, Height: 40);
             LayoutMode: Left;
-
-            TextField #PromptField {
-                FlexWeight: 1;
-                Anchor: (Right: 10, Height: 40);
-                Background: (Color: #2a2a3e);
-                Padding: (Horizontal: 12, Vertical: 8);
-                Style: (FontSize: 14, TextColor: #ffffff);
-                PlaceholderStyle: (FontSize: 14, TextColor: #888888);
-                PlaceholderText: "Ask the Overseer... (Enter to send)";
-                AutoFocus: true;
-                MaxLength: 500;
-            }
-
-            TextButton #SendButton {
-                Anchor: (Width: 100, Height: 40);
-                Style: (
-                    Default: (
-                        Background: (Color: #0f3460),
-                        LabelStyle: (FontSize: 14, TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)
-                    ),
-                    Hovered: (
-                        Background: (Color: #1a5a90),
-                        LabelStyle: (FontSize: 14, TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)
-                    ),
-                    Disabled: (
-                        Background: (Color: #1a1a2e),
-                        LabelStyle: (FontSize: 14, TextColor: #555555, HorizontalAlignment: Center, VerticalAlignment: Center)
-                    )
-                );
-                Text: "Send";
-            }
         }
     }
 }

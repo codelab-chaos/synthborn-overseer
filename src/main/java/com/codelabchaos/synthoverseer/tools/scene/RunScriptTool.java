@@ -4,10 +4,12 @@ import com.codelabchaos.lua.LuaHost;
 import com.codelabchaos.lua.LuaSandbox;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.llm.Json;
+import com.codelabchaos.synthoverseer.scene.HytaleLuaHost;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
+import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 
 import javax.annotation.Nonnull;
 import java.util.Collections;
@@ -31,9 +33,10 @@ public final class RunScriptTool implements Tool {
     private static final String DESCRIPTION =
             "Run a saved scene script by name (optionally overriding its params), OR run inline "
                     + "Lua via the 'lua' arg for a quick test. Returns the script's say() output "
-                    + "and final status. Same sandbox as save_script (say/wait, string/table/math; "
-                    + "no io/os/require). Long/infinite loops are aborted by the time + instruction "
-                    + "caps.";
+                    + "and final status. Host API includes say, wait, player, get_block, "
+                    + "set_block, fill_box, place_prefab, particle, and get_time; call lua_api "
+                    + "for signatures/examples. Long/infinite loops are aborted by the time + "
+                    + "instruction caps.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{"
@@ -45,9 +48,11 @@ public final class RunScriptTool implements Tool {
                     + "a named script, e.g. {\\\"count\\\":5}. Values bind as globals.\"}}}";
 
     private final ScriptCatalog catalog;
+    private final PlacementJournal journal;
 
-    public RunScriptTool(@Nonnull ScriptCatalog catalog) {
+    public RunScriptTool(@Nonnull ScriptCatalog catalog, @Nonnull PlacementJournal journal) {
         this.catalog = catalog;
+        this.journal = journal;
     }
 
     @Override @Nonnull public String name() { return NAME; }
@@ -92,7 +97,7 @@ public final class RunScriptTool implements Tool {
         }
 
         List<String> out = Collections.synchronizedList(new java.util.ArrayList<>());
-        LuaHost host = out::add;
+        LuaHost host = new HytaleLuaHost(context, journal, out::add);
         LuaSandbox engine = new LuaSandbox(host);
         AtomicBoolean cancelled = new AtomicBoolean(false);
 

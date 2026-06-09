@@ -1,6 +1,7 @@
 package com.codelabchaos.lua;
 
 import javax.annotation.Nonnull;
+import java.util.Map;
 
 /**
  * The callback surface a sandboxed Lua script ({@link LuaSandbox}) is allowed to reach. This is
@@ -19,4 +20,37 @@ public interface LuaHost {
 
     /** Emit a line of output. The host decides where it goes (chat, log, test buffer, …). */
     void say(@Nonnull String message);
+
+    @Nonnull
+    default Map<String, Object> player() {
+        throw new UnsupportedOperationException("player() is unavailable in this host");
+    }
+
+    @Nonnull
+    default String getBlock(int x, int y, int z) {
+        throw new UnsupportedOperationException("get_block() is unavailable in this host");
+    }
+
+    default boolean setBlock(int x, int y, int z, @Nonnull String blockId) {
+        throw new UnsupportedOperationException("set_block() is unavailable in this host");
+    }
+
+    default int fillBox(int x1, int y1, int z1, int x2, int y2, int z2,
+                        @Nonnull String blockId) {
+        throw new UnsupportedOperationException("fill_box() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> placePrefab(@Nonnull String prefabId, int x, int y, int z) {
+        throw new UnsupportedOperationException("place_prefab() is unavailable in this host");
+    }
+
+    default boolean particle(@Nonnull String particleId, double x, double y, double z) {
+        throw new UnsupportedOperationException("particle() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> getTime() {
+        throw new UnsupportedOperationException("get_time() is unavailable in this host");
+    }
 }

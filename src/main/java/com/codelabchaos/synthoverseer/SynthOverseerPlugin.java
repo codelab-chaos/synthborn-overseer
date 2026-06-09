@@ -28,6 +28,7 @@ import com.codelabchaos.synthoverseer.commands.OsScriptCommand;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
+import com.codelabchaos.synthoverseer.tools.scene.CheckScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.DeleteScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.ListScriptsTool;
 import com.codelabchaos.synthoverseer.tools.scene.LuaApiTool;
@@ -407,7 +408,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // the plugin instance for the /os-test-village command (which bypasses the LLM).
         currentVillageStore = new CurrentVillageStore();
 
-        // Scene DSL script catalog (overseer-docs/dsl-research.md §12.6, lua-dsl-reference.md).
+        // Scene DSL script catalog (overseer-docs/dsl-research.md §12.6,
+        // src/main/resources/synthoverseer/lua-sdk-reference.md).
         // JSON-wrapped Lua scripts under <save>/mods/synthoverseer/scripts/ — the Overseer's own
         // create-and-reuse folder. Created (empty) if absent; bundled samples seed on first load.
         // Built here (ahead of the tool list) because the *_script tools take it as a ctor arg.
@@ -472,7 +474,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListScriptsTool(scriptCatalog),
                 new ReadScriptTool(scriptCatalog),
                 new SaveScriptTool(scriptCatalog),
-                new RunScriptTool(scriptCatalog),
+                new CheckScriptTool(scriptCatalog),
+                new RunScriptTool(scriptCatalog, placementJournal),
                 new DeleteScriptTool(scriptCatalog),
                 // Crafting tools (B-1, 2026-05-29). Read-only; cross-reference
                 // CraftingRecipe.getAssetMap() and the player's inventory.

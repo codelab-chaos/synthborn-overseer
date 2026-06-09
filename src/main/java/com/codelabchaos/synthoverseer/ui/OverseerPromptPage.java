@@ -55,6 +55,10 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
     private static final Logger LOG = Logger.getLogger(OverseerPromptPage.class.getName());
     private static final int MAX_HISTORY = 50;
+    private static final int DEFAULT_UI_FONT_SIZE = 13;
+    private static final int MIN_UI_FONT_SIZE = 11;
+    private static final int MAX_UI_FONT_SIZE = 18;
+    private static final int BUBBLE_WIDTH = 640;
 
     /** Mirrors {@code OsCommand.SYSTEM_PROMPT}; kept distinct so the UI surface can evolve its tone. */
     private static final String SYSTEM_PROMPT =
@@ -97,6 +101,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     private final List<ChatMsg> history = new ArrayList<>();
     private boolean thinking = false;
     private String progressText = "";
+    private int uiFontSize = DEFAULT_UI_FONT_SIZE;
     /**
      * Set true in {@link #onDismiss}. Pipeline callbacks (progress + completion) capture
      * {@code this} via lambda, so the page stays referenced until the in-flight LLM call
@@ -127,29 +132,41 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         List<ChatMsg> snapshot;
         boolean currentlyThinking;
         String currentProgress;
+        int currentFontSize;
         synchronized (lock) {
             loadPersistedHistoryLocked(ref, store);
             snapshot = new ArrayList<>(history);
             currentlyThinking = thinking;
             currentProgress = progressText;
+            currentFontSize = uiFontSize;
         }
 
         cmd.clear("#MessageList");
         for (ChatMsg msg : snapshot) {
-            cmd.appendInline("#MessageList", buildRow(msg));
+            cmd.appendInline("#MessageList", buildRow(msg, currentFontSize));
         }
         if (currentlyThinking) {
             String text = currentProgress == null || currentProgress.isBlank() ? "Thinking..." : currentProgress;
-            cmd.appendInline("#MessageList", buildRow(new ChatMsg(Role.STATUS, text)));
+            cmd.appendInline("#MessageList", buildRow(new ChatMsg(Role.STATUS, text), currentFontSize));
         }
 
+        cmd.clear("#FontSizer");
+        cmd.appendInline("#FontSizer", buildFontSizer(currentFontSize));
+        cmd.clear("#Composer");
+        cmd.appendInline("#Composer", buildComposer(currentFontSize));
         cmd.set("#SendButton.Disabled", currentlyThinking);
+        cmd.set("#FontDownButton.Disabled", currentFontSize <= MIN_UI_FONT_SIZE);
+        cmd.set("#FontUpButton.Disabled", currentFontSize >= MAX_UI_FONT_SIZE);
 
         EventData sendPayload = EventData.of("Action", "send").append("@Prompt", "#PromptField.Value");
         events.addEventBinding(CustomUIEventBindingType.Activating, "#SendButton", sendPayload, false);
         events.addEventBinding(CustomUIEventBindingType.Validating, "#PromptField", sendPayload, false);
         events.addEventBinding(CustomUIEventBindingType.Activating, "#CloseButton",
                 EventData.of("Action", "close"), false);
+        events.addEventBinding(CustomUIEventBindingType.Activating, "#FontDownButton",
+                EventData.of("Action", "font_down"), false);
+        events.addEventBinding(CustomUIEventBindingType.Activating, "#FontUpButton",
+                EventData.of("Action", "font_up"), false);
     }
 
     @Override
@@ -157,6 +174,14 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                                 @Nonnull OverseerPromptData data) {
         if ("close".equals(data.action)) {
             close();
+            return;
+        }
+        if ("font_down".equals(data.action) || "font_up".equals(data.action)) {
+            synchronized (lock) {
+                int delta = "font_up".equals(data.action) ? 1 : -1;
+                uiFontSize = clamp(uiFontSize + delta, MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);
+            }
+            rebuild();
             return;
         }
         if (!"send".equals(data.action)) return;
@@ -312,7 +337,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
      * <p>Author label alignment matches the bubble side so the name reads visually attached.
      * Body text on the user side right-aligns for the same reason.
      */
-    private static String buildRow(ChatMsg msg) {
+    private static String buildRow(ChatMsg msg, int fontSize) {
         boolean isUser = msg.role() == Role.USER;
 
         String author = switch (msg.role()) {
@@ -341,12 +366,11 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         // - USER: anchored to the right edge with fixed width
         // - ASSISTANT: anchored to the left edge with fixed width
         // - SYSTEM: stretched edge-to-edge for a banner feel
-        // Width 420 fits inside the docked 560-px drawer's inner MessageList area
-        // (560 panel - 40 panel padding - 24 list padding = 496 inner width) while leaving
+        // Width fits inside the docked drawer's inner MessageList area while leaving
         // a visible asymmetric margin on the opposite side.
         String bubbleAnchor = isUser
-                ? "(Right: 0, Width: 420, Top: 0, Bottom: 0)"
-                : "(Left: 0, Width: 420, Top: 0, Bottom: 0)";
+                ? "(Right: 0, Width: " + BUBBLE_WIDTH + ", Top: 0, Bottom: 0)"
+                : "(Left: 0, Width: " + BUBBLE_WIDTH + ", Top: 0, Bottom: 0)";
 
         // Body uses Label + Wrap: true (NOT MultilineTextField). The MTF experiment
         // (customui-learnings.md, 2026-05-28) confirmed that MTF.AutoGrow does not push the
@@ -363,26 +387,86 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         String body = MarkdownRenderer.strip(msg.text());
         boolean hasTools = msg.role() == Role.ASSISTANT && !msg.tools().isEmpty();
         String toolText = hasTools ? "tools: " + String.join(", ", msg.tools()) : "";
-        int bodyLines = wrappedLines(body, 52);
-        int toolLines = hasTools ? wrappedLines(toolText, 58) : 0;
-        int bodyHeight = Math.min(184, Math.max(36, bodyLines * 17));
-        int toolsHeight = hasTools ? Math.min(44, Math.max(13, toolLines * 13)) : 0;
+        int charsPerLine = charsPerLine(BUBBLE_WIDTH - 24, fontSize);
+        int bodyLines = wrappedLines(body, charsPerLine);
+        int toolFontSize = Math.max(9, fontSize - 3);
+        int toolLines = hasTools ? wrappedLines(toolText, charsPerLine(BUBBLE_WIDTH - 24, toolFontSize)) : 0;
+        int lineHeight = fontSize + 5;
+        int toolLineHeight = toolFontSize + 3;
+        int bodyHeight = Math.min(260, Math.max(lineHeight * 2, bodyLines * lineHeight));
+        int toolsHeight = hasTools ? Math.min(64, Math.max(toolLineHeight, toolLines * toolLineHeight)) : 0;
         int bubbleHeight = 16 + 14 + 4 + bodyHeight + (hasTools ? 6 + toolsHeight : 0);
         int rowHeight = bubbleHeight + 14;
         String toolsLine = hasTools
-                ? "Label { Anchor: (Height: " + toolsHeight + ", Top: 6); Style: (FontSize: 10, TextColor: #90a4ae, HorizontalAlignment: "
+                ? "Label { Anchor: (Height: " + toolsHeight + ", Top: 6); Style: (FontSize: " + toolFontSize + ", TextColor: #90a4ae, HorizontalAlignment: "
                     + textAlign + ", Wrap: true); Text: \"" + escape(toolText) + "\"; }"
                 : "";
+        String bodyMarkup = bodyLabels(body, fontSize, textAlign, charsPerLine, bodyHeight, lineHeight);
         return "Group { Anchor: (Height: " + rowHeight + ", Bottom: 16); LayoutMode: Full;"
                 + "Group { Anchor: " + bubbleAnchor + "; Padding: (Horizontal: 12, Vertical: 8); LayoutMode: Top;"
                 + "Background: (Color: " + bubbleBg + ");"
                 + "Label { Anchor: (Height: 14); Style: (FontSize: 11, TextColor: " + authorColor
                 + ", FontName: \"Secondary\", HorizontalAlignment: " + textAlign + "); Text: \"" + escape(author) + "\"; }"
-                + "Label { Anchor: (Top: 4, Height: " + bodyHeight + "); Style: (FontSize: 13, TextColor: #e8e8ec, HorizontalAlignment: " + textAlign + ", Wrap: true);"
-                + " Text: \"" + escape(body) + "\"; }"
+                + bodyMarkup
                 + toolsLine
                 + "}"
                 + "}";
+    }
+
+    private static String bodyLabels(String body, int fontSize, String textAlign, int charsPerLine,
+                                     int bodyHeight, int lineHeight) {
+        StringBuilder out = new StringBuilder();
+        out.append("Group { Anchor: (Top: 4, Height: ").append(bodyHeight)
+                .append("); LayoutMode: Top;");
+        int used = 0;
+        String[] paragraphs = body.split("\\R", -1);
+        for (String paragraph : paragraphs) {
+            int lines = Math.max(1, wrappedLines(paragraph, charsPerLine));
+            int height = Math.max(lineHeight, lines * lineHeight);
+            if (used + height > bodyHeight) {
+                height = Math.max(lineHeight, bodyHeight - used);
+            }
+            if (height <= 0) break;
+            used += height;
+            out.append("Label { Anchor: (Height: ").append(height)
+                    .append("); Style: (FontSize: ").append(fontSize)
+                    .append(", TextColor: #e8e8ec, HorizontalAlignment: ").append(textAlign)
+                    .append(", Wrap: true); Text: \"")
+                    .append(escape(paragraph.isBlank() ? " " : paragraph))
+                    .append("\"; }");
+        }
+        out.append("}");
+        return out.toString();
+    }
+
+    private static String buildComposer(int fontSize) {
+        int promptFont = fontSize + 1;
+        return ""
+                + "TextField #PromptField { FlexWeight: 1; Anchor: (Right: 10, Height: 40); Background: (Color: #2a2a3e);"
+                + "Padding: (Horizontal: 12, Vertical: 8); Style: (FontSize: " + promptFont + ", TextColor: #ffffff);"
+                + "PlaceholderStyle: (FontSize: " + promptFont + ", TextColor: #888888);"
+                + "PlaceholderText: \"Ask the Overseer... (Enter to send)\"; AutoFocus: true; MaxLength: 500; }"
+                + "TextButton #SendButton { Anchor: (Width: 100, Height: 40); Style: ("
+                + "Default: (Background: (Color: #0f3460), LabelStyle: (FontSize: " + promptFont + ", TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)),"
+                + "Hovered: (Background: (Color: #1a5a90), LabelStyle: (FontSize: " + promptFont + ", TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)),"
+                + "Disabled: (Background: (Color: #1a1a2e), LabelStyle: (FontSize: " + promptFont + ", TextColor: #555555, HorizontalAlignment: Center, VerticalAlignment: Center))"
+                + "); Text: \"Send\"; }";
+    }
+
+    private static String buildFontSizer(int fontSize) {
+        int controlFont = Math.max(12, fontSize);
+        return ""
+                + fontButton("FontDownButton", "A-", controlFont, "(Right: 4, Width: 32, Height: 28)")
+                + "Label #FontSizeLabel { Anchor: (Right: 4, Width: 28, Height: 28); Style: (FontSize: 12, TextColor: #90a4ae, HorizontalAlignment: Center, VerticalAlignment: Center); Text: \"" + fontSize + "\"; }"
+                + fontButton("FontUpButton", "A+", controlFont, "(Width: 32, Height: 28)");
+    }
+
+    private static String fontButton(String id, String text, int fontSize, String anchor) {
+        return "TextButton #" + id + " { Anchor: " + anchor + "; Style: ("
+                + "Default: (Background: (Color: #1a2a3a), LabelStyle: (FontSize: " + fontSize + ", TextColor: #cfd8dc, HorizontalAlignment: Center, VerticalAlignment: Center)),"
+                + "Hovered: (Background: (Color: #23445f), LabelStyle: (FontSize: " + fontSize + ", TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)),"
+                + "Disabled: (Background: (Color: #101923), LabelStyle: (FontSize: " + fontSize + ", TextColor: #536d78, HorizontalAlignment: Center, VerticalAlignment: Center))"
+                + "); Text: \"" + text + "\"; }";
     }
 
     private void loadPersistedHistoryLocked(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
@@ -429,6 +513,14 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
             lines += Math.max(1, (len + charsPerLine - 1) / charsPerLine);
         }
         return lines;
+    }
+
+    private static int charsPerLine(int pixelWidth, int fontSize) {
+        return Math.max(12, (int) Math.floor(pixelWidth / Math.max(6.0, fontSize * 0.55)));
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static String escape(String s) {

@@ -152,11 +152,14 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
         cmd.clear("#FontSizer");
         cmd.appendInline("#FontSizer", buildFontSizer(currentFontSize));
-        cmd.clear("#Composer");
-        cmd.appendInline("#Composer", buildComposer(currentFontSize));
         cmd.set("#SendButton.Disabled", currentlyThinking);
         cmd.set("#FontDownButton.Disabled", currentFontSize <= MIN_UI_FONT_SIZE);
         cmd.set("#FontUpButton.Disabled", currentFontSize >= MAX_UI_FONT_SIZE);
+        cmd.set("#PromptField.Style.FontSize", currentFontSize + 1);
+        cmd.set("#PromptField.PlaceholderStyle.FontSize", currentFontSize + 1);
+        cmd.set("#SendButton.Style.Default.LabelStyle.FontSize", currentFontSize + 1);
+        cmd.set("#SendButton.Style.Hovered.LabelStyle.FontSize", currentFontSize + 1);
+        cmd.set("#SendButton.Style.Disabled.LabelStyle.FontSize", currentFontSize + 1);
 
         EventData sendPayload = EventData.of("Action", "send").append("@Prompt", "#PromptField.Value");
         events.addEventBinding(CustomUIEventBindingType.Activating, "#SendButton", sendPayload, false);
@@ -437,20 +440,6 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         }
         out.append("}");
         return out.toString();
-    }
-
-    private static String buildComposer(int fontSize) {
-        int promptFont = fontSize + 1;
-        return ""
-                + "TextField #PromptField { FlexWeight: 1; Anchor: (Right: 10, Height: 40); Background: (Color: #2a2a3e);"
-                + "Padding: (Horizontal: 12, Vertical: 8); Style: (FontSize: " + promptFont + ", TextColor: #ffffff);"
-                + "PlaceholderStyle: (FontSize: " + promptFont + ", TextColor: #888888);"
-                + "PlaceholderText: \"Ask the Overseer... (Enter to send)\"; AutoFocus: true; MaxLength: 500; }"
-                + "TextButton #SendButton { Anchor: (Width: 100, Height: 40); Style: ("
-                + "Default: (Background: (Color: #0f3460), LabelStyle: (FontSize: " + promptFont + ", TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)),"
-                + "Hovered: (Background: (Color: #1a5a90), LabelStyle: (FontSize: " + promptFont + ", TextColor: #ffffff, HorizontalAlignment: Center, VerticalAlignment: Center)),"
-                + "Disabled: (Background: (Color: #1a1a2e), LabelStyle: (FontSize: " + promptFont + ", TextColor: #555555, HorizontalAlignment: Center, VerticalAlignment: Center))"
-                + "); Text: \"Send\"; }";
     }
 
     private static String buildFontSizer(int fontSize) {

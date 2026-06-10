@@ -1,0 +1,16 @@
+{
+  "name": "hello",
+  "description": "Smoke test: greet, count to N with waits, prove sandbox + control flow.",
+  "version": 1,
+  "params": [
+    { "name": "times", "type": "int", "default": 3 }
+  ],
+  "lua": [
+    "say('Overseer scene engine online.')",
+    "for i = 1, times do",
+    "  say('tick ' .. i .. ' of ' .. times)",
+    "  wait(400)",
+    "end",
+    "say('hello scene done.')"
+  ]
+}

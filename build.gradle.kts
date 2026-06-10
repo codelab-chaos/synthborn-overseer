@@ -15,6 +15,11 @@ dependencies {
     // Keep this in sync with the "ServerVersion" range in src/main/resources/manifest.json.
     compileOnly("com.hypixel.hytale:Server:0.5.4")
 
+    // Embedded Lua engine for the Overseer Scene DSL (overseer-docs/dsl-research.md §12.5-12.6).
+    // Pure Java, ~500KB, zero transitive deps. Bundled into the plugin jar by the fatJar task
+    // below (shades all of runtimeClasspath), so no shadow plugin / relocation needed.
+    implementation("org.luaj:luaj-jse:3.0.1")
+
     testImplementation(platform("org.junit:junit-bom:5.10.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("com.hypixel.hytale:Server:0.5.4")

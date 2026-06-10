@@ -52,6 +52,14 @@ public final class OverseerConfig {
      * commands like {@code op}, {@code stop}, {@code kick}.
      */
     public static final String PROP_EXEC_DENYLIST = "overseer.exec.denylist";
+    /**
+     * Whether the Lua Scene DSL ({@code /os-script}, {@link com.codelabchaos.lua.LuaSandbox}) is
+     * enabled. Default-ON — unlike the default-deny tools, this is a first-class feature we want
+     * available unless an operator opts out. Resolution: property → env → file → default.
+     */
+    public static final String PROP_LUASCRIPT_ENABLED = "overseer.luascript.enabled";
+    public static final String ENV_LUASCRIPT_ENABLED = "OVERSEER_LUASCRIPT_ENABLED";
+    public static final boolean DEFAULT_LUASCRIPT_ENABLED = true;
 
     public static final String ENV_BASE_URL = "OVERSEER_LLM_BASE_URL";
     public static final String ENV_API_KEY = "OVERSEER_LLM_API_KEY";
@@ -74,13 +82,15 @@ public final class OverseerConfig {
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
     private final java.util.Set<String> execDenylist;
+    private final boolean luaScriptEnabled;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
                            java.util.List<String> providerOrder, boolean allowFallbacks,
                            String activeProfile,
                            Map<String, Boolean> contextOverrides,
                            Map<String, Boolean> toolOverrides,
-                           java.util.Set<String> execDenylist) {
+                           java.util.Set<String> execDenylist,
+                           boolean luaScriptEnabled) {
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
         this.model = model;
@@ -91,6 +101,7 @@ public final class OverseerConfig {
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
         this.execDenylist = java.util.Set.copyOf(execDenylist);
+        this.luaScriptEnabled = luaScriptEnabled;
     }
 
     /** Load configuration from the live JVM (system properties + env vars only). */
@@ -177,9 +188,15 @@ public final class OverseerConfig {
             }
         }
 
+        // Lua Scene DSL toggle. Default-ON (DEFAULT_LUASCRIPT_ENABLED). property → env → file.
+        Boolean luaEnabled = parseBooleanOrNull(reader.getProperty(PROP_LUASCRIPT_ENABLED));
+        if (luaEnabled == null) luaEnabled = parseBooleanOrNull(reader.getEnv(ENV_LUASCRIPT_ENABLED));
+        if (luaEnabled == null) luaEnabled = file.getBoolean("luascript.enabled");
+        boolean luaScriptEnabled = luaEnabled != null ? luaEnabled : DEFAULT_LUASCRIPT_ENABLED;
+
         return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, providerOrder, allowFallbacks,
                 activeProfile,
-                overrides, toolOverrides, execDenylist);
+                overrides, toolOverrides, execDenylist, luaScriptEnabled);
     }
 
     /** Backwards-compatible overload; equivalent to {@code load(reader, ConfigFileSource.EMPTY)}. */
@@ -216,6 +233,9 @@ public final class OverseerConfig {
 
     /** Head-words of console commands the exec_command tool will refuse. Empty = no restriction. */
     public java.util.Set<String> execDenylist() { return execDenylist; }
+
+    /** Whether the Lua Scene DSL ({@code /os-script}) is enabled. Default-ON. */
+    public boolean isLuaScriptEnabled() { return luaScriptEnabled; }
 
     /**
      * Whether the LLM client should fall back to the stub. Stub-mode applies whenever the

@@ -5,7 +5,7 @@ Group {
     LayoutMode: Full;
 
     Group #OverseerPanel {
-        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 560);
+        Anchor: (Right: 0, Top: 0, Bottom: 0, Width: 840);
         Background: (Color: #1a1a2e(0.97));
         LayoutMode: Top;
         Padding: (Full: 20);
@@ -27,6 +27,11 @@ Group {
                 Anchor: (Top: 32, Left: 0, Right: 36, Height: 14);
                 Style: (FontSize: 11, TextColor: #888888, HorizontalAlignment: Start);
                 Text: "Press ESC, click outside, or X to close";
+            }
+
+            Group #FontSizer {
+                Anchor: (Top: 0, Right: 40, Width: 104, Height: 28);
+                LayoutMode: Left;
             }
 
             // Close X — sits in the top-right corner regardless of header content.

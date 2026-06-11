@@ -34,7 +34,7 @@ import java.util.UUID;
  *     prefers-tudor-builds (preference) — Player prefers Tudor / English country aesthetic
  *     main-base-coords (location) — Main base at (-240, 141, -7)
  *   world scope:
- *     village-needs-flat-ground (feedback) — Pre-scan flat patches before propose_village
+ *     village-needs-flat-ground (feedback) — Plan markers before placing village structures
  * </pre>
  *
  * If the player has no memories AND there are no world memories, this provider returns null

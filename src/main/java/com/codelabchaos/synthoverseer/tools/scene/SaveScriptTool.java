@@ -27,7 +27,7 @@ public final class SaveScriptTool implements Tool {
                     + "error it is NOT saved and you get the error to fix.\n"
                     + "SANDBOX: standard Lua control flow + locals + the string/table/math/bit32 "
                     + "libraries. Host functions include say, wait, player, get_block, set_block, "
-                    + "fill_box, place_prefab, particle, and get_time. "
+                    + "temp_block, fill_box, place_prefab, particle, and get_time. "
                     + "Declared params are bound as globals (param 'count' → use `count`).\n"
                     + "BLOCKED — do not use: io, os, require, package, load/loadfile/dofile, print, "
                     + "coroutine, debug.\n"

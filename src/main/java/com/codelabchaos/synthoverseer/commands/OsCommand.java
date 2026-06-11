@@ -78,9 +78,23 @@ public class OsCommand extends AbstractWorldCommand {
 
     @Override
     protected void execute(@Nonnull CommandContext context, @Nonnull World world, @Nonnull Store<EntityStore> store) {
-        String fullInput = context.getInputString();
-        String[] split = fullInput.trim().split("\\s+", 2);
-        String userPrompt = split.length >= 2 ? split[1].trim() : "";
+        String fullInput = context.getInputString() == null ? "" : context.getInputString().trim();
+        if (fullInput.startsWith("/")) fullInput = fullInput.substring(1).trim();
+        String normalizedInput = fullInput.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z]+", " ").trim();
+        String userPrompt;
+        if (fullInput.equalsIgnoreCase("os")) {
+            userPrompt = "";
+        } else if (fullInput.toLowerCase(java.util.Locale.ROOT).startsWith("os ")) {
+            userPrompt = fullInput.substring(3).trim();
+        } else {
+            // Some command paths (notably SynthRCON) pass only the arguments to the command.
+            userPrompt = fullInput;
+        }
+
+        if (normalizedInput.equals("commands") || normalizedInput.equals("os commands")) {
+            dumpCommandSheet(context, store);
+            return;
+        }
 
         if (userPrompt.isEmpty()) {
             context.sendMessage(Message.raw("Usage: /os <prompt>  |  /os status  |  /os ui  |  /os commands").color(Color.YELLOW));
@@ -94,11 +108,6 @@ public class OsCommand extends AbstractWorldCommand {
 
         if (userPrompt.equalsIgnoreCase("ui")) {
             openPromptUi(context, world, store);
-            return;
-        }
-
-        if (userPrompt.equalsIgnoreCase("commands")) {
-            dumpCommandSheet(context, store);
             return;
         }
 
@@ -187,8 +196,8 @@ public class OsCommand extends AbstractWorldCommand {
     }
 
     /**
-     * Dump a markdown cheat sheet of every registered console command to
-     * {@code <save>/mods/synthoverseer/console-commands.md}. Sender-keyed usage strings use
+     * Dump markdown, JSON, and text command catalogs to
+     * {@code <save>/mods/synthoverseer/console-commands.*}. Sender-keyed usage strings use
      * the caller's sender so the rendered output matches what they'd see if they typed each
      * command themselves. The sheet is comprehensive — it lists every command in the
      * registry regardless of caller permissions; the "Permission groups" line carries the
@@ -211,7 +220,7 @@ public class OsCommand extends AbstractWorldCommand {
 
         java.nio.file.Path out;
         try {
-            out = plugin.synthoverseerDir().resolve("console-commands.md");
+            out = plugin.synthoverseerDir();
         } catch (Throwable t) {
             context.sendMessage(Message.raw("Could not resolve output path: " + t.getMessage()).color(Color.RED));
             return;
@@ -219,7 +228,7 @@ public class OsCommand extends AbstractWorldCommand {
 
         String result;
         try {
-            result = com.codelabchaos.synthoverseer.tools.exec.CommandSheetGenerator.generate(out, sender);
+            result = com.codelabchaos.synthoverseer.tools.exec.CommandSheetGenerator.generateAll(out, sender);
         } catch (java.io.IOException e) {
             context.sendMessage(Message.raw("[overseer] cheat-sheet generation failed: " + e.getMessage()).color(Color.RED));
             return;

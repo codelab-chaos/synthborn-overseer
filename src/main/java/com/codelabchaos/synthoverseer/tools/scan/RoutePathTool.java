@@ -27,8 +27,7 @@ import java.util.logging.Logger;
 /**
  * LLM-facing standalone path router (Story 4.15). Routes a single-block-wide path between
  * two world coords via A* over the buildable surface, then stamps the path block into the
- * world. Same {@link PathRouter} engine the village compiler uses for auto-routed paths in
- * {@code materialize_village} — different consumer, same algorithm.
+ * world. Uses the same pure {@link PathRouter} engine that other spatial tools can reuse.
  *
  * <h2>What the LLM uses this for</h2>
  *
@@ -97,8 +96,8 @@ public final class RoutePathTool implements Tool {
             "Route a single-block-wide path between two world coordinates over the buildable "
                     + "surface (soil + rock cells), placing the supplied block at each step. "
                     + "Use for 'build a marble path from A to B', 'lay a stone trail through "
-                    + "the forest', 'connect the village to the temple', or ad-hoc connections "
-                    + "after materialize_village places buildings. Path follows terrain top Y "
+                    + "the forest', 'connect the village to the temple', or ad-hoc connections. "
+                    + "Path follows terrain top Y "
                     + "(slope tolerance ±1 per step); routes around water, structures, foliage, "
                     + "snow. Max Manhattan distance " + MAX_MANHATTAN_DISTANCE + " blocks "
                     + "(scan budget). Coords are absolute world coords, not offsets from "

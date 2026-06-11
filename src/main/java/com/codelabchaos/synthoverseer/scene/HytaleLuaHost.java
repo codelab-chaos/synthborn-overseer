@@ -4,11 +4,13 @@ import com.codelabchaos.lua.LuaHost;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.place.BlockSnapshots;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
+import com.codelabchaos.synthoverseer.tools.place.ground.GazeRaycast;
 import com.codelabchaos.synthoverseer.tools.surroundings.BlockNameRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.ResourceType;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
+import com.hypixel.hytale.math.vector.Rotation3f;
 import com.hypixel.hytale.protocol.Color;
 import com.hypixel.hytale.protocol.Direction;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
@@ -51,6 +53,8 @@ public final class HytaleLuaHost implements LuaHost {
 
     private static final long WORLD_CALL_TIMEOUT_MS = 5_000L;
     private static final int MAX_FILL_VOLUME = 512;
+    private static final double RAY_STEP = 0.5D;
+    private static final double MAX_RAY_DISTANCE = 256.0D;
 
     private final ToolCallContext context;
     private final PlacementJournal journal;
@@ -111,8 +115,177 @@ public final class HytaleLuaHost implements LuaHost {
     }
 
     @Override
+    @Nullable
+    public Integer groundY(int x, int z) {
+        return onWorldThread(() -> {
+            WorldChunk chunk = context.world().getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(x, z));
+            if (chunk == null) return null;
+            int lx = x & 31;
+            int lz = z & 31;
+            for (int y = 255; y >= 0; y--) {
+                String id = names.name(chunk.getBlock(lx, y, lz));
+                if (!isAir(id)) {
+                    return y;
+                }
+            }
+            return null;
+        });
+    }
+
+    @Override
+    @Nonnull
+    public Map<String, Object> rayScan(double startX, double startY, double startZ,
+                                       double dx, double dy, double dz, double maxDist) {
+        return onWorldThread(() -> {
+            double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (length <= 0.000001D) throw new IllegalArgumentException("ray_scan direction must be non-zero");
+            double cappedDist = Math.max(0.0D, Math.min(maxDist, MAX_RAY_DISTANCE));
+            double nx = dx / length;
+            double ny = dy / length;
+            double nz = dz / length;
+
+            int lastX = Integer.MIN_VALUE;
+            int lastY = Integer.MIN_VALUE;
+            int lastZ = Integer.MIN_VALUE;
+            for (double d = 0.0D; d <= cappedDist; d += RAY_STEP) {
+                int x = (int) Math.floor(startX + nx * d);
+                int y = (int) Math.floor(startY + ny * d);
+                int z = (int) Math.floor(startZ + nz * d);
+                if (x == lastX && y == lastY && z == lastZ) continue;
+                lastX = x;
+                lastY = y;
+                lastZ = z;
+                if (y < 0 || y > 255) {
+                    return rayMiss("out_of_bounds", cappedDist);
+                }
+                WorldChunk chunk = context.world().getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(x, z));
+                if (chunk == null) {
+                    Map<String, Object> out = rayMiss("UNLOADED", cappedDist);
+                    out.put("x", x);
+                    out.put("y", y);
+                    out.put("z", z);
+                    out.put("d", d);
+                    return out;
+                }
+                String id = names.name(chunk.getBlock(x & 31, y, z & 31));
+                if (!isAir(id)) {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("hit", true);
+                    out.put("id", id);
+                    out.put("x", x);
+                    out.put("y", y);
+                    out.put("z", z);
+                    out.put("d", d);
+                    return out;
+                }
+            }
+            return rayMiss("no_hit", cappedDist);
+        });
+    }
+
+    @Override
+    @Nonnull
+    public Map<String, Object> lookTarget(double maxDist) {
+        return onWorldThread(() -> {
+            Ref<EntityStore> playerEntity = requirePlayer();
+            PlayerRef playerRef = context.store().getComponent(playerEntity, PlayerRef.getComponentType());
+            TransformComponent transform = context.store().getComponent(playerEntity, TransformComponent.getComponentType());
+            if (playerRef == null) throw new IllegalStateException("caller has no PlayerRef component");
+            if (transform == null) throw new IllegalStateException("caller has no TransformComponent");
+
+            var look = context.plugin().playerLookTracker().snapshot(playerRef, transform.getRotation());
+            Rotation3f rotation = look == null ? null : look.rotation();
+            if (rotation == null) {
+                Map<String, Object> out = rayMiss("no_rotation", clampLookDistance(maxDist));
+                out.put("source", "unavailable");
+                return out;
+            }
+
+            Vector3d pos = transform.getPosition();
+            Vector3d eye = new Vector3d(pos.x, pos.y + 1.6D, pos.z);
+            int capped = (int) Math.round(clampLookDistance(maxDist));
+            GazeRaycast.Hit hit = GazeRaycast.firstHit(context.world(), eye, rotation, capped, names);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("max_dist", capped);
+            out.put("yaw", (double) rotation.yaw());
+            out.put("pitch", (double) rotation.pitch());
+            out.put("source", look.source());
+            out.put("age_ms", look.ageMillis());
+            if (hit == null) {
+                out.put("hit", false);
+                out.put("reason", "no_hit");
+                return out;
+            }
+            out.put("hit", true);
+            out.put("id", hit.blockName());
+            out.put("x", hit.x());
+            out.put("y", hit.y());
+            out.put("z", hit.z());
+            out.put("d", hit.distance());
+            return out;
+        });
+    }
+
+    @Override
     public boolean setBlock(int x, int y, int z, @Nonnull String blockId) {
         return fillBox(x, y, z, x, y, z, blockId) == 1;
+    }
+
+    @Override
+    @Nonnull
+    public Map<String, Object> markerStack(int x, int y, int z, @Nonnull String blockId, int height) {
+        return onWorldThread(() -> {
+            int h = Math.max(1, Math.min(8, height));
+            if (y < 0 || y + h - 1 > 255) throw new IllegalArgumentException("marker_stack y out of bounds");
+            BlockType blockType = BlockType.fromString(blockId);
+            if (blockType == null || blockType.isUnknown()) {
+                throw new IllegalArgumentException("unknown block id '" + blockId + "'");
+            }
+            int rawId = BlockType.getBlockIdOrUnknown(blockId, "lua marker_stack", new Object[0]);
+            if (rawId == BlockType.UNKNOWN_ID) throw new IllegalArgumentException("unknown block id '" + blockId + "'");
+
+            int[] snapshot = BlockSnapshots.capture(context.world(), x, y, z, 1, h, 1);
+            int written = 0;
+            for (int dy = 0; dy < h; dy++) {
+                WorldChunk chunk = context.world().getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(x, z));
+                if (chunk == null) break;
+                chunk.setBlock(x & 31, y + dy, z & 31, rawId, blockType, 0, 0, 0);
+                chunk.markNeedsSaving();
+                written++;
+            }
+            long journalId = appendJournal("lua_marker_stack", blockId + " marker x" + written,
+                    x, y, z, new int[]{1, h, 1},
+                    x, y, z, 1, h, 1, snapshot);
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", written == h);
+            out.put("x", x);
+            out.put("y", y);
+            out.put("z", z);
+            out.put("height", h);
+            out.put("block", blockId);
+            out.put("placed", written);
+            if (journalId > 0) out.put("journal_id", journalId);
+            out.put("undo", "undo_last_placement");
+            return out;
+        });
+    }
+
+    @Override
+    @Nonnull
+    public Map<String, Object> tempBlock(int x, int y, int z, @Nonnull String blockId) {
+        return onWorldThread(() -> {
+            WriteResult result = writeOneBlock(x, y, z, blockId, "lua temp_block");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", result.ok());
+            out.put("x", x);
+            out.put("y", y);
+            out.put("z", z);
+            out.put("block", blockId);
+            out.put("previous", result.previousName());
+            if (!result.ok()) out.put("reason", result.reason());
+            return out;
+        });
     }
 
     @Override
@@ -261,11 +434,65 @@ public final class HytaleLuaHost implements LuaHost {
     }
 
     @Nonnull
+    private WriteResult writeOneBlock(int x, int y, int z, @Nonnull String blockId, @Nonnull String source) {
+        if (y < 0 || y > 255) {
+            return new WriteResult(false, "EMPTY", "out_of_bounds");
+        }
+        WorldChunk chunk = context.world().getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(x, z));
+        if (chunk == null) {
+            return new WriteResult(false, "UNLOADED", "UNLOADED");
+        }
+
+        int lx = x & 31;
+        int lz = z & 31;
+        String previous = names.name(chunk.getBlock(lx, y, lz));
+        int rawId;
+        BlockType blockType;
+        if (isAir(blockId)) {
+            rawId = BlockType.EMPTY_ID;
+            blockType = null;
+        } else {
+            blockType = BlockType.fromString(blockId);
+            if (blockType == null || blockType.isUnknown()) {
+                throw new IllegalArgumentException("unknown block id '" + blockId + "'");
+            }
+            rawId = BlockType.getBlockIdOrUnknown(blockId, source, new Object[0]);
+            if (rawId == BlockType.UNKNOWN_ID) {
+                throw new IllegalArgumentException("unknown block id '" + blockId + "'");
+            }
+        }
+
+        chunk.setBlock(lx, y, lz, rawId, blockType, 0, 0, 0);
+        chunk.markNeedsSaving();
+        return new WriteResult(true, previous, null);
+    }
+
+    @Nonnull
     private static String normalisePrefabId(@Nonnull String raw) {
         String s = raw.trim();
         if (s.startsWith("/")) s = s.substring(1).trim();
         if (!s.endsWith(".prefab.json")) s = s + ".prefab.json";
         return s;
+    }
+
+    private static boolean isAir(@Nonnull String id) {
+        return "Air".equalsIgnoreCase(id) || "EMPTY".equalsIgnoreCase(id);
+    }
+
+    private record WriteResult(boolean ok, @Nonnull String previousName, @Nullable String reason) {}
+
+    private static double clampLookDistance(double maxDist) {
+        if (!Double.isFinite(maxDist)) return 80.0D;
+        return Math.max(1.0D, Math.min(maxDist, MAX_RAY_DISTANCE));
+    }
+
+    @Nonnull
+    private static Map<String, Object> rayMiss(@Nonnull String reason, double maxDist) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("hit", false);
+        out.put("reason", reason);
+        out.put("max_dist", maxDist);
+        return out;
     }
 
     @Nullable

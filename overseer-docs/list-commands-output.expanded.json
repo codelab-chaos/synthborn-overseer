@@ -1,0 +1,2495 @@
+{
+  "total": 170,
+  "shown": 170,
+  "filter": null,
+  "format": "expanded_command_docs_v1",
+  "note": "Registry-derived full command documentation. Broken compact usage strings from nested command renderers are omitted when they are not useful.",
+  "commands": [
+    {
+      "name": "ambience",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "ambient",
+        "ambiance"
+      ],
+      "subcommands": [
+        {
+          "name": "emitter"
+        }
+      ]
+    },
+    {
+      "name": "assets",
+      "permissions": [
+        "hytale:ServerEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "duplicates"
+        },
+        {
+          "name": "longest"
+        },
+        {
+          "name": "tags"
+        }
+      ]
+    },
+    {
+      "name": "audio",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "music"
+        },
+        {
+          "name": "state"
+        }
+      ]
+    },
+    {
+      "name": "auth",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "cancel"
+        },
+        {
+          "name": "login"
+        },
+        {
+          "name": "logout"
+        },
+        {
+          "name": "persistence"
+        },
+        {
+          "name": "select"
+        },
+        {
+          "name": "status"
+        }
+      ]
+    },
+    {
+      "name": "backup",
+      "purpose": "Run a backup of the universe",
+      "usage": "backup: Run a backup of the universe /backup Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "ban",
+      "purpose": "Ban a player",
+      "usage": "ban: Ban a player /ban Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "bindings",
+      "purpose": "Displays all network bindings/listeners for the server.",
+      "usage": "bindings: Displays all network bindings/listeners for the server. /bindings Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "block",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "blocks"
+      ],
+      "subcommands": [
+        {
+          "name": "bulk"
+        },
+        {
+          "name": "get"
+        },
+        {
+          "name": "getstate"
+        },
+        {
+          "name": "inspectfiller"
+        },
+        {
+          "name": "inspectphys"
+        },
+        {
+          "name": "inspectrotation"
+        },
+        {
+          "name": "row"
+        },
+        {
+          "name": "set"
+        },
+        {
+          "name": "setstate"
+        },
+        {
+          "name": "setticking"
+        }
+      ]
+    },
+    {
+      "name": "blockselect",
+      "purpose": "Setup the builder tools clipboard with selected blocks for easy testing!",
+      "usage": "blockselect: Setup the builder tools clipboard with selected blocks for easy testing! /blockselect Optional Arguments: Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "blockset",
+      "purpose": "List the block sets and contents",
+      "usage": "blockset: List the block sets and contents /blockset Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "blockspawner",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "get"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "buildertoolslegend",
+      "purpose": "Show or hide the builder tools legend HUD component",
+      "usage": "buildertoolslegend: Show or hide the builder tools legend HUD component /buildertoolslegend Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "camshake",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "damage"
+        },
+        {
+          "name": "debug"
+        }
+      ]
+    },
+    {
+      "name": "checkpoint",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "reset"
+        }
+      ]
+    },
+    {
+      "name": "chunk",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "chunks"
+      ],
+      "subcommands": [
+        {
+          "name": "fixheight"
+        },
+        {
+          "name": "forcetick"
+        },
+        {
+          "name": "info"
+        },
+        {
+          "name": "lighting"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "loaded"
+        },
+        {
+          "name": "marksave"
+        },
+        {
+          "name": "maxsendrate"
+        },
+        {
+          "name": "regenerate"
+        },
+        {
+          "name": "resend"
+        },
+        {
+          "name": "tint"
+        },
+        {
+          "name": "tracker"
+        },
+        {
+          "name": "unload"
+        }
+      ]
+    },
+    {
+      "name": "clearblocks",
+      "purpose": "Set all blocks in your selection to Empty, or all blocks within a specified area",
+      "usage": "clearblocks: Set all blocks in your selection to Empty, or all blocks within a specified area /clearblocks Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "clear"
+      ]
+    },
+    {
+      "name": "clearedithistory",
+      "purpose": "Clear clipboard history",
+      "usage": "clearedithistory: Clear clipboard history /clearedithistory Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "cleartoolhistory",
+        "clearhistory"
+      ]
+    },
+    {
+      "name": "clearentities",
+      "purpose": "Remove all entities within the current selection",
+      "usage": "clearentities: Remove all entities within the current selection /clearentities Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "commands",
+      "usage": "commandsdump",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "dump"
+        }
+      ]
+    },
+    {
+      "name": "contractselection",
+      "purpose": "Make your selection smaller in all directions, or by the specified amount in a direction",
+      "usage": "contractselection: Make your selection smaller in all directions, or by the specified amount in a direction /contractselection Required Arguments: Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "contract"
+      ]
+    },
+    {
+      "name": "convertprefabs",
+      "purpose": "Convert prefabs to the latest format",
+      "usage": "convertprefabs: Convert prefabs to the latest format /convertprefabs Optional Arguments: Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "copy",
+      "purpose": "Copy the contents of your selection in the world, storing them in your clipboard to paste",
+      "usage": "copy: Copy the contents of your selection in the world, storing them in your clipboard to paste /copy Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "cursethis",
+      "purpose": "Curses the item held in your hand",
+      "usage": "cursethis: Curses the item held in your hand /cursethis Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "cut",
+      "purpose": "Cut the contents of your selection from the world, storing them in your clipboard to paste",
+      "usage": "cut: Cut the contents of your selection from the world, storing them in your clipboard to paste /cut Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "damage",
+      "purpose": "Damages the player",
+      "usage": "damage: Damages the player /damage Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "aliases": [
+        "hurt"
+      ]
+    },
+    {
+      "name": "debug",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "shape"
+        }
+      ]
+    },
+    {
+      "name": "debugplayerposition",
+      "purpose": "Perhaps help with debugging your player position (for client desync)",
+      "usage": "debugplayerposition: Perhaps help with debugging your player position (for client desync) /debugplayerposition Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "delete",
+      "purpose": "Sets the current selection to empty / deletes things.",
+      "usage": "delete: Sets the current selection to empty / deletes things. /delete Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "/d",
+        "/del"
+      ]
+    },
+    {
+      "name": "deselect",
+      "purpose": "Clear your current selection",
+      "usage": "deselect: Clear your current selection /deselect Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "clearselection"
+      ]
+    },
+    {
+      "name": "desyncdamage",
+      "purpose": "Toggle desync damage mode for testing purposes",
+      "usage": "desyncdamage: Toggle desync damage mode for testing purposes /desyncdamage Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "discovery",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "link"
+        },
+        {
+          "name": "unlink"
+        }
+      ]
+    },
+    {
+      "name": "droplist",
+      "purpose": "Simulate the drops for a given droplist",
+      "usage": "droplist: Simulate the drops for a given droplist /droplist Required Arguments: Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "echo",
+      "purpose": "Echos the text you input to the user.",
+      "usage": "echo: Echos the text you input to the user. /echo Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "editline",
+      "purpose": "Draw a line of blocks between two points",
+      "usage": "editline: Draw a line of blocks between two points /editline Required Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "editprefab",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "pedit",
+        "prefabedit"
+      ],
+      "subcommands": [
+        {
+          "name": "back"
+        },
+        {
+          "name": "exit"
+        },
+        {
+          "name": "info"
+        },
+        {
+          "name": "kill"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "modified"
+        },
+        {
+          "name": "new"
+        },
+        {
+          "name": "save"
+        },
+        {
+          "name": "saveas"
+        },
+        {
+          "name": "saveui"
+        },
+        {
+          "name": "select"
+        },
+        {
+          "name": "setbox"
+        },
+        {
+          "name": "tp"
+        }
+      ]
+    },
+    {
+      "name": "emote",
+      "purpose": "Play an emote",
+      "usage": "emote: Play an emote /emote Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ]
+    },
+    {
+      "name": "entity",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "entities"
+      ],
+      "subcommands": [
+        {
+          "name": "clean"
+        },
+        {
+          "name": "clone"
+        },
+        {
+          "name": "count"
+        },
+        {
+          "name": "dump"
+        },
+        {
+          "name": "effect"
+        },
+        {
+          "name": "hidefromadventureplayers"
+        },
+        {
+          "name": "intangible"
+        },
+        {
+          "name": "interactable"
+        },
+        {
+          "name": "invulnerable"
+        },
+        {
+          "name": "lod"
+        },
+        {
+          "name": "nameplate"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "resend"
+        },
+        {
+          "name": "snapshot"
+        },
+        {
+          "name": "stats"
+        },
+        {
+          "name": "tracker"
+        }
+      ]
+    },
+    {
+      "name": "environment",
+      "purpose": "Sets the environment in the selected area",
+      "usage": "environment: Sets the environment in the selected area /environment Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "setenvironment",
+        "setenv"
+      ]
+    },
+    {
+      "name": "eventtitle",
+      "purpose": "Show an event title to all players on the server (for testing purposes)",
+      "usage": "eventtitle: Show an event title to all players on the server (for testing purposes) /eventtitle Optional Arguments: Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "expand",
+      "purpose": "Expand your selection in all directions, or by the specified amount in a direction",
+      "usage": "expand: Expand your selection in all directions, or by the specified amount in a direction /expand Optional Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "extendface",
+      "purpose": "Extend the target face",
+      "usage": "extendface: Extend the target face /extendface Required Arguments: Optional Arguments: Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "fillblocks",
+      "purpose": "Fill all air within your selection with the specified block types",
+      "usage": "fillblocks: Fill all air within your selection with the specified block types /fillblocks Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "fill"
+      ]
+    },
+    {
+      "name": "fillsignature",
+      "purpose": "Fills your signature energy.",
+      "usage": "fillsignature: Fills your signature energy. /fillsignature Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "flip",
+      "purpose": "Flip the blocks in your clipboard",
+      "usage": "flip: Flip the blocks in your clipboard /flip Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "fluid",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "get"
+        },
+        {
+          "name": "set"
+        },
+        {
+          "name": "setradius"
+        }
+      ]
+    },
+    {
+      "name": "fragment",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "timer"
+        }
+      ]
+    },
+    {
+      "name": "gamemode",
+      "purpose": "Change player game mode",
+      "usage": "gamemode: Change player game mode /gamemode Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "aliases": [
+        "gm"
+      ]
+    },
+    {
+      "name": "give",
+      "purpose": "Gives an item to a player",
+      "usage": "give: Gives an item to a player /give Required Arguments: Optional Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "subcommands": [
+        {
+          "name": "armor"
+        }
+      ]
+    },
+    {
+      "name": "gmask",
+      "purpose": "Sets the global block mask",
+      "usage": "gmask: Sets the global block mask /gmask Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "clear"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "save"
+        }
+      ]
+    },
+    {
+      "name": "heal",
+      "purpose": "Heals up to your max stamina and health.",
+      "usage": "heal: Heals up to your max stamina and health. /heal Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "help",
+      "purpose": "Display command help",
+      "usage": "help: Display command help /help Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ],
+      "aliases": [
+        "?"
+      ]
+    },
+    {
+      "name": "hide",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "all"
+        },
+        {
+          "name": "show"
+        },
+        {
+          "name": "showall"
+        }
+      ]
+    },
+    {
+      "name": "hitbox",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "extents"
+        }
+      ]
+    },
+    {
+      "name": "hitboxcollision",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "remove"
+        }
+      ]
+    },
+    {
+      "name": "hitdetection",
+      "purpose": "Toggles visual debug",
+      "usage": "hitdetection: Toggles visual debug /hitdetection Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "hollow",
+      "purpose": "Sets the material on the inside of the selection, excluding walls of the set thickness",
+      "usage": "hollow: Sets the material on the inside of the selection, excluding walls of the set thickness /hollow Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "hotbar",
+      "purpose": "Sets your hotbar to a previously saved value",
+      "usage": "hotbar: Sets your hotbar to a previously saved value /hotbar Required Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "hub",
+      "purpose": "Return to the Cosmos of Creativity Crossroads",
+      "usage": "hub: Return to the Cosmos of Creativity Crossroads /hub Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "aliases": [
+        "crossroads",
+        "cosmos"
+      ]
+    },
+    {
+      "name": "hudtest",
+      "purpose": "Hides the hotbar to test if the HudManager systems are working properly",
+      "usage": "hudtest: Hides the hotbar to test if the HudManager systems are working properly /hudtest Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "importimage",
+      "purpose": "Open the image to blocks import tool",
+      "usage": "importimage: Open the image to blocks import tool /importimage Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "importobj",
+      "purpose": "Open the OBJ to voxel import tool",
+      "usage": "importobj: Open the OBJ to voxel import tool /importobj Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "obj"
+      ]
+    },
+    {
+      "name": "instances",
+      "purpose": "Commands that work with world instances",
+      "usage": "instances: Commands that work with world instances /instances Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "instance",
+        "inst"
+      ],
+      "subcommands": [
+        {
+          "name": "edit"
+        },
+        {
+          "name": "exit"
+        },
+        {
+          "name": "migrate"
+        },
+        {
+          "name": "spawn"
+        }
+      ]
+    },
+    {
+      "name": "interaction",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "interact"
+      ],
+      "subcommands": [
+        {
+          "name": "clear"
+        },
+        {
+          "name": "run"
+        },
+        {
+          "name": "snapshotsource"
+        }
+      ]
+    },
+    {
+      "name": "inventory",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "aliases": [
+        "inv"
+      ],
+      "subcommands": [
+        {
+          "name": "backpack"
+        },
+        {
+          "name": "clear"
+        },
+        {
+          "name": "item"
+        },
+        {
+          "name": "see"
+        }
+      ]
+    },
+    {
+      "name": "itemstate",
+      "purpose": "Set the state of the item currently held",
+      "usage": "itemstate: Set the state of the item currently held /itemstate Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "kick",
+      "purpose": "Kick a player",
+      "usage": "kick: Kick a player /kick Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "kill",
+      "purpose": "Kills and respawns the player",
+      "usage": "kill: Kills and respawns the player /kill Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "kit",
+      "usage": "kitironadamantitedebug",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "adamantite"
+        },
+        {
+          "name": "debug"
+        },
+        {
+          "name": "iron"
+        }
+      ]
+    },
+    {
+      "name": "knockback",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "apply"
+        }
+      ]
+    },
+    {
+      "name": "landiscovery",
+      "purpose": "Enable or disable lan discovery",
+      "usage": "landiscovery: Enable or disable lan discovery /landiscovery Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "lang",
+      "usage": "langgen[--",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "internationalization",
+        "translation",
+        "i18n"
+      ],
+      "subcommands": [
+        {
+          "name": "gen"
+        }
+      ]
+    },
+    {
+      "name": "layer",
+      "purpose": "Applies layering to the selection.",
+      "usage": "layer: Applies layering to the selection. /layer Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "leave",
+      "purpose": "Leave the Fragment world you're in",
+      "usage": "leave: Leave the Fragment world you're in /leave Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "lighting",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "light"
+      ],
+      "subcommands": [
+        {
+          "name": "calculation"
+        },
+        {
+          "name": "get"
+        },
+        {
+          "name": "info"
+        },
+        {
+          "name": "invalidate"
+        },
+        {
+          "name": "send"
+        }
+      ]
+    },
+    {
+      "name": "locate",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "biome"
+        },
+        {
+          "name": "prefab"
+        },
+        {
+          "name": "region"
+        },
+        {
+          "name": "zone"
+        }
+      ]
+    },
+    {
+      "name": "log",
+      "purpose": "Set various log levels",
+      "usage": "log: Set various log levels /log Required Arguments: Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "maxplayers",
+      "purpose": "Set the max player count",
+      "usage": "maxplayers: Set the max player count /maxplayers Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "memories",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "capacity"
+        },
+        {
+          "name": "clear"
+        },
+        {
+          "name": "level"
+        },
+        {
+          "name": "setcount"
+        },
+        {
+          "name": "unlockall"
+        }
+      ]
+    },
+    {
+      "name": "messagetest",
+      "purpose": "Test sending messages with nested translated parameter messages.",
+      "usage": "messagetest: Test sending messages with nested translated parameter messages. /messagetest Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "msgtest"
+      ]
+    },
+    {
+      "name": "model",
+      "purpose": "Open the model selection page",
+      "usage": "model: Open the model selection page /model Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "subcommands": [
+        {
+          "name": "reset"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "mount",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "check"
+        },
+        {
+          "name": "dismount"
+        }
+      ]
+    },
+    {
+      "name": "move",
+      "purpose": "Move your selection and its contents by the specified amount in the direction you're looking, or in a specified direction",
+      "usage": "move: Move your selection and its contents by the specified amount in the direction you're looking, or in a specified direction /move Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "neardeath",
+      "purpose": "Sets your health to 1.",
+      "usage": "neardeath: Sets your health to 1. /neardeath Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "network",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "net"
+      ],
+      "subcommands": [
+        {
+          "name": "debugknockback"
+        },
+        {
+          "name": "latencysimulation"
+        },
+        {
+          "name": "serverknockback"
+        },
+        {
+          "name": "streampriority"
+        }
+      ]
+    },
+    {
+      "name": "networkchunksending",
+      "purpose": "Stops sending chunks over the network.",
+      "usage": "networkchunksending: Stops sending chunks over the network. /networkchunksending Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "noon",
+      "purpose": "Sets the time to noon and pauses.",
+      "usage": "noon: Sets the time to noon and pauses. /noon Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "notify",
+      "purpose": "Send a notification to all players across all worlds",
+      "usage": "notify: Send a notification to all players across all worlds /notify Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "npc",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "all"
+        },
+        {
+          "name": "appearance"
+        },
+        {
+          "name": "attack"
+        },
+        {
+          "name": "benchmark"
+        },
+        {
+          "name": "blackboard"
+        },
+        {
+          "name": "clean"
+        },
+        {
+          "name": "debug"
+        },
+        {
+          "name": "descriptors"
+        },
+        {
+          "name": "dump"
+        },
+        {
+          "name": "flock"
+        },
+        {
+          "name": "freeze"
+        },
+        {
+          "name": "give"
+        },
+        {
+          "name": "message"
+        },
+        {
+          "name": "path"
+        },
+        {
+          "name": "role"
+        },
+        {
+          "name": "runtests"
+        },
+        {
+          "name": "sensorstats"
+        },
+        {
+          "name": "spawn"
+        },
+        {
+          "name": "step"
+        },
+        {
+          "name": "test"
+        },
+        {
+          "name": "thaw"
+        }
+      ]
+    },
+    {
+      "name": "objective",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "obj"
+      ],
+      "subcommands": [
+        {
+          "name": "complete"
+        },
+        {
+          "name": "history"
+        },
+        {
+          "name": "locationmarker"
+        },
+        {
+          "name": "panel"
+        },
+        {
+          "name": "reachlocationmarker"
+        },
+        {
+          "name": "start"
+        }
+      ]
+    },
+    {
+      "name": "op",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "self"
+        }
+      ]
+    },
+    {
+      "name": "os",
+      "purpose": "Ask the Overseer a question",
+      "usage": "os: Ask the Overseer a question /os Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "packetstats",
+      "purpose": "Display packet statistics for a specific packet",
+      "usage": "packetstats: Display packet statistics for a specific packet /packetstats Required Arguments: Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "packs",
+      "usage": "packslist",
+      "permissions": [
+        "hytale:ServerEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "list"
+        }
+      ]
+    },
+    {
+      "name": "particle",
+      "usage": "particlespawn[--",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "spawn"
+        }
+      ]
+    },
+    {
+      "name": "paste",
+      "purpose": "Paste the contents of your clipboard",
+      "usage": "paste: Paste the contents of your clipboard /paste Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "path",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "edit"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "merge"
+        },
+        {
+          "name": "new"
+        },
+        {
+          "name": "nodes"
+        },
+        {
+          "name": "update"
+        }
+      ]
+    },
+    {
+      "name": "perm",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "group"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "reload"
+        },
+        {
+          "name": "test"
+        },
+        {
+          "name": "user"
+        }
+      ]
+    },
+    {
+      "name": "pidcheck",
+      "purpose": "Check if a PID is running",
+      "usage": "pidcheck: Check if a PID is running /pidcheck Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "ping",
+      "purpose": "Network ping information",
+      "usage": "ping: Network ping information /ping Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ],
+      "subcommands": [
+        {
+          "name": "clear"
+        },
+        {
+          "name": "graph"
+        }
+      ]
+    },
+    {
+      "name": "play",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "friend"
+        },
+        {
+          "name": "lan"
+        },
+        {
+          "name": "online"
+        }
+      ]
+    },
+    {
+      "name": "player",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "camera"
+        },
+        {
+          "name": "effect"
+        },
+        {
+          "name": "reset"
+        },
+        {
+          "name": "respawn"
+        },
+        {
+          "name": "stats"
+        },
+        {
+          "name": "viewradius"
+        },
+        {
+          "name": "zone"
+        }
+      ]
+    },
+    {
+      "name": "plugin",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "plugins",
+        "pl"
+      ],
+      "subcommands": [
+        {
+          "name": "list"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "manage"
+        },
+        {
+          "name": "reload"
+        },
+        {
+          "name": "unload"
+        }
+      ]
+    },
+    {
+      "name": "pos1",
+      "purpose": "Set the first position of your selection",
+      "usage": "pos1: Set the first position of your selection /pos1 Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "pos2",
+      "purpose": "Set the second position of your selection",
+      "usage": "pos2: Set the second position of your selection /pos2 Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "prefab",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "p"
+      ],
+      "subcommands": [
+        {
+          "name": "delete"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "save"
+        }
+      ]
+    },
+    {
+      "name": "prefabspawner",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "pspawner"
+      ],
+      "subcommands": [
+        {
+          "name": "get"
+        },
+        {
+          "name": "set"
+        },
+        {
+          "name": "weight"
+        }
+      ]
+    },
+    {
+      "name": "recipe",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "forget"
+        },
+        {
+          "name": "learn"
+        },
+        {
+          "name": "list"
+        }
+      ]
+    },
+    {
+      "name": "redo",
+      "purpose": "Redo last change",
+      "usage": "redo: Redo last change /redo Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "r"
+      ]
+    },
+    {
+      "name": "refer",
+      "purpose": "Refers a player to another server for testing.",
+      "usage": "refer: Refers a player to another server for testing. /refer Required Arguments: Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "transfer"
+      ]
+    },
+    {
+      "name": "repairfillers",
+      "purpose": "Repair filler blocks in selection",
+      "usage": "repairfillers: Repair filler blocks in selection /repairfillers Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "replace",
+      "purpose": "Replace a selection from specified block(s) with a block.",
+      "usage": "replace: Replace a selection from specified block(s) with a block. /replace Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "regex"
+        },
+        {
+          "name": "swap"
+        }
+      ]
+    },
+    {
+      "name": "repulsion",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "remove"
+        }
+      ]
+    },
+    {
+      "name": "reputation",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "rank"
+        },
+        {
+          "name": "set"
+        },
+        {
+          "name": "value"
+        }
+      ]
+    },
+    {
+      "name": "resetrotation",
+      "purpose": "Resets camera rotation to default (pitch=0, yaw=0, roll=0).",
+      "usage": "resetrotation: Resets camera rotation to default (pitch=0, yaw=0, roll=0). /resetrotation Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "rotate",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "say",
+      "purpose": "Announce a message to the whole server",
+      "usage": "say: Announce a message to the whole server /say Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "broadcast"
+      ]
+    },
+    {
+      "name": "scriptedbrushes",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "scriptbrush",
+        "scriptedbrush",
+        "sb"
+      ],
+      "subcommands": [
+        {
+          "name": "clear"
+        },
+        {
+          "name": "exit"
+        },
+        {
+          "name": "info"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "step"
+        }
+      ]
+    },
+    {
+      "name": "selectchunk",
+      "purpose": "Select a chunk",
+      "usage": "selectchunk: Select a chunk /selectchunk Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "selectchunksection",
+      "purpose": "Select a chunk section",
+      "usage": "selectchunksection: Select a chunk section /selectchunksection Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "selectionhistory",
+      "purpose": "Record selection box changes in the undo/redo history",
+      "usage": "selectionhistory: Record selection box changes in the undo/redo history /selectionhistory Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "server",
+      "usage": "serverstatscpumemorygcgcdump[--",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "dump"
+        },
+        {
+          "name": "gc"
+        },
+        {
+          "name": "stats"
+        }
+      ]
+    },
+    {
+      "name": "setblocks",
+      "purpose": "Set all blocks in your selection to the specified blocktype",
+      "usage": "setblocks: Set all blocks in your selection to the specified blocktype /setblocks Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "set"
+      ]
+    },
+    {
+      "name": "setgroup",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "setticking",
+      "purpose": "Set if a world should be ticking",
+      "usage": "setticking: Set if a world should be ticking /setticking Required Arguments: Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "settimeandgohome",
+      "purpose": "Sets the time of day and teleports the user.",
+      "usage": "settimeandgohome: Sets the time of day and teleports the user. /settimeandgohome Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "macrotest"
+      ]
+    },
+    {
+      "name": "settoolhistorysize",
+      "purpose": "Set the amount of historical builder tool actions that can be stored in history",
+      "usage": "settoolhistorysize: Set the amount of historical builder tool actions that can be stored in history /settoolhistorysize Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "shift",
+      "purpose": "Shift selection",
+      "usage": "shift: Shift selection /shift Optional Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "shrink",
+      "purpose": "Shrink selection to fit non-air blocks",
+      "usage": "shrink: Shrink selection to fit non-air blocks /shrink Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "sleep",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "offset"
+        },
+        {
+          "name": "test"
+        }
+      ]
+    },
+    {
+      "name": "sound",
+      "purpose": "Commands for playing sound events",
+      "usage": "sound: Commands for playing sound events /sound Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "2d"
+        },
+        {
+          "name": "3d"
+        }
+      ]
+    },
+    {
+      "name": "spawn",
+      "purpose": "Teleport to the world spawn",
+      "usage": "spawn: Teleport to the world spawn /spawn Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "subcommands": [
+        {
+          "name": "default"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "spawnblock",
+      "purpose": "Spawn a block entity",
+      "usage": "spawnblock: Spawn a block entity /spawnblock Required Arguments: Optional Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "spawning",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "sp"
+      ],
+      "subcommands": [
+        {
+          "name": "beacons"
+        },
+        {
+          "name": "disable"
+        },
+        {
+          "name": "enable"
+        },
+        {
+          "name": "markers"
+        },
+        {
+          "name": "populate"
+        },
+        {
+          "name": "stats"
+        },
+        {
+          "name": "suppression"
+        }
+      ]
+    },
+    {
+      "name": "spawnitem",
+      "purpose": "Spawn an item",
+      "usage": "spawnitem: Spawn an item /spawnitem Required Arguments: Optional Arguments: Default-Value Arguments: Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "stack",
+      "purpose": "Stack selection",
+      "usage": "stack: Stack selection /stack Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "stash",
+      "purpose": "Get a droplist for the Chest you're looking at",
+      "usage": "stash: Get a droplist for the Chest you're looking at /stash Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "stop",
+      "purpose": "Stop the server",
+      "usage": "stop: Stop the server /stop Flag Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "shutdown"
+      ]
+    },
+    {
+      "name": "submerge",
+      "purpose": "Submerges the selection with a fluid. Use 'Empty' to unsubmerge the section.",
+      "usage": "submerge: Submerges the selection with a fluid. Use 'Empty' to unsubmerge the section. /submerge Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "flood"
+      ]
+    },
+    {
+      "name": "sudo",
+      "purpose": "Run a command as another player",
+      "usage": "sudo: Run a command as another player /sudo Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "su"
+      ]
+    },
+    {
+      "name": "tagpattern",
+      "purpose": "Test whether a specified block matches a specified tag pattern",
+      "usage": "tagpattern: Test whether a specified block matches a specified tag pattern /tagpattern Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "time",
+      "purpose": "Get the world time",
+      "usage": "time: Get the world time /time Optional Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "daytime"
+      ],
+      "subcommands": [
+        {
+          "name": "dawn"
+        },
+        {
+          "name": "dilation"
+        },
+        {
+          "name": "dusk"
+        },
+        {
+          "name": "midday"
+        },
+        {
+          "name": "midnight"
+        },
+        {
+          "name": "pause"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "tint",
+      "purpose": "Tints the selection with the specified color",
+      "usage": "tint: Tints the selection with the specified color /tint Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "toggleblockplacementoverride",
+      "purpose": "Toggles allowing you to break the rules of block placement",
+      "usage": "toggleblockplacementoverride: Toggles allowing you to break the rules of block placement /toggleblockplacementoverride Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ],
+      "aliases": [
+        "tbpo",
+        "toggleplacement"
+      ]
+    },
+    {
+      "name": "toggletmptags",
+      "purpose": "Toggles displaying [ TMP ] tags on temporary strings",
+      "usage": "toggletmptags: Toggles displaying [ TMP ] tags on temporary strings /toggletmptags Argument Types:",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "tmptags",
+        "tmptag",
+        "tmptext",
+        "tmpstring",
+        "tmpstrings"
+      ]
+    },
+    {
+      "name": "tp",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "teleport"
+      ],
+      "subcommands": [
+        {
+          "name": "all"
+        },
+        {
+          "name": "back"
+        },
+        {
+          "name": "forward"
+        },
+        {
+          "name": "history"
+        },
+        {
+          "name": "home"
+        },
+        {
+          "name": "top"
+        },
+        {
+          "name": "world"
+        }
+      ]
+    },
+    {
+      "name": "triggervolume",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "tv"
+      ],
+      "subcommands": [
+        {
+          "name": "assigneffect"
+        },
+        {
+          "name": "assigngroupeffect"
+        },
+        {
+          "name": "browse"
+        },
+        {
+          "name": "create"
+        },
+        {
+          "name": "disable"
+        },
+        {
+          "name": "disabletag"
+        },
+        {
+          "name": "effects"
+        },
+        {
+          "name": "enable"
+        },
+        {
+          "name": "enabletag"
+        },
+        {
+          "name": "info"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "listtag"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "test"
+        },
+        {
+          "name": "unassigneffect"
+        },
+        {
+          "name": "view"
+        }
+      ]
+    },
+    {
+      "name": "ui-gallery",
+      "purpose": "Open the UI Gallery showcasing all UI elements and styles",
+      "usage": "ui-gallery: Open the UI Gallery showcasing all UI elements and styles /ui-gallery Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "unban",
+      "purpose": "Unban a player",
+      "usage": "unban: Unban a player /unban Required Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "undo",
+      "purpose": "Undo last change",
+      "usage": "undo: Undo last change /undo Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "u"
+      ]
+    },
+    {
+      "name": "unstuck",
+      "purpose": "Teleports to the top of the world at your current position.",
+      "usage": "unstuck: Teleports to the top of the world at your current position. /unstuck Argument Types:",
+      "permissions": [
+        "hytale:Builder"
+      ]
+    },
+    {
+      "name": "update",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "apply"
+        },
+        {
+          "name": "cancel"
+        },
+        {
+          "name": "check"
+        },
+        {
+          "name": "download"
+        },
+        {
+          "name": "patchline"
+        },
+        {
+          "name": "setup"
+        },
+        {
+          "name": "status"
+        }
+      ]
+    },
+    {
+      "name": "updateselection",
+      "purpose": "Update selection",
+      "usage": "updateselection: Update selection /updateselection Required Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "validatecpb",
+      "purpose": "Validate CPB (Compressed Prefab Buffer) files",
+      "usage": "validatecpb: Validate CPB (Compressed Prefab Buffer) files /validatecpb Optional Arguments: Argument Types:",
+      "permissions": [
+        "anyone"
+      ]
+    },
+    {
+      "name": "version",
+      "purpose": "Displays version information about the currently running server.",
+      "usage": "version: Displays version information about the currently running server. /version Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "viewport",
+      "purpose": "Establishes a worldgen viewport on the selected region.",
+      "usage": "viewport: Establishes a worldgen viewport on the selected region. /viewport Optional Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "voice",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "fullvolumedistance"
+        },
+        {
+          "name": "maxdistance"
+        },
+        {
+          "name": "mute"
+        },
+        {
+          "name": "muted"
+        },
+        {
+          "name": "status"
+        },
+        {
+          "name": "unmute"
+        }
+      ]
+    },
+    {
+      "name": "voidevent",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "start"
+        }
+      ]
+    },
+    {
+      "name": "wait",
+      "purpose": "Waits a specified amount of time before completing asynchronously",
+      "usage": "wait: Waits a specified amount of time before completing asynchronously /wait Required Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ]
+    },
+    {
+      "name": "wall",
+      "purpose": "Sets the material on the walls of your selection with the specified thickness",
+      "usage": "wall: Sets the material on the walls of your selection with the specified thickness /wall Required Arguments: Default-Value Arguments: Flag Arguments: Argument Types:",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "side",
+        "walls",
+        "sides"
+      ]
+    },
+    {
+      "name": "warp",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "go"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "reload"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "weather",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "get"
+        },
+        {
+          "name": "reset"
+        },
+        {
+          "name": "set"
+        }
+      ]
+    },
+    {
+      "name": "whereami",
+      "purpose": "Prints the current location of a player",
+      "usage": "whereami: Prints the current location of a player /whereami Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ]
+    },
+    {
+      "name": "whitelist",
+      "permissions": [
+        "anyone"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "clear"
+        },
+        {
+          "name": "disable"
+        },
+        {
+          "name": "enable"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "status"
+        }
+      ]
+    },
+    {
+      "name": "who",
+      "purpose": "List who is on the server",
+      "usage": "who: List who is on the server /who Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ]
+    },
+    {
+      "name": "whoami",
+      "purpose": "Prints your player information",
+      "usage": "whoami: Prints your player information /whoami Argument Types:",
+      "permissions": [
+        "hytale:Adventurer"
+      ],
+      "aliases": [
+        "uuid"
+      ]
+    },
+    {
+      "name": "world",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "worlds"
+      ],
+      "subcommands": [
+        {
+          "name": "add"
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "load"
+        },
+        {
+          "name": "pause"
+        },
+        {
+          "name": "perf"
+        },
+        {
+          "name": "prune"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "rocksdb"
+        },
+        {
+          "name": "save"
+        },
+        {
+          "name": "setdefault"
+        },
+        {
+          "name": "settings"
+        },
+        {
+          "name": "tps"
+        }
+      ]
+    },
+    {
+      "name": "worldgen",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "wg"
+      ],
+      "subcommands": [
+        {
+          "name": "benchmark"
+        },
+        {
+          "name": "reload"
+        }
+      ]
+    },
+    {
+      "name": "worldgen2",
+      "usage": "worldgen2create",
+      "permissions": [
+        "anyone"
+      ],
+      "aliases": [
+        "wg2"
+      ],
+      "subcommands": [
+        {
+          "name": "create"
+        }
+      ]
+    },
+    {
+      "name": "worldmap",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "aliases": [
+        "map"
+      ],
+      "subcommands": [
+        {
+          "name": "clearmarkers"
+        },
+        {
+          "name": "quantize"
+        },
+        {
+          "name": "reload"
+        },
+        {
+          "name": "viewradius"
+        }
+      ]
+    },
+    {
+      "name": "worldpath",
+      "permissions": [
+        "hytale:WorldEditor"
+      ],
+      "subcommands": [
+        {
+          "name": "builder"
+        },
+        {
+          "name": "list"
+        },
+        {
+          "name": "remove"
+        },
+        {
+          "name": "save"
+        }
+      ]
+    }
+  ]
+}

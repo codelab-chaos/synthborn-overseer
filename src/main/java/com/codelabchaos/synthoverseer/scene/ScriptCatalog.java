@@ -35,7 +35,10 @@ public final class ScriptCatalog {
     private static final Logger LOG = Logger.getLogger(ScriptCatalog.class.getName());
 
     /** Bundled starter scripts seeded into the folder on first load if not already present. */
-    private static final String[] SEED_SCRIPTS = { "hello.json" };
+    private static final String[] SEED_SCRIPTS = {
+            "hello.json",
+            "look_marker_tick.json"
+    };
     private static final String SEED_RESOURCE_DIR = "/synthoverseer/scripts/";
 
     private final Path dir;

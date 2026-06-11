@@ -24,14 +24,25 @@ Small house basics:
 
 Ask: "build me a Tudor hamlet around a well"
 
-Flow: `scan_terrain` REQUIRED -> `search_prefabs` per role (cottage/smithy/well/etc.) -> optional `prefab_details` to verify footprint -> `propose_village({VillagePlan})` resolves near values/plots -> `revise` ops: move/swap/add/remove -> `materialize_village({})` atomic buildings+paths.
+For village, camp, hamlet, or clustered-building requests:
+
+- Run `plan_village` before placing blocks or prefabs.
+- Use `tree` for organic layouts; `rect` for grid layouts.
+- Use `close`, `normal`, or `spread` for spacing.
+- Example: `plan_village({layout:"tree",buildings:6,radius:64,density:"normal"})`.
+- Use returned markers as the build plan. Refer to repeats by `marker_id` (`cottage_1`, `cottage_2`).
+- Place structures only on markers with `category:"building"`; do not treat path/lightpost/center markers as building slots.
+- If `building_markers_placed` is lower than requested, tell the player terrain rejected some slots.
+- If the plan is wrong, call `undo_village_plan` and retry.
+- Place prefabs/paths/details from marker positions after the plan looks right.
+- Keep markers until placement is done unless asked to remove them.
 
 Settlement sizes:
 
 - `tiny`: 1-3 buildings, radius 12-24. Camp, shrine stop, cottage pair, micro hamlet.
 - `small`: 4-6 buildings, radius 24-40. Hamlet or starter village: well/center, 2-3 dwellings, farm/barn, one craft or storage role.
 - `medium`: 7-10 buildings, radius 40-64. Village: center, several dwellings, farm, craft, commerce/social building, path loop, optional defense.
-- `large` / `town`: more than 10 buildings or radius 64-96. Current `VillagePlan` v1 caps at 10 buildings; plan in phases or downshift to a medium first phase.
+- `large` / `town`: more than 10 buildings or radius 64-96. Plan in phases.
 
 Typical peaceful village roles: `central_feature`, `dwelling`, `farm`, `craft`, `commerce`, `infrastructure`, `nature_detail`. Add `defense` only when the player asks for a frontier, fortified, or dangerous settlement.
 
@@ -56,6 +67,8 @@ Prefer catalog reuse over `propose_building` when close matches exist. Trees, ro
 Ask: "mark this spot", "label that doorway", "put a warning sign here"
 
 Flow: use coordinates from player info, `look_target`, or explicit player text -> `set_voxel_tag({x,y,z,text,kind?,place_marker:true,spawn_hologram:true})`. This stores durable metadata in `voxel_tags.json`, places a visible marker above the tagged voxel when possible, and spawns floating Nameplate text above it. Use `list_voxel_tags({near_player:true})` before editing/removing existing labels; use `remove_voxel_tag({id})` to delete tag metadata and current-session hologram refs. Marker blocks are normal world blocks and may need normal build/undo cleanup.
+
+For quick non-text planning markers, prefer `place_marker_stack`: it raycasts to the player's look target or uses explicit coordinates, can snap to ground, places a colored glowing stack, and journals the placement so `undo_last_placement` removes it.
 
 ## Prefab Search
 
@@ -85,10 +98,8 @@ Examples: `search_prefabs({safety:"peaceful",role:"dwelling",theme:"grasslands",
 
 ## Conventions
 
-- `near` accepts `central`, `edge`, `anywhere`, sectors `N`/`NE`/`E`/`SE`/`S`/`SW`/`W`/`NW`, or another building role (`chicken_coop near main_house`).
-- Theme cascades: one village `style_theme`; per-building palettes derive from it. Do not vary theme per building.
-- Spec TTL: `propose_building` / `propose_village` active specs expire after 30 min; use `revise` mid-conversation.
-- Origins: `materialize_building` / `materialize_village` default to player position. Override only for explicit coordinates.
+- Spec TTL: `propose_building` active specs expire after 30 min; use `revise` mid-conversation.
+- Origins: `materialize_building` defaults to player position. Override only for explicit coordinates.
 - Compiler errors: `{ok:false,error:"<JSON-Pointer path>: <reason>"}`. Read path, fix field, retry.
 - Block ids: only use ids from `list_block_roles` or `prefab_details.top_blocks`; never invent names.
 
@@ -97,4 +108,4 @@ Examples: `search_prefabs({safety:"peaceful",role:"dwelling",theme:"grasslands",
 - Building too tall for footprint: reduce height or expand footprint.
 - "Move the smithy west": `revise` set op on target field; do not re-propose whole spec.
 - Bad block id: compiler names it; choose another from `list_block_roles`.
-- Village does not fit terrain: reduce `approximate_radius` or `building_count`; compiler identifies failed patch.
+- Village plan does not fit terrain: reduce radius, building count, or use `spread`.

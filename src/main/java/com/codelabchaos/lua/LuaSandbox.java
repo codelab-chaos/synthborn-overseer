@@ -188,10 +188,47 @@ public final class LuaSandbox {
                         args.checkint(1), args.checkint(2), args.checkint(3))));
             }
         });
+        globals.set("ground_y", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.groundY(args.checkint(1), args.checkint(2))));
+            }
+        });
+        globals.set("ray_scan", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.rayScan(
+                        args.checkdouble(1), args.checkdouble(2), args.checkdouble(3),
+                        args.checkdouble(4), args.checkdouble(5), args.checkdouble(6),
+                        args.checkdouble(7))));
+            }
+        });
+        globals.set("look_target", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.lookTarget(args.optdouble(1, 80.0D))));
+            }
+        });
+        globals.set("marker_stack", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.markerStack(
+                        args.checkint(1), args.checkint(2), args.checkint(3),
+                        args.optjstring(4, "Build_Lightsource_Cyan"),
+                        args.optint(5, 3))));
+            }
+        });
         globals.set("set_block", new VarArgFunction() {
             @Override
             public Varargs invoke(Varargs args) {
                 return callHost(() -> LuaValue.valueOf(host.setBlock(
+                        args.checkint(1), args.checkint(2), args.checkint(3), args.checkjstring(4))));
+            }
+        });
+        globals.set("temp_block", new VarArgFunction() {
+            @Override
+            public Varargs invoke(Varargs args) {
+                return callHost(() -> toLua(host.tempBlock(
                         args.checkint(1), args.checkint(2), args.checkint(3), args.checkjstring(4))));
             }
         });

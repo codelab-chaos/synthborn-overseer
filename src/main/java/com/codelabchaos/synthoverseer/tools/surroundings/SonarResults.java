@@ -2,7 +2,10 @@ package com.codelabchaos.synthoverseer.tools.surroundings;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Sonar-style structural snapshot of the air space around the player. The scan bounces off
@@ -89,6 +92,10 @@ public final class SonarResults {
     private int openVoxels = 0;
     private int unloadedChunks = 0;
     private boolean hitRadiusCap = false;
+    private boolean stitched = false;
+    private int tilesScanned = 1;
+    private int tilesCapped = 0;
+    private long elapsedMs = -1;
 
     // Open-space bounding box (initialized to "no points yet").
     private int openMinX = Integer.MAX_VALUE, openMinY = Integer.MAX_VALUE, openMinZ = Integer.MAX_VALUE;
@@ -100,6 +107,8 @@ public final class SonarResults {
     // the common case cheap.
     private final List<int[]> boundary = new ArrayList<>(256);
     private final List<String> boundaryIds = new ArrayList<>(256); // parallel; null for non-notable
+    private final Map<String, Integer> boundaryBlockCounts = new LinkedHashMap<>();
+    private final Map<String, Integer> boundaryCategoryCounts = new LinkedHashMap<>();
     private int notableCount = 0;
 
     // Optional camera-view bundle.
@@ -126,6 +135,9 @@ public final class SonarResults {
     /** Called once per SOLID voxel adjacent to explored air (deduped by caller). */
     public void recordBoundary(int dx, int dy, int dz, @Nonnull String blockName) {
         boundary.add(new int[]{dx, dy, dz});
+        boundaryBlockCounts.merge(blockName, 1, Integer::sum);
+        String category = boundaryCategory(blockName);
+        if (category != null) boundaryCategoryCounts.merge(category, 1, Integer::sum);
         if (isNotable(blockName)) {
             boundaryIds.add(blockName);
             notableCount++;
@@ -136,6 +148,17 @@ public final class SonarResults {
 
     public void noteUnloadedChunk() { unloadedChunks++; }
     public void noteHitRadiusCap() { hitRadiusCap = true; }
+
+    public void markStitched(int tilesScanned, int tilesCapped) {
+        this.stitched = tilesScanned > 1;
+        this.tilesScanned = Math.max(1, tilesScanned);
+        this.tilesCapped = Math.max(0, tilesCapped);
+        if (tilesCapped > 0) this.hitRadiusCap = true;
+    }
+
+    public void setElapsedMs(long elapsedMs) {
+        this.elapsedMs = Math.max(0, elapsedMs);
+    }
 
     /** Visible to the tool for budget checks + diagnostic logging. */
     public int openVoxelsScannedRaw() { return openVoxels; }
@@ -159,6 +182,10 @@ public final class SonarResults {
         b.append('{');
         b.append("\"center\":[").append(cx).append(',').append(cy).append(',').append(cz).append("],");
         b.append("\"scan_radius\":").append(scanRadius).append(',');
+        b.append("\"stitched\":").append(stitched).append(',');
+        b.append("\"tiles_scanned\":").append(tilesScanned).append(',');
+        b.append("\"tiles_capped\":").append(tilesCapped).append(',');
+        b.append("\"elapsed_ms\":").append(elapsedMs).append(',');
         b.append("\"open_voxels\":").append(openVoxels).append(',');
 
         b.append("\"open_bbox\":");
@@ -198,6 +225,12 @@ public final class SonarResults {
         }
         b.append("],");
         b.append("\"notable_count\":").append(notableCount).append(',');
+        b.append("\"boundary_block_counts_top\":");
+        appendTopCounts(b, boundaryBlockCounts, 24);
+        b.append(',');
+        b.append("\"boundary_category_counts\":");
+        appendCounts(b, boundaryCategoryCounts);
+        b.append(',');
 
         b.append("\"hit_radius_cap\":").append(hitRadiusCap).append(',');
         b.append("\"unloaded_chunks\":").append(unloadedChunks);
@@ -267,6 +300,49 @@ public final class SonarResults {
     /** Classify whether a boundary block deserves its full id in the output. */
     private static boolean isNotable(@Nonnull String name) {
         return NotableBlockClassifier.isNotable(name);
+    }
+
+    private static String boundaryCategory(@Nonnull String name) {
+        String notable = NotableBlockClassifier.categoryOf(name);
+        if (notable != null) return notable;
+        if (name.startsWith("Rock_")) return "rock";
+        if (name.startsWith("Soil_")) return "soil";
+        if (name.startsWith("Wood_")) return "wood";
+        if (name.startsWith("Furniture_")) return "furniture";
+        if (name.startsWith("Glass_")) return "glass";
+        if (name.startsWith("Roof_")) return "roof";
+        if (name.startsWith("Deco_")) return "deco";
+        if (name.startsWith("Light_")) return "light";
+        if (name.startsWith("BlockEntity")) return "block_entity";
+        if (name.contains("Brick") || name.contains("Plank") || name.contains("Tile")
+                || name.contains("Wall") || name.contains("Column")) return "built_material";
+        return "other";
+    }
+
+    private static void appendTopCounts(@Nonnull StringBuilder b,
+                                        @Nonnull Map<String, Integer> counts,
+                                        int limit) {
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
+        entries.sort(Map.Entry.<String, Integer>comparingByValue(Comparator.reverseOrder())
+                .thenComparing(Map.Entry.comparingByKey()));
+        b.append('[');
+        int n = Math.min(limit, entries.size());
+        for (int i = 0; i < n; i++) {
+            if (i > 0) b.append(',');
+            Map.Entry<String, Integer> e = entries.get(i);
+            b.append("{\"id\":\"").append(escape(e.getKey())).append("\",\"count\":").append(e.getValue()).append('}');
+        }
+        b.append(']');
+    }
+
+    private static void appendCounts(@Nonnull StringBuilder b, @Nonnull Map<String, Integer> counts) {
+        b.append('{');
+        int i = 0;
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            if (i++ > 0) b.append(',');
+            b.append('"').append(escape(e.getKey())).append("\":").append(e.getValue());
+        }
+        b.append('}');
     }
 
     @Nonnull

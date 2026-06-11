@@ -79,13 +79,14 @@ public final class PromptPipeline {
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
     /**
      * Bound on tool-call rounds per send to prevent a runaway model from looping forever.
-     * Sized for the M4 Creator + Epic D village flows: a realistic village request is
-     * scan_terrain (1) + list_block_roles (1) + search_prefabs × N (3-4) + prefab_details × N
-     * (3-4) + propose_village (1) + revise/iterate (1-3) + materialize_village (1) +
-     * save_prefab (1) → 14-16 rounds in the heavy case. 20 leaves headroom for player
-     * conversation follow-ups without forcing premature "answer with what you have."
+     * Keep this conservative. When the model starts using Lua as an exploratory REPL over large
+     * assets, long loops create huge transcripts and the final no-tools shot can fail upstream.
      */
-    private static final int MAX_TOOL_ROUNDS = 20;
+    private static final int MAX_TOOL_ROUNDS = 35;
+    private static final int MAX_TOTAL_TOOL_CALLS = 35;
+    private static final int MAX_RUN_SCRIPT_CALLS = 3;
+    private static final int FINAL_TOOL_RESULTS_TO_SUMMARIZE = 8;
+    private static final int FINAL_TOOL_RESULT_CHARS = 700;
     /** Watchdog log cadence — emits "[pipeline #N] alive: phase=…, elapsed=…ms" while active. */
     private static final long WATCHDOG_INTERVAL_MS = 5_000L;
 
@@ -296,7 +297,9 @@ public final class PromptPipeline {
         // id it already fetched). When a hit fires, we skip execution and feed back the
         // prior result wrapped in a brief instruction so the model stops repeating.
         Map<String, String> seenToolResults = new HashMap<>();
+        Map<String, Integer> toolUseCounts = new HashMap<>();
         List<ToolCall> usedToolCalls = new ArrayList<>();
+        int totalToolCalls = 0;
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
             phase.set("round-" + (round + 1) + "-llm");
@@ -329,6 +332,7 @@ public final class PromptPipeline {
             progress.onProgress("using tools: " + toolNames(response.toolCalls()));
             StringBuilder progressDesc = new StringBuilder("looked up: ");
             int progressIdx = 0;
+            boolean forceFinal = false;
             for (ToolCall call : response.toolCalls()) {
                 String dedupKey = call.name() + ":" + call.argumentsJson();
                 String prior = seenToolResults.get(dedupKey);
@@ -341,8 +345,19 @@ public final class PromptPipeline {
                             + "in this conversation. Do not call it again with the same arguments. "
                             + "Reusing prior result:) " + prior;
                 } else {
-                    result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
-                    seenToolResults.put(dedupKey, result);
+                    int nextTotal = totalToolCalls + 1;
+                    int nextForTool = toolUseCounts.getOrDefault(call.name(), 0) + 1;
+                    String capReason = toolCapReason(call.name(), nextForTool, nextTotal);
+                    if (capReason != null) {
+                        result = capReason;
+                        forceFinal = true;
+                        LOG.warning("[pipeline #" + callId + "] " + capReason);
+                    } else {
+                        totalToolCalls = nextTotal;
+                        toolUseCounts.put(call.name(), nextForTool);
+                        result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
+                        seenToolResults.put(dedupKey, result);
+                    }
                 }
                 usedToolCalls.add(call);
                 conversation.add(ChatMessage.toolResult(call.id(), result));
@@ -350,6 +365,12 @@ public final class PromptPipeline {
                 progressDesc.append(call.name());
             }
             progress.onProgress(progressDesc.toString());
+            if (forceFinal) {
+                LOG.warning("[pipeline #" + callId + "] tool cap reached — forcing final text answer.");
+                progress.onProgress("script tool budget reached, finalising answer…");
+                phase.set("final-shot-tool-cap");
+                return finalToolBudgetAnswer(callId, initial, conversation, usedToolCalls);
+            }
             request = request.withMessages(List.copyOf(conversation));
         }
 
@@ -361,12 +382,87 @@ public final class PromptPipeline {
                 + " — forcing final text answer with tools disabled.");
         progress.onProgress("tool budget reached, finalising answer…");
         phase.set("final-shot-no-tools");
-        ChatRequest finalShot = request.withoutTools();
-        ChatResponse finalResponse = plugin.llmClient().chat(finalShot);
+        return finalToolBudgetAnswer(callId, initial, conversation, usedToolCalls);
+    }
+
+    @Nullable
+    private static String toolCapReason(@Nonnull String toolName, int nextForTool, int nextTotal) {
+        if ("run_script".equals(toolName) && nextForTool > MAX_RUN_SCRIPT_CALLS) {
+            return "Tool budget reached: run_script is limited to " + MAX_RUN_SCRIPT_CALLS
+                    + " executions per turn. Stop probing scripts/assets and summarize what is known.";
+        }
+        if (nextTotal > MAX_TOTAL_TOOL_CALLS) {
+            return "Tool budget reached: total tool calls are limited to " + MAX_TOTAL_TOOL_CALLS
+                    + " per turn. Stop calling tools and summarize what is known.";
+        }
+        return null;
+    }
+
+    @Nonnull
+    private ChatResponse finalToolBudgetAnswer(long callId,
+                                               @Nonnull ChatRequest initial,
+                                               @Nonnull List<ChatMessage> conversation,
+                                               @Nonnull List<ToolCall> usedToolCalls) {
+        ChatRequest finalShot = compactFinalShot(initial, conversation).withoutTools();
+        ChatResponse finalResponse;
+        try {
+            finalResponse = plugin.llmClient().chat(finalShot);
+        } catch (EmptyResponseException empty) {
+            LOG.warning("[pipeline #" + callId + "] compact final shot was empty: " + empty.getMessage());
+            return new ChatResponse("I hit the tool budget while working on that. I need to stop here rather than keep probing; try asking for a narrower next step.",
+                    null, "tool_budget_empty_fallback", false, usedToolCalls);
+        }
+        if (finalResponse.content().isBlank() && finalResponse.hasToolCalls()) {
+            return new ChatResponse("I hit the tool budget while working on that. I need to stop here rather than keep probing; try asking for a narrower next step.",
+                    finalResponse.model(), "tool_budget_fallback", finalResponse.stub(), usedToolCalls);
+        }
+        if (finalResponse.content().isBlank()) {
+            return new ChatResponse("I hit the tool budget while working on that and did not get a useful final answer. Try a narrower next step.",
+                    finalResponse.model(), "tool_budget_blank_fallback", finalResponse.stub(), usedToolCalls);
+        }
         return usedToolCalls.isEmpty()
                 ? finalResponse
                 : new ChatResponse(finalResponse.content(), finalResponse.model(), finalResponse.finishReason(),
                         finalResponse.stub(), usedToolCalls);
+    }
+
+    @Nonnull
+    private static ChatRequest compactFinalShot(@Nonnull ChatRequest initial,
+                                                @Nonnull List<ChatMessage> conversation) {
+        String originalUser = lastUserMessage(initial.messages());
+        StringBuilder brief = new StringBuilder();
+        brief.append("The tool budget was reached. Reply in plain text only; do not request tools. ");
+        brief.append("Tell the player what was learned or changed, and say what is incomplete if needed.\n\n");
+        brief.append("Original request:\n").append(originalUser).append("\n\nRecent tool results:\n");
+
+        List<ChatMessage> toolResults = new ArrayList<>();
+        for (ChatMessage m : conversation) {
+            if ("tool".equals(m.role())) toolResults.add(m);
+        }
+        int start = Math.max(0, toolResults.size() - FINAL_TOOL_RESULTS_TO_SUMMARIZE);
+        for (int i = start; i < toolResults.size(); i++) {
+            ChatMessage m = toolResults.get(i);
+            brief.append("- ").append(truncate(m.content(), FINAL_TOOL_RESULT_CHARS)).append("\n");
+        }
+        return new ChatRequest(initial.model(),
+                List.of(ChatMessage.system("You are the Overseer. Tools are unavailable for this final response."),
+                        ChatMessage.user(brief.toString())),
+                initial.temperature(), Math.min(initial.maxTokens() == null ? 512 : initial.maxTokens(), 512), null);
+    }
+
+    @Nonnull
+    private static String lastUserMessage(@Nonnull List<ChatMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatMessage m = messages.get(i);
+            if ("user".equals(m.role())) return m.content();
+        }
+        return "(unknown)";
+    }
+
+    @Nonnull
+    private static String truncate(@Nonnull String text, int maxChars) {
+        if (text.length() <= maxChars) return text;
+        return text.substring(0, Math.max(0, maxChars - 24)) + "... [truncated]";
     }
 
     @Nonnull

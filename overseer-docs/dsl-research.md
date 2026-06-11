@@ -6,8 +6,7 @@ one script instead of orchestrating many sequential LLM tool calls.
 Related docs:
 
 - SDK signatures (916 packages): [`docs/sdk-reference/`](../../../docs/sdk-reference/)
-- Human console guide: [`hytale-admin-console-commands.md`](hytale-admin-console-commands.md)
-- Raw command dump: [`hytale-console-commands.md`](hytale-console-commands.md)
+- Console command guide and raw dump: [`hytale-console-commands.md`](hytale-console-commands.md)
 - Curated machine catalog: [`../src/main/resources/synthoverseer/builder-commands.json`](../src/main/resources/synthoverseer/builder-commands.json)
 - Particle / timed effects: [`how-to-spawn-effects.md`](how-to-spawn-effects.md)
 - Sprint backlog (B-3 macros, falling blocks): [`../overseer-sprint-board.md`](../overseer-sprint-board.md)
@@ -21,8 +20,7 @@ Related docs:
 | Source | What it gives you | Gap |
 |---|---|---|
 | `docs/sdk-reference/` | Auto-generated Java signatures for ~4,920 public classes across 915 packages. Regenerate via `tools/sdk/extract-sdk-reference.js`. | No behavior, threading rules, or “when to use X vs Y”. You must read implementation or live-test. |
-| `overseer-docs/hytale-admin-console-commands.md` | Operator-friendly guide for block, BuilderTools, prefab, and admin verbs. | Not exhaustive; excludes many registry commands. |
-| `overseer-docs/hytale-console-commands.md` | Full dump from a live server (`/os commands` or `tools/overseer/dump-console-commands.js`). | Raw list — no param schemas, no safety tags. |
+| `overseer-docs/hytale-console-commands.md` | Canonical console command guide plus full dump from a live server (`/os commands` or `tools/overseer/dump-console-commands.js`). | Raw registry entries still have weak param schemas and safety tags. |
 | `builder-commands.json` | **Best machine-readable write catalog today**: 74 curated commands with params, tags, examples, permission notes. | Only what we chose to allowlist for `run_builder_command`. Thousands of other slash commands exist. |
 | `_Assets/Server/ScriptedBrushes/` | Data-driven **operation pipelines** (mask → pattern → set → offset → …). 39+ JSON brushes. | Not indexed in our SDK reference; not wired to Overseer. Player-held editor tools. |
 | `_Assets/Server/MacroCommands/` | Data-driven **linear command scripts** with `wait`. 11 examples. See **§2.4**. | No loops/conditionals. Not yet exposed via Overseer (planned B-3). |

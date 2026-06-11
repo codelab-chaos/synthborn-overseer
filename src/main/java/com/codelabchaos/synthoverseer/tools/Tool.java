@@ -15,13 +15,13 @@ import java.util.Map;
  * {@code Overseer-LLM} executor thread, not the world thread — see {@link ToolCallContext}
  * for the world-thread hop pattern when a tool needs to read live components.
  *
- * <h2>Safety: default-deny</h2>
+ * <h2>Safety: configurable exposure</h2>
  *
- * The {@link ToolRegistry} ships tools only if they're explicitly enabled. Default behaviour
- * of {@link #enabled} is therefore {@code config.isToolEnabled(name(), false)} — operator must
- * set {@code overseer.tool.<name>.enabled=true} (system property or
- * {@code overseer-config.json}'s {@code tool.<name>.enabled}). This matters most for write
- * tools — a fresh install can't accidentally let the LLM place blocks.
+ * The {@link ToolRegistry} advertises tools only when {@link #enabled} returns true. The
+ * default behavior is opt-out: {@code config.isToolEnabled(name(), true)}. Operators can
+ * disable any tool with {@code overseer.tool.<name>.enabled=false} or the matching
+ * {@code overseer-config.json} entry. Individual high-risk tools can still override this
+ * method when they need explicit opt-in.
  *
  * <p>The OpenAI {@code tools[]} array advertises only the enabled tools — disabled tools are
  * invisible to the LLM, so it can't even attempt to call them.
@@ -63,9 +63,8 @@ public interface Tool {
      * speed bumps, and "I added a new tool and forgot to enable it" was the dominant
      * failure mode under the old default-deny posture.
      *
-     * <p>Tools that need stricter gating (write effects with multi-player risk, exec_command
-     * etc.) can still override and pass {@code false} to {@code isToolEnabled} to require
-     * explicit opt-in.
+     * <p>Tools that need stricter gating can still override and pass {@code false} to
+     * {@code isToolEnabled} to require explicit opt-in.
      */
     default boolean enabled(@Nonnull OverseerConfig config) {
         return config.isToolEnabled(name(), true);

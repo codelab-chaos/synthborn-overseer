@@ -45,10 +45,10 @@ class CreatorPrimerProviderTest {
         assertTrue(content.contains("materialize_building"));
         assertTrue(content.contains("save_prefab"));
         // Village flow tools
+        assertTrue(content.contains("plan_village"));
+        assertTrue(content.contains("marker_id"));
         assertTrue(content.contains("search_prefabs"));
         assertTrue(content.contains("prefab_details"));
-        assertTrue(content.contains("propose_village"));
-        assertTrue(content.contains("materialize_village"));
         // Catalog reuse
         assertTrue(content.contains("list_saved_prefabs"));
         assertTrue(content.contains("place_prefab"));
@@ -60,10 +60,6 @@ class CreatorPrimerProviderTest {
         assertNotNull(segment);
         String content = segment.content();
         // The conventions the LLM has to know to not blow tool rounds on dead ends.
-        assertTrue(content.toLowerCase().contains("near"),
-                "primer should explain the village 'near' field semantics");
-        assertTrue(content.toLowerCase().contains("theme") || content.toLowerCase().contains("cascade"),
-                "primer should explain theme cascade");
         assertTrue(content.toLowerCase().contains("ttl") || content.toLowerCase().contains("30 min"),
                 "primer should mention spec store TTL");
         assertTrue(content.toLowerCase().contains("origin"),

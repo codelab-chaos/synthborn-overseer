@@ -16,16 +16,16 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Dispatch an in-game console command as the calling player. Last-resort tool: prefer
- * dedicated tools ({@code place_blocks}, {@code query_surroundings}, NPC tools) when they
- * cover the action.
+ * Dispatch an in-game console command through the current in-game Overseer caller's
+ * {@link PlayerRef}. Last-resort tool: prefer dedicated tools ({@code place_blocks},
+ * {@code query_surroundings}, NPC tools) when they cover the action.
  *
  * <h2>Safety model</h2>
  *
  * <ul>
- *   <li>The sender is the calling {@link PlayerRef}. Hytale's per-command permission checks
- *       ({@code AbstractCommand.hasPermission(sender)}) apply — the LLM cannot escalate
- *       beyond what the human caller could type themselves.</li>
+ *   <li>Current implementation: the sender is the in-game caller's {@link PlayerRef}.
+ *       Hytale's per-command permission checks ({@code AbstractCommand.hasPermission(sender)})
+ *       apply. Headless/RCON autonomy needs a separate sender model.</li>
  *   <li>A {@link CommandDenylist} head-word check refuses entries listed in
  *       {@code overseer.exec.denylist}. Default-allow when the denylist is empty.</li>
  *   <li>Audit log every call: {@code [exec_command] by=<player> cmd=<line> result=<ok|denied|error>}.</li>
@@ -60,9 +60,10 @@ public final class ExecCommandTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 32_000L;
 
     private static final String DESCRIPTION =
-            "Execute an in-game console command as the calling player. The sender's own "
-                    + "permissions still apply — you cannot escalate beyond what the player "
-                    + "could type. Use this only when no dedicated tool covers the action; "
+            "Execute an in-game console command through the current in-game Overseer caller's "
+                    + "PlayerRef. Current implementation is player-bound; headless/RCON autonomy "
+                    + "needs a separate sender model. The player's permissions still apply. "
+                    + "Use this only when no dedicated tool covers the action; "
                     + "prefer place_blocks, query_surroundings, npc_details, etc. when they "
                     + "fit. Call list_commands first if you're unsure what's available. "
                     + "Command should be the bare command line (e.g. \"synth list\" or "
@@ -88,11 +89,9 @@ public final class ExecCommandTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        // Default-deny — flipped from true→false 2026-05-29 while we work on the world-edit
-        // tool surface (M6). The raw exec_command is too easy for the LLM to wander into
-        // world-mutating commands the typed tools don't cover (e.g. /give, /tp). Turn back on
-        // with overseer.tool.exec_command.enabled=true once we have a per-command allowlist.
-        return config.isToolEnabled(NAME, false);
+        // Fulladmin is default-on: the tool may dispatch any console command the current
+        // in-game caller has permission to run, subject to the configured head-word denylist.
+        return config.isToolEnabled(NAME, true);
     }
 
     @Override

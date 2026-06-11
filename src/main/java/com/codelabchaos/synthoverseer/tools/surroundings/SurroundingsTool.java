@@ -22,9 +22,11 @@ import org.joml.Vector3f;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -96,6 +98,10 @@ public final class SurroundingsTool implements Tool {
      * refactor (load chunks on world thread, BFS off-thread) so we don't hitch the server.
      */
     private static final int MAX_OPEN_VOXELS = 60000;
+    private static final int STITCH_RADIUS_THRESHOLD = 32;
+    private static final int STITCH_TILE_RADIUS = 20;
+    private static final int STITCH_TILE_STEP = 24;
+    private static final int STITCH_TILE_BUDGET = 12000;
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     /**
@@ -122,13 +128,16 @@ public final class SurroundingsTool implements Tool {
     }
 
     private static final String DESCRIPTION =
-            "Use this for a DENSE, nearby (≤~20 blocks) structural read — building footprints, "
-                    + "what's immediately around me, the shape of a room or cave. "
+            "Use this for structural reads — building footprints, what's immediately around "
+                    + "me, the shape of a room/cave, or a stitched larger surroundings scan. "
                     + "Sonar-style structural scan around a 3D point. Bounces off the first hard "
                     + "object in every direction and returns a 3D \"image\" of the visible "
                     + "blocks — crawlers expand through AIR only and report SOLID boundary "
-                    + "blocks where they stop. Returns: open-space bounding box, boundary "
-                    + "block positions as absolute world coords plus scan-relative offsets, annotated ids for notable "
+                    + "blocks where they stop. Larger radii are internally tiled and stitched "
+                    + "into one result to avoid open-field scan caps. Returns: stitched/tile "
+                    + "diagnostics, open-space bounding box, boundary block positions as "
+                    + "absolute world coords plus scan-relative offsets, top boundary block "
+                    + "id counts/categories (use these to detect buildings/materials), annotated ids for notable "
                     + "boundary blocks (Ore_*, Wood_Trunk_*, Furniture_Chest_*, Bench_*, "
                     + "Door_*, Plant_*, Fluid_*), and a forward-facing lidar-style camera-view "
                     + "depth grid (camera grid only included when scanning at the player's "
@@ -148,9 +157,9 @@ public final class SurroundingsTool implements Tool {
                     + "\"radius\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":" + HARD_MAX_RADIUS
                     + ",\"description\":\"Manhattan-distance cap from scan centre (default "
                     + DEFAULT_RADIUS + ", max " + HARD_MAX_RADIUS + "). The BFS visited-cell "
-                    + "budget bounds work, not radius — bigger radius is cheap. Use the default "
-                    + "for typical 'what's around me' questions; bump higher (80-96) for "
-                    + "village-scale awareness or wide outdoor scans; only drop below default "
+                    + "budget bounds work; large radii are automatically split into stitched "
+                    + "sub-scans. Use the default for typical 'what's around me' questions; "
+                    + "bump higher (80-128) for village-scale awareness or wide outdoor scans; only drop below default "
                     + "if you specifically want a tight indoor scan.\"},"
                     + "\"camera_distance\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":"
                     + HARD_MAX_CAMERA_DISTANCE + ",\"description\":\"How far each camera-view "
@@ -308,82 +317,16 @@ public final class SurroundingsTool implements Tool {
         Map<Long, WorldChunk> chunkCache = new HashMap<>(32);
         Set<Long> unloadedSeen = new HashSet<>(8);
 
-        // BFS state. Each entry is a packed (dx, dy, dz) triple where dx,dy,dz ∈ [-r, +r].
-        // We pack into a long to avoid object churn: dx in bits 21..29, dy in 11..19, dz in
-        // 1..9 (with +radius offset so they fit unsigned). Manhattan distance bounded by radius.
-        Set<Long> visited = new HashSet<>(1024);
-        Deque<long[]> queue = new ArrayDeque<>();
-
         long t0 = System.nanoTime();
+        Set<Long> globalOpen = new HashSet<>(Math.min(MAX_OPEN_VOXELS, 65536));
+        Set<Long> globalBoundary = new HashSet<>(4096);
 
-        // Seed: player's own voxel. If it's solid (player is buried in a wall?? shouldn't
-        // happen) we still record it and bail with an empty open space.
-        BlockProbe seed = readBlock(world, names, chunkCache, unloadedSeen, summary, cx, cy, cz);
-        if (seed == null) {
-            // Unloaded at player position — exceptionally bad luck, return early.
-            return summary.toJson();
-        }
-        if (!seed.isAir) {
-            // Player is in solid (e.g. swimming through fluid we don't classify as air, or
-            // the floor under their feet). Record as boundary so the LLM knows.
-            summary.recordBoundary(0, 0, 0, seed.name);
-        } else {
-            visited.add(pack(0, 0, 0));
-            queue.add(new long[]{0, 0, 0});
-            summary.recordOpen(0, 0, 0);
-        }
-
-        int[][] DIRS = {
-                {+1, 0, 0}, {-1, 0, 0},
-                {0, +1, 0}, {0, -1, 0},
-                {0, 0, +1}, {0, 0, -1}
-        };
-
-        Set<Long> boundaryReported = new HashSet<>(256);
-
-        while (!queue.isEmpty()) {
-            if (summary.openVoxelsScannedRaw() >= MAX_OPEN_VOXELS) {
-                summary.noteHitRadiusCap();   // reusing the flag for "scan budget reached"
-                break;
-            }
-            long[] cell = queue.poll();
-            int dx = (int) cell[0], dy = (int) cell[1], dz = (int) cell[2];
-
-            for (int[] d : DIRS) {
-                int ndx = dx + d[0];
-                int ndy = dy + d[1];
-                int ndz = dz + d[2];
-
-                // Manhattan-radius cap.
-                if (Math.abs(ndx) + Math.abs(ndy) + Math.abs(ndz) > radius) {
-                    summary.noteHitRadiusCap();
-                    continue;
-                }
-
-                long key = pack(ndx, ndy, ndz);
-                if (visited.contains(key)) continue;
-
-                int wx = cx + ndx, wy = cy + ndy, wz = cz + ndz;
-                BlockProbe p = readBlock(world, names, chunkCache, unloadedSeen, summary, wx, wy, wz);
-                if (p == null) {
-                    // Unloaded chunk — treat as solid (crawler stops), but don't add a
-                    // boundary entry (we don't know what's there). The unloaded_chunks
-                    // counter already tracks this.
-                    visited.add(key);
-                    continue;
-                }
-                visited.add(key);
-                if (p.isAir) {
-                    summary.recordOpen(ndx, ndy, ndz);
-                    queue.add(new long[]{ndx, ndy, ndz});
-                } else {
-                    // Solid neighbor: record once.
-                    if (boundaryReported.add(key)) {
-                        summary.recordBoundary(ndx, ndy, ndz, p.name);
-                    }
-                }
-            }
-        }
+        StitchStats stitch = (radius > STITCH_RADIUS_THRESHOLD)
+                ? runStitchedCrawlers(world, names, chunkCache, unloadedSeen, summary,
+                        cx, cy, cz, radius, globalOpen, globalBoundary)
+                : runCrawler(world, names, chunkCache, unloadedSeen, summary,
+                        cx, cy, cz, cx, cy, cz, radius, MAX_OPEN_VOXELS, globalOpen, globalBoundary);
+        summary.markStitched(stitch.tilesScanned(), stitch.tilesCapped());
 
         // Entity scan — entities (candles, torches, dropped items, NPCs, animals) live in
         // each chunk's EntityChunk subsystem, NOT the voxel grid. We iterate every chunk we
@@ -411,9 +354,13 @@ public final class SurroundingsTool implements Tool {
         }
 
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+        summary.setElapsedMs(elapsedMs);
         LOG.info("[query_surroundings] r=" + radius + " cx,cy,cz=" + cx + "," + cy + "," + cz
                 + " open=" + summary.openVoxelsScannedRaw()
-                + " boundary=" + boundaryReported.size()
+                + " boundary=" + globalBoundary.size()
+                + " stitched=" + (stitch.tilesScanned() > 1)
+                + " tiles=" + stitch.tilesScanned()
+                + " tiles-capped=" + stitch.tilesCapped()
                 + " entities=" + summary.entityCount()
                 + " camera=" + (rotation != null
                         ? CAMERA_COLS + "x" + CAMERA_ROWS + "@" + cameraDistance + "m"
@@ -428,6 +375,148 @@ public final class SurroundingsTool implements Tool {
 
         return summary.toJson();
     }
+
+    @Nonnull
+    private static StitchStats runStitchedCrawlers(@Nonnull World world,
+                                                  @Nonnull BlockNameRegistry names,
+                                                  @Nonnull Map<Long, WorldChunk> chunkCache,
+                                                  @Nonnull Set<Long> unloadedSeen,
+                                                  @Nonnull SonarResults summary,
+                                                  int originX, int originY, int originZ,
+                                                  int requestedRadius,
+                                                  @Nonnull Set<Long> globalOpen,
+                                                  @Nonnull Set<Long> globalBoundary) {
+        int tilesScanned = 0;
+        int tilesCapped = 0;
+
+        // Always scan the true origin first so camera-adjacent geometry and entities are
+        // represented even if the generated grid later skips a far diagonal.
+        StitchStats center = runCrawler(world, names, chunkCache, unloadedSeen, summary,
+                originX, originY, originZ, originX, originY, originZ,
+                STITCH_TILE_RADIUS, STITCH_TILE_BUDGET, globalOpen, globalBoundary);
+        tilesScanned += center.tilesScanned();
+        tilesCapped += center.tilesCapped();
+
+        List<Integer> offsets = stitchOffsets(requestedRadius);
+        for (int ox : offsets) {
+            for (int oz : offsets) {
+                if (ox == 0 && oz == 0) continue;
+                // Use the requested radius as the public area of interest. Tiles are arranged
+                // across the X/Z footprint because vertical coverage comes from each flood fill.
+                if (Math.abs(ox) + Math.abs(oz) > requestedRadius) continue;
+                StitchStats tile = runCrawler(world, names, chunkCache, unloadedSeen, summary,
+                        originX, originY, originZ,
+                        originX + ox, originY, originZ + oz,
+                        STITCH_TILE_RADIUS, STITCH_TILE_BUDGET, globalOpen, globalBoundary);
+                tilesScanned += tile.tilesScanned();
+                tilesCapped += tile.tilesCapped();
+            }
+        }
+
+        return new StitchStats(tilesScanned, tilesCapped);
+    }
+
+    @Nonnull
+    private static List<Integer> stitchOffsets(int requestedRadius) {
+        List<Integer> offsets = new ArrayList<>();
+        offsets.add(0);
+        for (int d = STITCH_TILE_STEP; d <= requestedRadius; d += STITCH_TILE_STEP) {
+            offsets.add(-d);
+            offsets.add(d);
+        }
+        offsets.sort(Integer::compareTo);
+        return offsets;
+    }
+
+    @Nonnull
+    private static StitchStats runCrawler(@Nonnull World world,
+                                          @Nonnull BlockNameRegistry names,
+                                          @Nonnull Map<Long, WorldChunk> chunkCache,
+                                          @Nonnull Set<Long> unloadedSeen,
+                                          @Nonnull SonarResults summary,
+                                          int originX, int originY, int originZ,
+                                          int centerX, int centerY, int centerZ,
+                                          int radius,
+                                          int openBudget,
+                                          @Nonnull Set<Long> globalOpen,
+                                          @Nonnull Set<Long> globalBoundary) {
+        Set<Long> visited = new HashSet<>(1024);
+        Deque<long[]> queue = new ArrayDeque<>();
+
+        BlockProbe seed = readBlock(world, names, chunkCache, unloadedSeen, summary, centerX, centerY, centerZ);
+        if (seed == null) {
+            return new StitchStats(1, 0);
+        }
+        if (!seed.isAir) {
+            long boundaryKey = coordKey(centerX, centerY, centerZ);
+            if (globalBoundary.add(boundaryKey)) {
+                summary.recordBoundary(centerX - originX, centerY - originY, centerZ - originZ, seed.name);
+            }
+            return new StitchStats(1, 0);
+        }
+
+        visited.add(coordKey(0, 0, 0));
+        queue.add(new long[]{0, 0, 0});
+        recordOpenIfNew(summary, globalOpen, originX, originY, originZ, centerX, centerY, centerZ);
+
+        int localOpen = 1;
+        boolean capped = false;
+        int[][] dirs = {
+                {+1, 0, 0}, {-1, 0, 0},
+                {0, +1, 0}, {0, -1, 0},
+                {0, 0, +1}, {0, 0, -1}
+        };
+
+        while (!queue.isEmpty()) {
+            if (localOpen >= openBudget) {
+                capped = true;
+                break;
+            }
+            long[] cell = queue.poll();
+            int dx = (int) cell[0], dy = (int) cell[1], dz = (int) cell[2];
+
+            for (int[] d : dirs) {
+                int ndx = dx + d[0];
+                int ndy = dy + d[1];
+                int ndz = dz + d[2];
+                if (Math.abs(ndx) + Math.abs(ndy) + Math.abs(ndz) > radius) continue;
+
+                long localKey = coordKey(ndx, ndy, ndz);
+                if (!visited.add(localKey)) continue;
+
+                int wx = centerX + ndx;
+                int wy = centerY + ndy;
+                int wz = centerZ + ndz;
+                BlockProbe p = readBlock(world, names, chunkCache, unloadedSeen, summary, wx, wy, wz);
+                if (p == null) continue;
+
+                if (p.isAir) {
+                    localOpen++;
+                    recordOpenIfNew(summary, globalOpen, originX, originY, originZ, wx, wy, wz);
+                    queue.add(new long[]{ndx, ndy, ndz});
+                } else {
+                    long boundaryKey = coordKey(wx, wy, wz);
+                    if (globalBoundary.add(boundaryKey)) {
+                        summary.recordBoundary(wx - originX, wy - originY, wz - originZ, p.name);
+                    }
+                }
+            }
+        }
+
+        if (capped) summary.noteHitRadiusCap();
+        return new StitchStats(1, capped ? 1 : 0);
+    }
+
+    private static void recordOpenIfNew(@Nonnull SonarResults summary,
+                                        @Nonnull Set<Long> globalOpen,
+                                        int originX, int originY, int originZ,
+                                        int wx, int wy, int wz) {
+        if (globalOpen.add(coordKey(wx, wy, wz))) {
+            summary.recordOpen(wx - originX, wy - originY, wz - originZ);
+        }
+    }
+
+    private record StitchStats(int tilesScanned, int tilesCapped) {}
 
     /**
      * Player-only visual feedback for sonar reads. We do not emit one particle per probed
@@ -717,10 +806,12 @@ public final class SurroundingsTool implements Tool {
         return null;
     }
 
-    /** Pack three signed ints in [-31, +31] into a single long for visited/boundary sets. */
-    private static long pack(int dx, int dy, int dz) {
-        // +32 offset puts values in [1, 63] = 6 bits each → 18 bits total.
-        return ((long) (dx + 32) << 12) | ((long) (dy + 32) << 6) | (long) (dz + 32);
+    /** Pack three signed coordinates into one key. Valid for normal Hytale world ranges. */
+    private static long coordKey(int x, int y, int z) {
+        long ox = (long) x + 1_048_576L;
+        long oy = (long) y + 1_048_576L;
+        long oz = (long) z + 1_048_576L;
+        return (ox << 42) ^ (oy << 21) ^ oz;
     }
 
     /**

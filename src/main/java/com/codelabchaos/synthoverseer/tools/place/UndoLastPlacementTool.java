@@ -108,6 +108,25 @@ public final class UndoLastPlacementTool implements Tool {
         }
 
         PlacementJournal.Entry top = journal.recent(uuid, 1).stream().findFirst().orElse(null);
+        if (top != null && isSnapshotUndoKind(top.kind())) {
+            int[] snapshot = top.snapshotBlocks();
+            if (snapshot == null) {
+                return "{\"ok\":false,\"error\":\"top placement is a direct marker write but has no snapshot\"}";
+            }
+            int restored = BlockSnapshots.restore(context.world(),
+                    top.snapMinX(), top.snapMinY(), top.snapMinZ(),
+                    top.snapDimX(), top.snapDimY(), top.snapDimZ(), snapshot);
+            PlacementJournal.Entry popped = journal.popLast(uuid);
+            String who = safeUsername(sender);
+            LOG.info("[undo_last_placement] by=" + who
+                    + " snapshot_restored=" + restored
+                    + " journal_popped=" + (popped == null ? "<none>" : popped.id()));
+            return "{\"ok\":true,\"undone\":{\"id\":" + top.id()
+                    + ",\"kind\":\"" + escape(top.kind()) + "\""
+                    + ",\"label\":\"" + escape(top.label()) + "\""
+                    + ",\"origin\":[" + top.originX() + "," + top.originY() + "," + top.originZ() + "]"
+                    + "},\"restored_blocks\":" + restored + "}";
+        }
 
         CompletableFuture<Void> dispatch;
         try {
@@ -157,6 +176,12 @@ public final class UndoLastPlacementTool implements Tool {
         }
         b.append('}');
         return b.toString();
+    }
+
+    private static boolean isSnapshotUndoKind(@Nonnull String kind) {
+        return kind.equals("marker_stack")
+                || kind.equals("lua_marker_stack")
+                || kind.equals("village_marker");
     }
 
     @Nonnull

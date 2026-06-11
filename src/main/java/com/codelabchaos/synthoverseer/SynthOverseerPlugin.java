@@ -7,7 +7,7 @@ import com.codelabchaos.synthoverseer.commands.OsMarkCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabPlaceCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabPreviewCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabSonarCommand;
-import com.codelabchaos.synthoverseer.commands.OsTestVillageCommand;
+import com.codelabchaos.synthoverseer.commands.OsVillageCommand;
 import com.codelabchaos.synthoverseer.commands.OsuCommand;
 import com.codelabchaos.synthoverseer.config.ConfigFileSource;
 import com.codelabchaos.synthoverseer.config.JsonConfigFileSource;
@@ -16,6 +16,8 @@ import com.codelabchaos.synthoverseer.config.SystemPropertyReader;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextRegistry;
 import com.codelabchaos.synthoverseer.context.PromptBuilder;
+import com.codelabchaos.synthoverseer.context.providers.AdminPrimerProvider;
+import com.codelabchaos.synthoverseer.context.providers.ConsoleCommandsPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.ConstructionBlocksPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
@@ -28,13 +30,17 @@ import com.codelabchaos.synthoverseer.commands.OsScriptCommand;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
+import com.codelabchaos.synthoverseer.scene.ScriptTickScheduler;
 import com.codelabchaos.synthoverseer.tools.scene.CheckScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.DeleteScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.ListTickScriptsTool;
 import com.codelabchaos.synthoverseer.tools.scene.ListScriptsTool;
 import com.codelabchaos.synthoverseer.tools.scene.LuaApiTool;
 import com.codelabchaos.synthoverseer.tools.scene.ReadScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.RunScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.SaveScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.StartTickScriptTool;
+import com.codelabchaos.synthoverseer.tools.scene.StopTickScriptTool;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.llm.OpenAiClient;
 import com.codelabchaos.synthoverseer.llm.PromptPipeline;
@@ -62,17 +68,23 @@ import com.codelabchaos.synthoverseer.tools.worldstate.GetTimeTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.GetWeatherTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.SetTimeTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.TeleportPlayerTool;
-import com.codelabchaos.synthoverseer.tools.creator.village.CurrentVillageStore;
 import com.codelabchaos.synthoverseer.tools.memory.ForgetTool;
 import com.codelabchaos.synthoverseer.tools.memory.ListMemoriesTool;
 import com.codelabchaos.synthoverseer.tools.memory.MemoryStore;
 import com.codelabchaos.synthoverseer.tools.memory.RecallTool;
 import com.codelabchaos.synthoverseer.tools.memory.RememberTool;
 import com.codelabchaos.synthoverseer.tools.memory.UpdateMemoryTool;
+import com.codelabchaos.synthoverseer.tools.mob.DespawnMobTool;
+import com.codelabchaos.synthoverseer.tools.mob.InspectMobTool;
+import com.codelabchaos.synthoverseer.tools.mob.ListMobsTool;
+import com.codelabchaos.synthoverseer.tools.mob.MobSpawnRegistry;
+import com.codelabchaos.synthoverseer.tools.mob.MoveMobTool;
+import com.codelabchaos.synthoverseer.tools.mob.SpawnMobGroupTool;
+import com.codelabchaos.synthoverseer.tools.mob.SpawnMobTool;
 import com.codelabchaos.synthoverseer.context.providers.MemoryIndexProvider;
 import com.codelabchaos.synthoverseer.context.providers.RecentPlacementsProvider;
-import com.codelabchaos.synthoverseer.tools.creator.village.MaterializeVillageTool;
-import com.codelabchaos.synthoverseer.tools.creator.village.ProposeVillageTool;
+import com.codelabchaos.synthoverseer.tools.creator.village.PlanVillageTool;
+import com.codelabchaos.synthoverseer.tools.creator.village.RemoveVillagePlanTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailReader;
 import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
@@ -81,11 +93,13 @@ import com.codelabchaos.synthoverseer.tools.exec.CommandDenylist;
 import com.codelabchaos.synthoverseer.tools.exec.ExecCommandTool;
 import com.codelabchaos.synthoverseer.tools.exec.ListCommandsTool;
 import com.codelabchaos.synthoverseer.tools.logs.ReadServerLogTool;
+import com.codelabchaos.synthoverseer.tools.loot.LookupLootTool;
 import com.codelabchaos.synthoverseer.tools.place.ListPlacementsTool;
 import com.codelabchaos.synthoverseer.tools.place.CancelPrefabPreviewTool;
 import com.codelabchaos.synthoverseer.tools.place.ConfirmPrefabPreviewTool;
 import com.codelabchaos.synthoverseer.tools.place.NudgePrefabPreviewTool;
 import com.codelabchaos.synthoverseer.tools.place.PlaceBlocksTool;
+import com.codelabchaos.synthoverseer.tools.place.PlaceMarkerStackTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacePrefabTool;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 import com.codelabchaos.synthoverseer.tools.place.PrefabPlacementSonarTool;
@@ -155,7 +169,6 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private LabelResolver labelResolver;
     private PromptPipeline pipeline;
     private ConversationStore conversationStore;
-    private CurrentVillageStore currentVillageStore;
     private PlacementJournal placementJournal;
     private PrefabPreviewStore prefabPreviewStore;
     private PrefabPreviewGhostRenderer prefabPreviewGhostRenderer;
@@ -164,6 +177,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private PlayerLookTracker playerLookTracker;
     private OverseerKeybindListener keybindListener;
     private ScriptCatalog scriptCatalog;
+    private ScriptTickScheduler scriptTickScheduler;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -218,12 +232,6 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return conversationStore;
     }
 
-    /** Exposed for {@code /os-test-village} (Story 4.16 bonus) — bypasses the LLM. */
-    @Nonnull
-    public CurrentVillageStore currentVillageStore() {
-        return currentVillageStore;
-    }
-
     /** Exposed for {@code /osu} + {@code /os-list} — fast undo/list without an LLM round-trip. */
     @Nonnull
     public PlacementJournal placementJournal() {
@@ -258,6 +266,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
     @Nonnull
     public ScriptCatalog scriptCatalog() {
         return scriptCatalog;
+    }
+
+    /** Managed on_tick Lua script subscriptions. */
+    @Nonnull
+    public ScriptTickScheduler scriptTickScheduler() {
+        return scriptTickScheduler;
     }
 
     /** Exposed for direct preview hotkeys that should use the same client camera cache. */
@@ -341,6 +355,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new PlayerInfoProvider(playerLookTracker),
                 new CreatorPrimerProvider(),
                 new ConstructionBlocksPrimerProvider(),
+                new AdminPrimerProvider(),
+                new ConsoleCommandsPrimerProvider(),
                 // Operator-authored files under <save>/mods/synthoverseer/context/.
                 // Hot-read every prompt turn so prefab/style/placement guidance can evolve
                 // while the server is running.
@@ -358,9 +374,9 @@ public class SynthOverseerPlugin extends JavaPlugin {
         promptBuilder = new PromptBuilder(contextRegistry);
 
         // Tool plugin harness — register every tool here. Order doesn't matter (LLM picks by
-        // name). Tools are default-deny via config; enable per-tool with
-        // overseer.tool.<name>.enabled=true (or "tool": { "<name>": { "enabled": true } } in
-        // overseer-config.json).
+        // name). Most tools default on; higher-risk tools may override enabled(config) for
+        // stricter defaults. Operators can override per tool with overseer.tool.<name>.enabled
+        // or "tool": { "<name>": { "enabled": true|false } } in overseer-config.json.
         //
         // Two-tool NPC pattern (per user spec — terse index + on-demand details):
         //   - NpcSearchIndex: in-memory map of `id → source-JSON path`. Populated from
@@ -371,6 +387,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         NpcSearchIndex npcIndex = new NpcSearchIndex();
         npcIndex.subscribe(getEventRegistry());
         NpcDetailReader npcReader = new NpcDetailReader();
+        MobSpawnRegistry mobSpawnRegistry = new MobSpawnRegistry();
         // Console-command tools — shared denylist read once from config (default-allow).
         CommandDenylist execDenylist = CommandDenylist.fromConfig(config);
 
@@ -403,26 +420,30 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // / save_prefab (reads). In-memory only with a 30-minute TTL since last touch.
         CurrentSpecStore currentSpecStore = new CurrentSpecStore();
 
-        // Per-player active VillagePlan store for Epic D (Story 4.16). Same pattern as
-        // currentSpecStore — propose_village writes, materialize_village reads. Saved on
-        // the plugin instance for the /os-test-village command (which bypasses the LLM).
-        currentVillageStore = new CurrentVillageStore();
-
         // Scene DSL script catalog (overseer-docs/dsl-research.md §12.6,
         // src/main/resources/synthoverseer/lua-sdk-reference.md).
         // JSON-wrapped Lua scripts under <save>/mods/synthoverseer/scripts/ — the Overseer's own
         // create-and-reuse folder. Created (empty) if absent; bundled samples seed on first load.
         // Built here (ahead of the tool list) because the *_script tools take it as a ctor arg.
         scriptCatalog = ScriptCatalog.load(synthoverseerDir().resolve("scripts"));
+        scriptTickScheduler = new ScriptTickScheduler(placementJournal);
 
         List<Tool> tools = List.of(
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
+                new LookupLootTool(npcIndex, npcReader),
+                new ListMobsTool(mobSpawnRegistry),
+                new SpawnMobTool(mobSpawnRegistry),
+                new SpawnMobGroupTool(mobSpawnRegistry),
+                new InspectMobTool(mobSpawnRegistry),
+                new MoveMobTool(mobSpawnRegistry),
+                new DespawnMobTool(mobSpawnRegistry),
                 new SurroundingsTool(playerLookTracker),
                 new ProspectBlocksTool(),
                 new ScanTerrainTool(),
                 new RoutePathTool(placementJournal),
                 new PlaceBlocksTool(placementJournal),
+                new PlaceMarkerStackTool(placementJournal),
                 new PrefabPlacementSonarTool(prefabCatalog),
                 new PreviewPrefabTool(),
                 new NudgePrefabPreviewTool(),
@@ -454,8 +475,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ProposeBuildingTool(currentSpecStore),
                 new ReviseSpecTool(currentSpecStore),
                 new MaterializeBuildingTool(currentSpecStore, placementJournal),
-                new ProposeVillageTool(currentVillageStore),
-                new MaterializeVillageTool(currentVillageStore, placementJournal),
+                new PlanVillageTool(placementJournal),
+                new RemoveVillagePlanTool(placementJournal),
                 new SavePrefabTool(currentSpecStore, savedPrefabCatalog),
                 new ListSavedPrefabsTool(savedPrefabCatalog),
                 new RatePrefabTool(savedPrefabCatalog),
@@ -466,6 +487,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListMemoriesTool(memoryStore),
                 new UpdateMemoryTool(memoryStore),
                 new ForgetTool(memoryStore),
+                // Worldgen surfaces are intentionally disabled while the V2 workflow is being reworked.
                 // Scene DSL tools (2026-06-07). Full read/write/run CRUD over the Overseer's own
                 // Lua script catalog, backed by the isolated com.codelabchaos.lua sandbox. Gated
                 // by overseer.luascript.enabled (default on) AND each tool's own toggle. lua_api is
@@ -476,6 +498,9 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new SaveScriptTool(scriptCatalog),
                 new CheckScriptTool(scriptCatalog),
                 new RunScriptTool(scriptCatalog, placementJournal),
+                new StartTickScriptTool(scriptCatalog, scriptTickScheduler),
+                new ListTickScriptsTool(scriptTickScheduler),
+                new StopTickScriptTool(scriptTickScheduler),
                 new DeleteScriptTool(scriptCatalog),
                 // Crafting tools (B-1, 2026-05-29). Read-only; cross-reference
                 // CraftingRecipe.getAssetMap() and the player's inventory.
@@ -495,11 +520,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 // overseer.tool.run_builder_command.enabled=true.
                 new RunBuilderCommandTool(builderCatalog, placementJournal),
                 new ListBuilderCommandsTool(builderCatalog),
-                // list_commands + exec_command stay REGISTERED but are default-disabled —
-                // their enabled() methods default to false now, so they're hidden from the
-                // LLM tool advertisement until someone sets overseer.tool.list_commands.enabled=true
-                // (and same for exec_command). Re-enable per-tool via config; no code change
-                // needed when we're ready to bring them back with a per-command allowlist.
+                // Fulladmin console bridge. Default-on, still bounded by the calling player's
+                // Hytale permissions and the configured exec head-word denylist.
                 new ListCommandsTool(),
                 new ExecCommandTool(execDenylist),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))
@@ -516,7 +538,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         keybindListener.register();
 
         getCommandRegistry().registerCommand(new OsCommand(this));
-        getCommandRegistry().registerCommand(new OsTestVillageCommand(this));
+        getCommandRegistry().registerCommand(new OsVillageCommand(this));
         getCommandRegistry().registerCommand(new OsuCommand(this));
         getCommandRegistry().registerCommand(new OsListCommand(this));
         // Experimental procedural-house spike. Useful for dev validation of gaze picking,
@@ -586,6 +608,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
         if (playerLookTracker != null) {
             playerLookTracker.shutdown();
             playerLookTracker = null;
+        }
+        if (scriptTickScheduler != null) {
+            scriptTickScheduler.shutdown();
+            scriptTickScheduler = null;
         }
         if (executor != null) {
             executor.shutdownNow();

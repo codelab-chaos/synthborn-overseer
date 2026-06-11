@@ -27,15 +27,18 @@ public final class RunScriptTool implements Tool {
 
     public static final String NAME = "run_script";
 
-    /** Max say() lines returned to the model (keeps the tool reply bounded). */
-    private static final int MAX_OUTPUT_LINES = 100;
+    /** Max say() output returned to the model (keeps the tool reply bounded). */
+    private static final int MAX_OUTPUT_LINES = 40;
+    private static final int MAX_OUTPUT_LINE_CHARS = 1_000;
+    private static final int MAX_OUTPUT_TOTAL_CHARS = 6_000;
 
     private static final String DESCRIPTION =
             "Run a saved scene script by name (optionally overriding its params), OR run inline "
                     + "Lua via the 'lua' arg for a quick test. Returns the script's say() output "
                     + "and final status. Host API includes say, wait, player, get_block, "
-                    + "set_block, fill_box, place_prefab, particle, and get_time; call lua_api "
-                    + "for signatures/examples. Long/infinite loops are aborted by the time + "
+                    + "look_target, set_block, temp_block, fill_box, place_prefab, particle, and get_time; call lua_api "
+                    + "for signatures/examples. For recurring behavior define on_tick(event) "
+                    + "and use start_tick_script. Long/infinite loops are aborted by the time + "
                     + "instruction caps.";
 
     private static final String SCHEMA =
@@ -97,7 +100,15 @@ public final class RunScriptTool implements Tool {
         }
 
         List<String> out = Collections.synchronizedList(new java.util.ArrayList<>());
-        LuaHost host = new HytaleLuaHost(context, journal, out::add);
+        LuaHost host = new HytaleLuaHost(context, journal, line -> {
+            if (out.size() >= MAX_OUTPUT_LINES) return;
+            int used = 0;
+            synchronized (out) {
+                for (String existing : out) used += existing.length();
+                if (used >= MAX_OUTPUT_TOTAL_CHARS) return;
+                out.add(truncate(line, Math.min(MAX_OUTPUT_LINE_CHARS, MAX_OUTPUT_TOTAL_CHARS - used)));
+            }
+        });
         LuaSandbox engine = new LuaSandbox(host);
         AtomicBoolean cancelled = new AtomicBoolean(false);
 
@@ -151,5 +162,12 @@ public final class RunScriptTool implements Tool {
         sb.append("]");
         if (truncated) sb.append(",\"output_truncated\":true");
         return sb.append("}").toString();
+    }
+
+    @Nonnull
+    private static String truncate(@Nonnull String text, int maxChars) {
+        if (text.length() <= maxChars) return text;
+        if (maxChars <= 24) return text.substring(0, Math.max(0, maxChars));
+        return text.substring(0, maxChars - 24) + "... [truncated]";
     }
 }

@@ -40,8 +40,9 @@ import java.util.logging.Logger;
  *
  * The dispatcher validates the command name against this catalog before forwarding to
  * {@code CommandManager}. Unrecognised commands return a structured error rather than
- * silently invoking whatever Hytale would interpret the string as. Matches the spirit of
- * {@code exec_command} being default-disabled — we want a typed surface, not a passthrough.
+ * silently invoking whatever Hytale would interpret the string as. Even though fulladmin
+ * {@code exec_command} is available, this remains the preferred typed surface for known
+ * BuilderTools commands.
  */
 public final class BuilderCommandsCatalog {
 

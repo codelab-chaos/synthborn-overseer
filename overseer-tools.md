@@ -7,7 +7,7 @@ Alphabetical list of registered LLM tools and their purpose.
 - `clear_highlight` - Clear one or all active highlights.
 - `confirm_prefab_preview` - Place a pending prefab preview.
 - `craftable_from_inventory` - Check what the player can craft from inventory.
-- `exec_command` - Execute a native command; default-disabled.
+- `exec_command` - Execute a native command as the calling player; default-on fulladmin.
 - `forget` - Delete persistent memory.
 - `get_time` - Read world time.
 - `get_weather` - Read weather.
@@ -15,7 +15,7 @@ Alphabetical list of registered LLM tools and their purpose.
 - `lidar_sphere` - Run a 360-degree voxel ray scan.
 - `list_block_roles` - Provide valid block ids by structural role.
 - `list_builder_commands` - List curated BuilderTools commands.
-- `list_commands` - List native commands; default-disabled.
+- `list_commands` - List native commands the calling player can run; default-on fulladmin.
 - `list_highlights` - List active highlights.
 - `list_memories` - List persistent memory entries.
 - `list_placements` - List recent placement journal entries.
@@ -23,16 +23,16 @@ Alphabetical list of registered LLM tools and their purpose.
 - `list_voxel_tags` - Read voxel tags.
 - `lookup_recipe` - Inspect a crafting recipe.
 - `materialize_building` - Compile and place the current building spec.
-- `materialize_village` - Compile and place the current village plan.
 - `npc_details` - Inspect one indexed NPC.
 - `nudge_prefab_preview` - Move a pending prefab preview.
+- `plan_village` - Plan and mark village plots from the player's look target.
+- `undo_village_plan` - Undo the latest village marker plan.
 - `place_blocks` - Place small bounded block shapes.
 - `place_prefab` - Directly place a prefab.
 - `prefab_details` - Inspect one prefab's size and block makeup.
 - `prefab_placement_sonar` - Score nearby prefab placement spots.
 - `preview_prefab` - Create a prefab placement preview.
 - `propose_building` - Store a typed `BuildingSpec`.
-- `propose_village` - Store a typed village plan.
 - `prospect_blocks` - Inspect nearby block and material makeup.
 - `query_surroundings` - Read nearby reachable world context.
 - `rate_prefab` - Rate or comment on a saved prefab.

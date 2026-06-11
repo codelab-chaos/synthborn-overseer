@@ -13,21 +13,14 @@ import java.util.Map;
 import java.util.PriorityQueue;
 
 /**
- * Pure A* path router over a 2D buildable-cell map (Story 4.15). The shared spatial engine
- * behind both:
- *
- * <ul>
- *   <li>{@link RoutePathTool} — LLM-facing standalone tool. "Build a marble path from my
- *       base to that temple."</li>
- *   <li>{@code materialize_village} (Story 4.16, when wired) — auto-routes paths from each
- *       building door to the central feature when {@code VillagePlan.paths.kind == "auto"}.</li>
- * </ul>
+ * Pure A* path router over a 2D buildable-cell map. Used by {@link RoutePathTool} for
+ * standalone path placement.
  *
  * <h2>Algorithm</h2>
  *
  * Standard A* over 4-connected cells in the X/Z plane. Each cell's Y comes from
  * {@link CellLookup#topYAt}; cells the lookup returns {@code null} for are obstacles
- * (water, foliage, structures, snow — anything the village pre-scanner excluded). The
+ * (water, foliage, structures, snow). The
  * heuristic is Manhattan distance to the target. Slope tolerance is bounded by
  * {@link Options#maxYStep} so paths don't try to climb cliffs.
  *
@@ -35,8 +28,7 @@ import java.util.PriorityQueue;
  *
  * <ul>
  *   <li>Doesn't place blocks — returns {@link BlockPlacement} list for the caller to write
- *       or stash. {@link RoutePathTool} writes via {@code chunk.setBlock}; the village
- *       compiler stashes for atomic placement with the buildings.</li>
+ *       or stash. {@link RoutePathTool} writes via {@code chunk.setBlock}.</li>
  *   <li>Doesn't scan the world — takes a pre-built {@link CellLookup}. Callers either
  *       wrap an existing {@code BuildableArea} or scan a fresh bounding box.</li>
  *   <li>Doesn't validate the path block id — that's a caller concern at place time via

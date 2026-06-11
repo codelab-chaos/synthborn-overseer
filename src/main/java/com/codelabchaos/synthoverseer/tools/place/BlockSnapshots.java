@@ -1,6 +1,7 @@
 package com.codelabchaos.synthoverseer.tools.place;
 
 import com.hypixel.hytale.math.util.ChunkUtil;
+import com.hypixel.hytale.assetstore.map.BlockTypeAssetMap;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
@@ -79,5 +80,53 @@ public final class BlockSnapshots {
             LOG.log(Level.WARNING, "[block-snapshot] capture threw", t);
             return null;
         }
+    }
+
+    /**
+     * Restore a snapshot captured by {@link #capture}. Returns the number of blocks written;
+     * skips unloaded chunks instead of throwing so cleanup commands can report partial success.
+     */
+    public static int restore(@Nonnull World world,
+                              int minX, int minY, int minZ,
+                              int dimX, int dimY, int dimZ,
+                              @Nonnull int[] snapshotBlocks) {
+        if (dimX <= 0 || dimY <= 0 || dimZ <= 0) return 0;
+        BlockTypeAssetMap<String, BlockType> blockMap;
+        try {
+            blockMap = BlockType.getAssetMap();
+        } catch (Throwable t) {
+            blockMap = null;
+        }
+        int restored = 0;
+        for (int dx = 0; dx < dimX; dx++) {
+            int wx = minX + dx;
+            for (int dz = 0; dz < dimZ; dz++) {
+                int wz = minZ + dz;
+                WorldChunk chunk = world.getChunkIfLoaded(ChunkUtil.indexChunkFromBlock(wx, wz));
+                if (chunk == null) continue;
+                int lx = wx & 31;
+                int lz = wz & 31;
+                for (int dy = 0; dy < dimY; dy++) {
+                    int wy = minY + dy;
+                    if (wy < 0 || wy > 255) continue;
+                    int idx = index(dx, dy, dz, dimY, dimZ);
+                    if (idx < 0 || idx >= snapshotBlocks.length) continue;
+                    int rawId = snapshotBlocks[idx];
+                    try {
+                        BlockType type = null;
+                        if (blockMap != null) {
+                            try { type = blockMap.getAsset(rawId); } catch (Throwable ignored) {}
+                        }
+                        if (type == null && rawId != BlockType.EMPTY_ID) continue;
+                        chunk.setBlock(lx, wy, lz, rawId, type, 0, 0, 0);
+                        restored++;
+                    } catch (Throwable t) {
+                        LOG.log(Level.FINE, "[block-snapshot] restore skipped block", t);
+                    }
+                }
+                chunk.markNeedsSaving();
+            }
+        }
+        return restored;
     }
 }

@@ -1,10 +1,12 @@
 package com.codelabchaos.synthoverseer.commands;
 
-import com.codelabchaos.lua.LuaHost;
 import com.codelabchaos.lua.LuaSandbox;
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
+import com.codelabchaos.synthoverseer.scene.HytaleLuaHost;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
+import com.codelabchaos.synthoverseer.tools.ToolCallContext;
+import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.CommandContext;
@@ -72,8 +74,8 @@ public final class OsScriptCommand extends AbstractWorldCommand {
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "list" -> doList(context);
             case "reload" -> doReload(context);
-            case "run" -> doRun(context, world, args);
-            case "eval" -> doEval(context, world, args);
+            case "run" -> doRun(context, world, store, args);
+            case "eval" -> doEval(context, world, store, args);
             default -> sendUsage(context);
         }
     }
@@ -100,7 +102,8 @@ public final class OsScriptCommand extends AbstractWorldCommand {
                 + plugin.scriptCatalog().all().size() + " script(s).").color(Color.GREEN));
     }
 
-    private void doRun(@Nonnull CommandContext context, @Nonnull World world, @Nonnull String[] args) {
+    private void doRun(@Nonnull CommandContext context, @Nonnull World world,
+                       @Nonnull Store<EntityStore> store, @Nonnull String[] args) {
         if (args.length < 2) {
             context.sendMessage(Message.raw("Usage: /os-script run <name> [key=value …]")
                     .color(Color.YELLOW));
@@ -114,10 +117,11 @@ public final class OsScriptCommand extends AbstractWorldCommand {
             return;
         }
         Map<String, Object> params = resolveParams(script, args, 2);
-        launch(context, world, script.name(), script.luaSource(), params);
+        launch(context, world, store, script.name(), script.luaSource(), params);
     }
 
-    private void doEval(@Nonnull CommandContext context, @Nonnull World world, @Nonnull String[] args) {
+    private void doEval(@Nonnull CommandContext context, @Nonnull World world,
+                        @Nonnull Store<EntityStore> store, @Nonnull String[] args) {
         if (args.length < 2) {
             context.sendMessage(Message.raw("Usage: /os-script eval <lua source …>")
                     .color(Color.YELLOW));
@@ -132,15 +136,19 @@ public final class OsScriptCommand extends AbstractWorldCommand {
                     .color(Color.YELLOW));
             return;
         }
-        launch(context, world, "eval", source, new LinkedHashMap<>());
+        launch(context, world, store, "eval", source, new LinkedHashMap<>());
     }
 
     /** Spawn a dedicated daemon scene thread, run the engine, report results back on the world thread. */
     private void launch(@Nonnull CommandContext context, @Nonnull World world,
+                        @Nonnull Store<EntityStore> store,
                         @Nonnull String chunkName, @Nonnull String luaSource,
                         @Nonnull Map<String, Object> params) {
-        LuaHost host = message -> world.execute(() ->
-                context.sendMessage(Message.raw("[scene] " + message).color(SCENE_COLOR)));
+        Ref<EntityStore> senderRef = context.senderAsPlayerRef();
+        if (senderRef != null && !senderRef.isValid()) senderRef = null;
+        ToolCallContext toolContext = new ToolCallContext(plugin, senderRef, store, world);
+        HytaleLuaHost host = new HytaleLuaHost(toolContext, plugin.placementJournal(), message -> world.execute(() ->
+                context.sendMessage(Message.raw("[scene] " + message).color(SCENE_COLOR))));
         LuaSandbox engine = new LuaSandbox(host);
         AtomicBoolean cancelled = new AtomicBoolean(false);
 

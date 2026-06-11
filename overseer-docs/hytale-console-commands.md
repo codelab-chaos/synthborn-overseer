@@ -1,5 +1,117 @@
 # Hytale Console Commands
 
+Canonical command reference for SynthOverseer fulladmin mode.
+
+This file is intentionally both:
+
+- an operator guide for the admin/editor commands Overseer is most likely to use, and
+- the raw command registry dump from a live server.
+
+## Overseer Fulladmin Access
+
+Overseer can use the console through:
+
+- `list_commands(filter?, limit?)` - list commands the current in-game Overseer caller can run.
+- `exec_command(command)` - dispatch one command through that player's `PlayerRef`. Do not include `/`.
+
+Current implementation: console tools are player-bound, not server-console or RCON execution.
+They require an in-game caller and run through the player who invoked Overseer.
+`overseer.exec.denylist` can block configured command head-words.
+
+Planned headless mode: Overseer may later receive prompts through RCON or an autonomous loop
+when no player is logged in. That mode needs a separate command sender/permission model before
+`exec_command` can run without a `PlayerRef`.
+
+Prefer typed Overseer tools when they exist because they return structured results and preserve
+Overseer state. Use raw console commands for admin/editor operations that do not yet have typed
+tools. If unsure about syntax or availability, call `list_commands` first.
+
+## Admin/Editor Command Guide
+
+Common permission groups seen in the current dump:
+
+| Permission | Meaning in practice |
+|---|---|
+| anyone | Available to any command sender, depending on command-specific checks |
+| `hytale:Builder` | Creative/builder operations such as gamemode and builder HUD tools |
+| `hytale:WorldEditor` | Most world-editing, block, prefab, weather, and editor commands |
+| `hytale:ServerEditor` | Server/admin diagnostics and asset commands |
+
+### Direct Block Commands
+
+Native `/block` commands are lower-level than BuilderTools selection commands. They are the
+closest built-in equivalent to a `set_block` / `block_at` primitive.
+
+Top-level:
+
+```text
+/block ...
+/blocks ...    # alias
+```
+
+Known useful subcommands:
+
+| Command | Purpose | Notes |
+|---|---|---|
+| `/block set <x> <y> <z> <block>` | Set one block at a world position | Requires `hytale:WorldEditor`. |
+| `/block get <x> <y> <z>` | Read one block at a world position | Reports block id, runtime id, and support value. |
+| `/block getstate <x> <y> <z>` | Read full block state | Useful for rotated/stateful blocks. |
+| `/block setstate <x> <y> <z> <state>` | Set block state | Needs live verification before automation. |
+| `/block setticking <x> <y> <z>` | Enable ticking for a block | Relevant for staged validation chunks. |
+| `/block row <wildcard>` | Spawn matching base blocks in a line | Useful for visual block browsing. |
+| `/block inspectphys [--all]` | Debug physics/deco blocks nearby | Player-context command. |
+| `/block inspectfiller` | Debug filler data in current chunk | Player-context command. |
+| `/block inspectrotation` | Inspect rotated blocks in current chunk | Player-context command. |
+| `/block bulk find <chunk_x> <chunk_z> <block> <count> <timeout>` | Find a block from a chunk coordinate | Broad search command. |
+| `/block bulk find-here <block> <radius>` | Find a block around the player | Radius is in chunks. |
+| `/block bulk replace <find> <replace_with> <radius>` | Replace matching blocks around player | Broad and destructive. |
+
+Related commands:
+
+| Command | Purpose |
+|---|---|
+| `/blockselect` | Fill BuilderTools clipboard with a filtered row/grid of block types. |
+| `/blockset [name]` | List block sets and contents. |
+| `/blockspawner get [position]` | Read BlockSpawner id at a target block/position. |
+| `/blockspawner set <id> [position] [--ignoreChecks]` | Set BlockSpawner id on a BlockSpawner block. |
+| `/spawnblock <block> <position> [rotation]` | Spawn a block entity. |
+| `/tagpattern ...` | Test whether a block matches a tag pattern. |
+| `/toggleblockplacementoverride` | Toggle relaxed block placement rules. |
+
+### BuilderTools Selection Commands
+
+These commands use the current BuilderTools selection, usually set with `pos1` and `pos2`.
+Most region edits join Hytale's BuilderTools undo stack.
+
+| Command | Purpose |
+|---|---|
+| `/pos1 [x] [y] [z]` | Set first selection corner. If omitted, uses current position. |
+| `/pos2 [x] [y] [z]` | Set second selection corner. If omitted, uses current position. |
+| `/deselect` | Clear current selection. |
+| `/selectchunk` | Select current chunk. |
+| `/set <block>` | Fill selection with a block. |
+| `/replace <from> <to>` | Replace blocks in selection. |
+| `/walls <block>` | Build walls around selection. |
+| `/copy`, `/paste`, `/cut` | Clipboard operations. |
+| `/move`, `/rotate`, `/flip` | Transform selection or clipboard. |
+| `/undo`, `/redo` | BuilderTools history. |
+
+### Prefab/Admin Commands
+
+Use `search_prefabs`, `prefab_details`, `preview_prefab`, and `place_prefab` before raw prefab
+console commands when possible. Use console commands only when a native editor operation has no
+typed Overseer surface yet.
+
+### Refresh Procedure
+
+1. Start the target save with SynthOverseer loaded.
+2. In game, run `/os commands`.
+3. Copy or regenerate the resulting command sheet into this file's raw dump section.
+4. Re-check `_Assets/Server/Languages/en-US/server.lang` for localized descriptions whose raw
+   dump shows keys such as `commands.block.set.desc`.
+
+## Raw Registry Dump
+
 Generated by SynthOverseer's `/os commands` subcommand on 2026-05-28 12:58:40.
 Re-run via `node tools/overseer/dump-console-commands.js` after any plugin reload to refresh.
 
@@ -2643,4 +2755,3 @@ server.commands.worldpath.desc
 - `save` — server.commands.worldpath.save.desc
 
 ---
-

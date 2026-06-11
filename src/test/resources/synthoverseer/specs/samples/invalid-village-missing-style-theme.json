@@ -1,9 +1,0 @@
-{
-  "name": "no_theme_village",
-  "intent": "tiny hamlet missing its style theme",
-  "anchor_position": [0, 64, 0],
-  "approximate_radius": 16,
-  "buildings": [
-    { "role": "main_house", "prefab_ref": "synthoverseer/cottage_v1", "near": "central" }
-  ]
-}

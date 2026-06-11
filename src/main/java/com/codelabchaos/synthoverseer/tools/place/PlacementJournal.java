@@ -51,8 +51,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class PlacementJournal {
 
-    /** Cap per player. Hytale's BuilderTools stack is similarly small in practice. */
-    public static final int MAX_ENTRIES_PER_PLAYER = 20;
+    /** Cap per player. Village marker plans can create 20+ small restorable entries. */
+    public static final int MAX_ENTRIES_PER_PLAYER = 80;
 
     /**
      * Skip the snapshot for prefabs larger than this voxel count. Snapshotting a giant

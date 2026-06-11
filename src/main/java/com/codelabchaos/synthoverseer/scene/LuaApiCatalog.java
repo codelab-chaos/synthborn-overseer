@@ -38,9 +38,29 @@ public final class LuaApiCatalog {
             new Function("get_block", "get_block(x, y, z) -> block_id",
                     "Read one voxel. Returns a Hytale block id/display key, 'EMPTY', or 'UNLOADED'.",
                     "say('underfoot=' .. get_block(p.x, p.y - 1, p.z))"),
+            new Function("ground_y", "ground_y(x, z) -> y_or_nil",
+                    "Return the topmost solid voxel Y at a column, or nil if the chunk is unloaded/no ground. "
+                            + "Use ground_y(x,z)+1 when placing on top of terrain.",
+                    "local y = ground_y(p.x + 4, p.z); if y then set_block(p.x + 4, y + 1, p.z, 'Rock_Stone') end"),
+            new Function("ray_scan", "ray_scan(start_x,start_y,start_z,dx,dy,dz,max_dist) -> table",
+                    "Trace up to 256 blocks until the first solid voxel. Returns {hit=true,id,x,y,z,d} "
+                            + "or {hit=false,reason,max_dist}.",
+                    "local r = ray_scan(p.exact_x, p.exact_y + 2, p.exact_z, 0, -1, 0, 80)"),
+            new Function("look_target", "look_target(max_dist) -> table",
+                    "Trace from the calling player's current camera look direction. Returns "
+                            + "{hit=true,id,x,y,z,d,yaw,pitch,source} or {hit=false,reason,max_dist}.",
+                    "local t = look_target(80); if t.hit then particle('Blue_Beam', t.x + 0.5, t.y + 1, t.z + 0.5) end"),
+            new Function("marker_stack", "marker_stack(x, y, z, block_id?, height?) -> table",
+                    "Place a visible glowing block stack at exact coordinates. Defaults to "
+                            + "Build_Lightsource_Cyan height 3. Journaled for undo_last_placement.",
+                    "local t = look_target(80); if t.hit then marker_stack(t.x, t.y + 1, t.z, 'Build_Lightsource_Orange', 3) end"),
             new Function("set_block", "set_block(x, y, z, block_id) -> boolean",
                     "Place one block by Hytale block id. Journaled for later placement listing/removal.",
                     "set_block(p.x + 1, p.y, p.z, 'Rock_Stone')"),
+            new Function("temp_block", "temp_block(x, y, z, block_id) -> table",
+                    "Set one block without journaling. Intended for tick/effect scripts; returns "
+                            + "{ok,x,y,z,block,previous,reason}. Use the returned previous value to restore.",
+                    "local r = temp_block(p.x + 1, p.y + 4, p.z, 'Rock_Stone'); if r.ok then temp_block(r.x, r.y, r.z, r.previous) end"),
             new Function("fill_box", "fill_box(x1, y1, z1, x2, y2, z2, block_id) -> count",
                     "Fill an axis-aligned box with one block id. Capped at 512 voxels and journaled.",
                     "local n = fill_box(p.x, p.y, p.z, p.x + 2, p.y, p.z + 2, 'Rock_Stone')"),
@@ -69,5 +89,6 @@ public final class LuaApiCatalog {
     /** One-line description of the runtime caps. */
     public static final String LIMITS =
             "~15s wall-clock and a 20,000,000-instruction budget abort runaway/infinite loops "
-                    + "(while-true is caught); runs are cancellable; declared params bind as globals.";
+                    + "(while-true is caught); runs are cancellable; declared params bind as globals. "
+                    + "For recurring behavior, save a script with on_tick(event) and use start_tick_script.";
 }

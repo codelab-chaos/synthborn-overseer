@@ -2,6 +2,9 @@
 
 ## Dev Deploy
 
+Working rule: after a meaningful code change, build, deploy to the remote `overseer-test`
+server, restart it, run the health check, and smoke-test the changed path when practical.
+
 Use one command from this repo for the normal Mac test loop:
 
 ```sh

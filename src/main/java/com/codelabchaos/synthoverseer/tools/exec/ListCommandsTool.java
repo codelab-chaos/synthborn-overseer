@@ -20,14 +20,14 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Read-only catalog of console commands the calling player can run. The LLM uses this to
- * discover what's available before calling {@link ExecCommandTool}.
+ * Read-only catalog of console commands the current in-game Overseer caller can run. The LLM
+ * uses this to discover what's available before calling {@link ExecCommandTool}.
  *
  * <p>Result shape:
  * <pre>{@code
  * {
  *   "total": 47,
- *   "shown": 30,
+ *   "shown": 170,
  *   "filter": "synth",                  // null when none supplied
  *   "commands": [
  *     { "name": "synth", "usage": "/synth <subcommand>" },
@@ -37,7 +37,7 @@ import java.util.logging.Logger;
  * }</pre>
  *
  * <p>{@code usage} is whatever {@code AbstractCommand.getUsageShort(sender, false)} returns —
- * Hytale's own built-in usage doc, filtered to the calling player's permissions.
+ * Hytale's own built-in usage doc, filtered to the in-game caller's permissions.
  *
  * <p>The list is filtered through the caller's actual permissions via
  * {@code AbstractCommand.hasPermission(sender)} — commands the player can't run aren't
@@ -50,15 +50,16 @@ public final class ListCommandsTool implements Tool {
 
     public static final String NAME = "list_commands";
 
-    private static final int DEFAULT_LIMIT = 50;
-    private static final int HARD_MAX_LIMIT = 200;
+    private static final int DEFAULT_LIMIT = 200;
+    private static final int HARD_MAX_LIMIT = 500;
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     private static final String DESCRIPTION =
-            "List the in-game console commands the calling player can run. Use this when the "
+            "List the in-game console commands the current in-game Overseer caller can run. Use this when the "
                     + "user asks 'what can I do?', 'what commands are available?', or before "
                     + "calling exec_command for a command you're not sure about. Optionally "
-                    + "filter by a substring (matches anywhere in the command name).";
+                    + "filter by a substring (matches anywhere in the command name). The prompt "
+                    + "already includes the full console-commands-primer; this tool is for live checks.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -79,10 +80,9 @@ public final class ListCommandsTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        // Default-deny — flipped from true→false 2026-05-29 alongside exec_command. Without
-        // exec_command, listing commands is misleading (the LLM sees options it can't invoke).
-        // Turn back on with overseer.tool.list_commands.enabled=true.
-        return config.isToolEnabled(NAME, false);
+        // Fulladmin is default-on alongside exec_command. The returned list is still filtered
+        // through the current in-game caller's Hytale permissions.
+        return config.isToolEnabled(NAME, true);
     }
 
     @Override

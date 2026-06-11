@@ -1,7 +1,7 @@
 {
   "_note": "Copy this file to overseer-config.json in the same directory (drop the .example) and edit. The real config file is gitignored. `gradlew deploy` ships both files to <save>/mods/synthoverseer/ alongside the jar at <save>/mods/. The plugin only reads overseer-config.json — system properties and environment variables still override these values, so anything you set in the shell wins.",
   "_security": "Prefer setting api-key via the OVERSEER_LLM_API_KEY environment variable. Anyone with disk access to the save can read this file.",
-  "active-profile": "creator",
+  "active-profile": "",
   "llm": {
     "base-url": "http://localhost:1234/v1",
     "model": "your-model-id",
@@ -18,6 +18,14 @@
       "enabled": true,
       "_note": "Creator block-builder prompt guidance. Disable with the related block tools when you want creator mode without direct block/BuilderTools construction."
     },
+    "admin-primer": {
+      "enabled": true,
+      "_note": "Fulladmin console command guidance. Disable with list_commands and exec_command if you do not want raw console access."
+    },
+    "console-commands-primer": {
+      "enabled": true,
+      "_note": "Prompt-visible compact catalog of every registered Hytale console command. Disable if fulladmin context becomes too large."
+    },
     "runtime-context": {
       "enabled": true,
       "_note": "Hot-read .md/.txt/.json files from <save>/mods/synthoverseer/context/ every prompt turn."
@@ -25,7 +33,7 @@
   },
   "profiles": {
     "creator": {
-      "_note": "Creator mode tool bundle. Top-level tool entries below can override individual tools.",
+      "_note": "Legacy creator-only tool bundle. Default posture is all optional skills enabled except worldgen; leave active-profile blank for that.",
       "tool": {
         "remember":               { "enabled": true },
         "recall":                 { "enabled": true },
@@ -59,7 +67,9 @@
     }
   },
   "tool": {
-    "_note": "Optional per-tool overrides. Entries here beat the active profile; system properties still beat both."
+    "_note": "Optional per-tool overrides. Entries here beat the active profile; system properties still beat both. Fulladmin is default-on through list_commands and exec_command; set either to false here to disable raw console access.",
+    "list_commands": { "enabled": true },
+    "exec_command":  { "enabled": true }
   },
   "exec": {
     "_note": "Head-words the exec_command tool will REFUSE. Empty list = default-allow (LLM can run anything the calling player's permissions allow). _suggested_denylist below is the recommended starter for tighter envs — paste into denylist to enable.",

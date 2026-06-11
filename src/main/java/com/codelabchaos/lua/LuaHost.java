@@ -1,6 +1,7 @@
 package com.codelabchaos.lua;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Map;
 
 /**
@@ -31,8 +32,34 @@ public interface LuaHost {
         throw new UnsupportedOperationException("get_block() is unavailable in this host");
     }
 
+    @Nullable
+    default Integer groundY(int x, int z) {
+        throw new UnsupportedOperationException("ground_y() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> rayScan(double startX, double startY, double startZ,
+                                        double dx, double dy, double dz, double maxDist) {
+        throw new UnsupportedOperationException("ray_scan() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> lookTarget(double maxDist) {
+        throw new UnsupportedOperationException("look_target() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> markerStack(int x, int y, int z, @Nonnull String blockId, int height) {
+        throw new UnsupportedOperationException("marker_stack() is unavailable in this host");
+    }
+
     default boolean setBlock(int x, int y, int z, @Nonnull String blockId) {
         throw new UnsupportedOperationException("set_block() is unavailable in this host");
+    }
+
+    @Nonnull
+    default Map<String, Object> tempBlock(int x, int y, int z, @Nonnull String blockId) {
+        throw new UnsupportedOperationException("temp_block() is unavailable in this host");
     }
 
     default int fillBox(int x1, int y1, int z1, int x2, int y2, int z2,

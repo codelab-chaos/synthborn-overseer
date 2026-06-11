@@ -34,18 +34,19 @@ final class BusyParticleIndicator implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(BusyParticleIndicator.class.getName());
 
-    private static final long PULSE_INTERVAL_MS = 280L;
-    private static final String PARTICLE_ID = "Blue_Beam";
-    private static final float PARTICLE_SCALE = 0.45f;
-    private static final double FORWARD_BLOCKS = 5.0;
-    private static final double LEFT_BLOCKS = 3.0;
-    private static final double DOT_SPACING_BLOCKS = 1.0;
-    private static final double HEIGHT_OFFSET = 1.35;
+    private static final long PULSE_INTERVAL_MS = 360L;
+    private static final String PARTICLE_ID = "Dust_Sparkles_Fine";
+    private static final float ACTIVE_PARTICLE_SCALE = 0.45f;
+    private static final float IDLE_PARTICLE_SCALE = 0.22f;
+    private static final double FORWARD_BLOCKS = 14.0;
+    private static final double LEFT_BLOCKS = 8.0;
+    private static final double DOT_SPACING_BLOCKS = 1.35;
+    private static final double HEIGHT_OFFSET = 2.2;
 
     private static final Color[] COLORS = new Color[] {
+            new Color((byte) 0, (byte) 64, (byte) 127),   // blue
             new Color((byte) 127, (byte) 64, (byte) 0),   // orange
             new Color((byte) 0, (byte) 127, (byte) 0),    // green
-            new Color((byte) 0, (byte) 64, (byte) 127),   // blue
     };
 
     private final SynthOverseerPlugin plugin;
@@ -85,9 +86,9 @@ final class BusyParticleIndicator implements AutoCloseable {
     private void run() {
         int step = 0;
         while (running.get() && !Thread.currentThread().isInterrupted()) {
-            final int dot = step % COLORS.length;
+            final int phase = step % COLORS.length;
             try {
-                world.execute(() -> spawnDot(dot));
+                world.execute(() -> spawnEllipsis(phase));
                 Thread.sleep(PULSE_INTERVAL_MS);
                 step++;
             } catch (InterruptedException e) {
@@ -98,7 +99,7 @@ final class BusyParticleIndicator implements AutoCloseable {
         }
     }
 
-    private void spawnDot(int dot) {
+    private void spawnEllipsis(int phase) {
         if (!running.get() || !playerEntity.isValid()) return;
 
         TransformComponent transform = store.getComponent(playerEntity, TransformComponent.getComponentType());
@@ -120,24 +121,22 @@ final class BusyParticleIndicator implements AutoCloseable {
         double leftZ = -rightZ;
 
         Vector3d pos = transform.getPosition();
-        double x = pos.x + forwardX * FORWARD_BLOCKS + leftX * LEFT_BLOCKS + rightX * DOT_SPACING_BLOCKS * dot;
-        double y = pos.y + HEIGHT_OFFSET;
-        double z = pos.z + forwardZ * FORWARD_BLOCKS + leftZ * LEFT_BLOCKS + rightZ * DOT_SPACING_BLOCKS * dot;
+        for (int dot = 0; dot < COLORS.length; dot++) {
+            double x = pos.x + forwardX * FORWARD_BLOCKS + leftX * LEFT_BLOCKS + rightX * DOT_SPACING_BLOCKS * dot;
+            double y = pos.y + HEIGHT_OFFSET;
+            double z = pos.z + forwardZ * FORWARD_BLOCKS + leftZ * LEFT_BLOCKS + rightZ * DOT_SPACING_BLOCKS * dot;
 
-        double voxelX = Math.floor(x) + 0.5;
-        double voxelY = Math.floor(y) + 0.5;
-        double voxelZ = Math.floor(z) + 0.5;
-
-        WorldParticle particle = new WorldParticle(
-                PARTICLE_ID,
-                COLORS[dot],
-                PARTICLE_SCALE,
-                new Vector3f(0, 0, 0),
-                new Direction(0f, 0f, 0f));
-        ParticleUtil.spawnParticleEffect(particle,
-                new Vector3d(voxelX, voxelY, voxelZ),
-                List.of(playerEntity),
-                store);
+            WorldParticle particle = new WorldParticle(
+                    PARTICLE_ID,
+                    COLORS[dot],
+                    dot == phase ? ACTIVE_PARTICLE_SCALE : IDLE_PARTICLE_SCALE,
+                    new Vector3f(0, 0, 0),
+                    new Direction(0f, 0f, 0f));
+            ParticleUtil.spawnParticleEffect(particle,
+                    new Vector3d(x, y, z),
+                    List.of(playerEntity),
+                    store);
+        }
     }
 
     @Override

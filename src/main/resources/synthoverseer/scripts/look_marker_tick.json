@@ -1,0 +1,21 @@
+{
+  "name": "look_marker_tick",
+  "description": "Tick demo: pulse a particle marker at the block the player is looking at.",
+  "version": 1,
+  "params": [
+    { "name": "every", "type": "int", "default": 5 },
+    { "name": "particle_id", "type": "string", "default": "Blue_Beam" },
+    { "name": "max_dist", "type": "int", "default": 80 }
+  ],
+  "lua": [
+    "function on_tick(event)",
+    "  local n = every or 5",
+    "  if n < 1 then n = 1 end",
+    "  if event.tick % n ~= 0 then return end",
+    "  local t = look_target(max_dist or 80)",
+    "  if t.hit then",
+    "    particle(particle_id or 'Blue_Beam', t.x + 0.5, t.y + 1.2, t.z + 0.5)",
+    "  end",
+    "end"
+  ]
+}

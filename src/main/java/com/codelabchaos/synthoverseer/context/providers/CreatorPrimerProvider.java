@@ -16,7 +16,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Always-on context provider that injects the M4 Creator + Epic D village-tier workflow
+ * Always-on context provider that injects the Creator workflow
  * primer into every Overseer prompt. Without this, the LLM has to learn the tool-call order
  * by trial and error each session — wasting rounds and burning the MAX_TOOL_ROUNDS budget
  * on dead-end calls.
@@ -26,11 +26,10 @@ import java.util.logging.Logger;
  * <ul>
  *   <li>Single-building flow: scan_terrain → list_block_roles → propose_building → revise →
  *       materialize → save.</li>
- *   <li>Village flow: scan_terrain → search_prefabs/prefab_details → propose_village →
- *       revise → materialize.</li>
+ *   <li>Village flow: plan_village → inspect returned building markers → place prefabs/details.</li>
  *   <li>Catalog-first reuse: prefer search_prefabs + place_prefab when something close
  *       already exists.</li>
- *   <li>Key conventions: {@code near} field semantics, theme cascade, spec-store TTL,
+ *   <li>Key conventions: marker categories, spec-store TTL,
  *       origin defaults, failure recovery, never-invent-block-ids.</li>
  * </ul>
  *

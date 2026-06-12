@@ -27,7 +27,7 @@ import java.util.logging.Logger;
  * enforced via {@link TeleportRecord#hasElapsedSinceLastTeleport(Duration)} so the LLM can't
  * spam-teleport.
  *
- * <p>Write tool, default-deny. Enable with {@code overseer.tool.teleport_player.enabled=true}.
+ * <p>Write tool. Enabled by default; disable with {@code overseer.tool.teleport_player.enabled=false}.
  *
  * <p><b>v1 limitations:</b>
  * <ul>
@@ -51,8 +51,8 @@ public final class TeleportPlayerTool implements Tool {
     private static final String DESCRIPTION =
             "Teleport the calling player to absolute world coords (x, y, z). Preserves "
                     + "current rotation. Enforces a per-player cooldown (default 5s). "
-                    + "Write tool: default-disabled, enable with "
-                    + "overseer.tool.teleport_player.enabled=true.";
+                    + "Write tool: enabled by default; disable with "
+                    + "overseer.tool.teleport_player.enabled=false.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -66,10 +66,10 @@ public final class TeleportPlayerTool implements Tool {
     @Override @Nonnull public String description() { return DESCRIPTION; }
     @Override @Nonnull public String parameterSchemaJson() { return SCHEMA; }
 
-    /** Write tool — default-deny. */
+    /** Write tool — enabled by default unless the operator opts out. */
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(name(), false);
+        return config.isToolEnabled(name(), true);
     }
 
     @Override

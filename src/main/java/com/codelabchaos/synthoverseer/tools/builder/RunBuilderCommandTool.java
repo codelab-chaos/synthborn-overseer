@@ -245,10 +245,8 @@ public final class RunBuilderCommandTool implements Tool {
 
     @Override
     public boolean enabled(@Nonnull com.codelabchaos.synthoverseer.config.OverseerConfig config) {
-        // Default-deny posture as a safety speed bump — the dispatcher can fire any catalog
-        // command and they all touch the world. Enable explicitly via config when ready to
-        // turn the LLM loose on the builder surface.
-        return config.isToolEnabled(NAME, false);
+        // Default-on so the Overseer has the full builder surface unless an operator opts out.
+        return config.isToolEnabled(NAME, true);
     }
 
     private static String formatParam(@Nonnull Object raw, @Nonnull Param p) {

@@ -54,8 +54,8 @@ public final class OverseerConfig {
     public static final String PROP_EXEC_DENYLIST = "overseer.exec.denylist";
     /**
      * Whether the Lua Scene DSL ({@code /os-script}, {@link com.codelabchaos.lua.LuaSandbox}) is
-     * enabled. Default-ON — unlike the default-deny tools, this is a first-class feature we want
-     * available unless an operator opts out. Resolution: property → env → file → default.
+     * enabled. Default-ON so Lua scripting is available unless an operator opts out.
+     * Resolution: property → env → file → default.
      */
     public static final String PROP_LUASCRIPT_ENABLED = "overseer.luascript.enabled";
     public static final String ENV_LUASCRIPT_ENABLED = "OVERSEER_LUASCRIPT_ENABLED";

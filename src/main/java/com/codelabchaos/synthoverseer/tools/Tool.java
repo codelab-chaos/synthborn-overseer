@@ -59,12 +59,12 @@ public interface Tool {
 
     /**
      * Default: opt-out. Every tool ships enabled; operators turn specific tools off in
-     * config when they have a reason. Single-player dev saves don't need default-deny
+     * config when they have a reason. Single-player dev saves don't need default-off
      * speed bumps, and "I added a new tool and forgot to enable it" was the dominant
      * failure mode under the old default-deny posture.
      *
-     * <p>Tools that need stricter gating can still override and pass {@code false} to
-     * {@code isToolEnabled} to require explicit opt-in.
+     * <p>Worldgen is currently handled by leaving those tools unregistered until the workflow is
+     * stable.
      */
     default boolean enabled(@Nonnull OverseerConfig config) {
         return config.isToolEnabled(name(), true);

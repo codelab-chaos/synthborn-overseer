@@ -77,6 +77,12 @@ public final class LabelResource {
         return idToName.get(itemId);
     }
 
+    /** All loaded id → display-name entries. */
+    @Nonnull
+    public Map<String, String> all() {
+        return idToName;
+    }
+
     public int size() {
         return idToName.size();
     }

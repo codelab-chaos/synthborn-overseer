@@ -4,6 +4,7 @@ import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
+import com.codelabchaos.synthoverseer.tools.overseer.OverseerAvatarState;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
@@ -29,6 +30,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -122,9 +124,12 @@ public final class SurroundingsTool implements Tool {
     private static final String RIPPLE_PARTICLE_ID = "Blue_Beam";
     private static final Color RIPPLE_COLOR = new Color((byte) 0, (byte) 96, (byte) 127);
     private final PlayerLookTracker lookTracker;
+    private final OverseerAvatarState overseerAvatarState;
 
-    public SurroundingsTool(@Nonnull PlayerLookTracker lookTracker) {
+    public SurroundingsTool(@Nonnull PlayerLookTracker lookTracker,
+                            @Nonnull OverseerAvatarState overseerAvatarState) {
         this.lookTracker = lookTracker;
+        this.overseerAvatarState = overseerAvatarState;
     }
 
     private static final String DESCRIPTION =
@@ -307,6 +312,12 @@ public final class SurroundingsTool implements Tool {
             cameraEyeX = pos.x;
             cameraEyeY = pos.y + 1.6;
             cameraEyeZ = pos.z;
+        }
+
+        UUID playerUuid = OverseerAvatarState.playerUuid(context);
+        if (playerUuid != null) {
+            overseerAvatarState.updateOnWorldThread(context, playerUuid,
+                    new Vector3d(cx, cy, cz), useOverride ? "query_surroundings_remote" : "query_surroundings");
         }
 
         scheduleQueryRipple(context, world, playerEntity, cx, cy, cz, radius);

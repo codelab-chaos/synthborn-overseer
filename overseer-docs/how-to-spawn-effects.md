@@ -293,6 +293,28 @@ dots in front of the player while the LLM is busy."
 Add a small `EffectService` and a deterministic `/os-particle-test` command
 before relying further on particle feedback.
 
+### Overseer Avatar Beam Target
+
+Live test note: the attempted `Blue_Beam`/sparkle avatar beacon rendered as a
+large cyan cloud that occluded the view, not as a narrow map-marker beam. The
+busy "thinking dots" particle path can also create unwanted visual noise. Both
+are disabled in code until we have a proven effect.
+
+Desired result: a narrow vertical beam or pylon at the Overseer's current
+position, stretched toward the sky, readable from a distance, with little or no
+screen-filling haze.
+
+Research order:
+
+- Check whether world-map/user-map marker APIs can produce an in-world marker,
+  not only a map UI entry. Local SDK/assets references include
+  `MapMarker`, `WorldMapClearMarkersCommand`, `SharedUserMapMarkers.json`, and
+  `BlockMapMarkers.json`.
+- If map markers are UI-only, build/test a custom narrow beam effect with the
+  harness below instead of reusing broad combat/weather particles.
+- Keep beam rendering separate from avatar state so visible/hidden movement
+  remains reliable even if effects are disabled.
+
 `/os-particle-test` should support:
 
 - fixed world coordinate;

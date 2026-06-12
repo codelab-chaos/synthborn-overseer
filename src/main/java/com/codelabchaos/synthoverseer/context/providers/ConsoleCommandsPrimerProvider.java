@@ -1,5 +1,6 @@
 package com.codelabchaos.synthoverseer.context.providers;
 
+import com.codelabchaos.synthoverseer.commands.CustomCommandUsage;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextSegment;
@@ -93,6 +94,8 @@ public final class ConsoleCommandsPrimerProvider implements ContextProvider {
                                       @Nonnull String name,
                                       @Nonnull AbstractCommand cmd) {
         String usage = renderMessageText(() -> cmd.getUsageString(null));
+        String customUsage = CustomCommandUsage.usageFor(name);
+        if (customUsage != null) usage = customUsage;
         String desc = cleanPurpose(safe(cmd::getDescription), usage, name);
         List<String> perms = safeList(cmd::getPermissionGroups);
         Set<String> aliases = safeSet(cmd::getAliases);

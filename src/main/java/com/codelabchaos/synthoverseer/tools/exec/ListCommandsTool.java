@@ -1,6 +1,7 @@
 package com.codelabchaos.synthoverseer.tools.exec;
 
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.commands.CustomCommandUsage;
 import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.hypixel.hytale.component.Ref;
@@ -161,6 +162,8 @@ public final class ListCommandsTool implements Tool {
             } catch (Throwable t) {
                 usage = "(usage unavailable)";
             }
+            String customUsage = CustomCommandUsage.usageFor(name);
+            if (customUsage != null) usage = customUsage;
             rows.add(new String[]{name, usage});
         }
 

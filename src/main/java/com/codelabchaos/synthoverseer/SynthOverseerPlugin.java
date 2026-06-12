@@ -21,12 +21,15 @@ import com.codelabchaos.synthoverseer.context.providers.ConsoleCommandsPrimerPro
 import com.codelabchaos.synthoverseer.context.providers.ConstructionBlocksPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.CreatorPrimerProvider;
 import com.codelabchaos.synthoverseer.context.providers.HytaleLoreProvider;
+import com.codelabchaos.synthoverseer.context.providers.OverseerAvatarProvider;
 import com.codelabchaos.synthoverseer.context.providers.PlayerInfoProvider;
 import com.codelabchaos.synthoverseer.context.providers.RuntimeContextProvider;
 import com.codelabchaos.synthoverseer.context.providers.SavedPrefabContextProvider;
+import com.codelabchaos.synthoverseer.context.providers.WorldInfoProvider;
 import com.codelabchaos.synthoverseer.input.PlayerLookTracker;
 import com.codelabchaos.synthoverseer.input.OverseerKeybindListener;
 import com.codelabchaos.synthoverseer.commands.OsScriptCommand;
+import com.codelabchaos.synthoverseer.commands.OsYoloCommand;
 import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
@@ -61,11 +64,13 @@ import com.codelabchaos.synthoverseer.tools.creator.SavedPrefabCatalog;
 import com.codelabchaos.synthoverseer.tools.builder.BuilderCommandsCatalog;
 import com.codelabchaos.synthoverseer.tools.builder.ListBuilderCommandsTool;
 import com.codelabchaos.synthoverseer.tools.builder.RunBuilderCommandTool;
+import com.codelabchaos.synthoverseer.tools.catalog.SearchCatalogTool;
 import com.codelabchaos.synthoverseer.tools.crafting.BenchRecipesTool;
 import com.codelabchaos.synthoverseer.tools.crafting.CraftableFromInventoryTool;
 import com.codelabchaos.synthoverseer.tools.crafting.LookupRecipeTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.GetTimeTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.GetWeatherTool;
+import com.codelabchaos.synthoverseer.tools.worldstate.GetSpawnPointTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.SetTimeTool;
 import com.codelabchaos.synthoverseer.tools.worldstate.TeleportPlayerTool;
 import com.codelabchaos.synthoverseer.tools.memory.ForgetTool;
@@ -81,6 +86,11 @@ import com.codelabchaos.synthoverseer.tools.mob.MobSpawnRegistry;
 import com.codelabchaos.synthoverseer.tools.mob.MoveMobTool;
 import com.codelabchaos.synthoverseer.tools.mob.SpawnMobGroupTool;
 import com.codelabchaos.synthoverseer.tools.mob.SpawnMobTool;
+import com.codelabchaos.synthoverseer.tools.overseer.MoveOverseerTool;
+import com.codelabchaos.synthoverseer.tools.overseer.OverseerAvatarState;
+import com.codelabchaos.synthoverseer.tools.overseer.OverseerStatusTool;
+import com.codelabchaos.synthoverseer.tools.overseer.SetOverseerVisibilityTool;
+import com.codelabchaos.synthoverseer.tools.overseer.SetYoloNextPromptTool;
 import com.codelabchaos.synthoverseer.context.providers.MemoryIndexProvider;
 import com.codelabchaos.synthoverseer.context.providers.RecentPlacementsProvider;
 import com.codelabchaos.synthoverseer.tools.creator.village.PlanVillageTool;
@@ -127,6 +137,8 @@ import com.codelabchaos.synthoverseer.tools.tags.SetVoxelTagTool;
 import com.codelabchaos.synthoverseer.tools.tags.VoxelTagHologramRegistry;
 import com.codelabchaos.synthoverseer.tools.tags.VoxelTagStore;
 import com.codelabchaos.synthoverseer.ui.ConversationStore;
+import com.codelabchaos.synthoverseer.yolo.YoloModeController;
+import com.codelabchaos.synthoverseer.yolo.YoloPromptDeck;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 
@@ -178,6 +190,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private OverseerKeybindListener keybindListener;
     private ScriptCatalog scriptCatalog;
     private ScriptTickScheduler scriptTickScheduler;
+    private YoloModeController yoloModeController;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -274,6 +287,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return scriptTickScheduler;
     }
 
+    @Nonnull
+    public YoloModeController yoloModeController() {
+        return yoloModeController;
+    }
+
     /** Exposed for direct preview hotkeys that should use the same client camera cache. */
     @Nonnull
     public PlayerLookTracker playerLookTracker() {
@@ -349,9 +367,12 @@ public class SynthOverseerPlugin extends JavaPlugin {
         prefabPreviewGhostRenderer = new PrefabPreviewGhostRenderer();
         playerLookTracker = new PlayerLookTracker(this);
         playerLookTracker.register();
+        OverseerAvatarState overseerAvatarState = new OverseerAvatarState();
+        LabelResource labelResource = new LabelResource();
 
         List<ContextProvider> providers = List.of(
                 new HytaleLoreProvider(),
+                new WorldInfoProvider(),
                 new PlayerInfoProvider(playerLookTracker),
                 new CreatorPrimerProvider(),
                 new ConstructionBlocksPrimerProvider(),
@@ -363,6 +384,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new RuntimeContextProvider(synthoverseerDir().resolve("context")),
                 new SavedPrefabContextProvider(savedPrefabCatalog),
                 new MemoryIndexProvider(memoryStore),
+                new OverseerAvatarProvider(overseerAvatarState),
                 // Always-on journal of what the Overseer has placed for this player — stops it
                 // denying its own builds and lets it undo/locate them without a tool call first.
                 new RecentPlacementsProvider(placementJournal),
@@ -373,10 +395,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
         contextRegistry = new ContextRegistry(providers);
         promptBuilder = new PromptBuilder(contextRegistry);
 
-        // Tool plugin harness — register every tool here. Order doesn't matter (LLM picks by
-        // name). Most tools default on; higher-risk tools may override enabled(config) for
-        // stricter defaults. Operators can override per tool with overseer.tool.<name>.enabled
-        // or "tool": { "<name>": { "enabled": true|false } } in overseer-config.json.
+        // Tool plugin harness — register every active tool here. Order doesn't matter (LLM picks
+        // by name). Tools default on unless an operator opts out with
+        // overseer.tool.<name>.enabled or "tool": { "<name>": { "enabled": true|false } } in
+        // overseer-config.json. Worldgen remains intentionally unregistered for now.
         //
         // Two-tool NPC pattern (per user spec — terse index + on-demand details):
         //   - NpcSearchIndex: in-memory map of `id → source-JSON path`. Populated from
@@ -427,8 +449,15 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // Built here (ahead of the tool list) because the *_script tools take it as a ctor arg.
         scriptCatalog = ScriptCatalog.load(synthoverseerDir().resolve("scripts"));
         scriptTickScheduler = new ScriptTickScheduler(placementJournal);
+        yoloModeController = new YoloModeController(this,
+                YoloPromptDeck.load(synthoverseerDir().resolve("yolo-prompts.json")));
+        SurroundingsTool surroundingsTool = new SurroundingsTool(playerLookTracker, overseerAvatarState);
 
         List<Tool> tools = List.of(
+                new OverseerStatusTool(overseerAvatarState),
+                new SetOverseerVisibilityTool(overseerAvatarState),
+                new MoveOverseerTool(overseerAvatarState, surroundingsTool),
+                new SetYoloNextPromptTool(yoloModeController),
                 new SearchNpcTool(npcIndex),
                 new NpcDetailsTool(npcIndex, npcReader),
                 new LookupLootTool(npcIndex, npcReader),
@@ -438,7 +467,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new InspectMobTool(mobSpawnRegistry),
                 new MoveMobTool(mobSpawnRegistry),
                 new DespawnMobTool(mobSpawnRegistry),
-                new SurroundingsTool(playerLookTracker),
+                surroundingsTool,
                 new ProspectBlocksTool(),
                 new ScanTerrainTool(),
                 new RoutePathTool(placementJournal),
@@ -502,6 +531,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListTickScriptsTool(scriptTickScheduler),
                 new StopTickScriptTool(scriptTickScheduler),
                 new DeleteScriptTool(scriptCatalog),
+                new SearchCatalogTool(labelResource),
                 // Crafting tools (B-1, 2026-05-29). Read-only; cross-reference
                 // CraftingRecipe.getAssetMap() and the player's inventory.
                 new LookupRecipeTool(),
@@ -509,15 +539,14 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new CraftableFromInventoryTool(),
                 // World-state verbs (B-1.5, 2026-05-29). Structured-API path via
                 // WorldTimeResource / WeatherResource / Teleport+PendingTeleport — no
-                // slash-command dispatch. Read tools default-on, write tools default-deny.
+                // slash-command dispatch.
+                new GetSpawnPointTool(),
                 new GetTimeTool(),
                 new SetTimeTool(),
                 new GetWeatherTool(),
                 new TeleportPlayerTool(),
                 // BuilderTools bridge (M8, 2026-05-29). Single dispatcher + browser; the
-                // catalog itself lives in the bundled JSON resource. Dispatcher is
-                // default-deny via its own enabled() override — flip with
-                // overseer.tool.run_builder_command.enabled=true.
+                // catalog itself lives in the bundled JSON resource.
                 new RunBuilderCommandTool(builderCatalog, placementJournal),
                 new ListBuilderCommandsTool(builderCatalog),
                 // Fulladmin console bridge. Default-on, still bounded by the calling player's
@@ -531,13 +560,14 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // Hytale id → display-name substitution. Loaded from a bundled subset of
         // Server/Languages/en-US/server.lang; PromptPipeline runs it post-LLM, pre-completion
         // so both /os and /os ui show "Crude Hatchet" instead of Tool_Hatchet_Crude.
-        labelResolver = new LabelResolver(new LabelResource());
+        labelResolver = new LabelResolver(labelResource);
 
         pipeline = new PromptPipeline(this);
         keybindListener = new OverseerKeybindListener(this);
         keybindListener.register();
 
         getCommandRegistry().registerCommand(new OsCommand(this));
+        getCommandRegistry().registerCommand(new OsYoloCommand(this));
         getCommandRegistry().registerCommand(new OsVillageCommand(this));
         getCommandRegistry().registerCommand(new OsuCommand(this));
         getCommandRegistry().registerCommand(new OsListCommand(this));
@@ -612,6 +642,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
         if (scriptTickScheduler != null) {
             scriptTickScheduler.shutdown();
             scriptTickScheduler = null;
+        }
+        if (yoloModeController != null) {
+            yoloModeController.shutdown();
+            yoloModeController = null;
         }
         if (executor != null) {
             executor.shutdownNow();

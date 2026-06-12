@@ -2,6 +2,7 @@ package com.codelabchaos.synthoverseer.llm;
 
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.ui.ConversationStore;
 import com.codelabchaos.synthoverseer.tools.ToolCall;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
@@ -162,12 +163,44 @@ public final class PromptPipeline {
                      @Nonnull World world,
                      @Nonnull ProgressListener progress,
                      @Nonnull Completion completion) {
+        send(systemPrompt, userPrompt, null, ConversationStore.Role.USER,
+                playerEntity, store, world, progress, completion);
+    }
+
+    /** Same pipeline call, but with a cleaner persisted conversation line than the raw LLM prompt. */
+    public void sendWithConversationText(@Nonnull String systemPrompt,
+                                         @Nonnull String userPrompt,
+                                         @Nonnull String conversationUserText,
+                                         @Nonnull ConversationStore.Role conversationRole,
+                                         @Nullable Ref<EntityStore> playerEntity,
+                                         @Nonnull Store<EntityStore> store,
+                                         @Nonnull World world,
+                                         @Nonnull ProgressListener progress,
+                                         @Nonnull Completion completion) {
+        send(systemPrompt, userPrompt, conversationUserText, conversationRole,
+                playerEntity, store, world, progress, completion);
+    }
+
+    private void send(@Nonnull String systemPrompt,
+                      @Nonnull String userPrompt,
+                      @Nullable String conversationUserText,
+                      @Nonnull ConversationStore.Role conversationRole,
+                      @Nullable Ref<EntityStore> playerEntity,
+                      @Nonnull Store<EntityStore> store,
+                      @Nonnull World world,
+                      @Nonnull ProgressListener progress,
+                      @Nonnull Completion completion) {
         long callId = CALL_COUNTER.incrementAndGet();
 
         UUID playerUuid = resolvePlayerUuid(playerEntity, store);
         ChatRequest request = buildRequest(systemPrompt, userPrompt, playerEntity, store, playerUuid);
         if (playerUuid != null) {
-            plugin.conversationStore().appendUser(playerUuid, userPrompt);
+            String displayText = conversationUserText == null ? userPrompt : conversationUserText;
+            if (conversationRole == ConversationStore.Role.YOLO) {
+                plugin.conversationStore().appendYolo(playerUuid, displayText);
+            } else {
+                plugin.conversationStore().appendUser(playerUuid, displayText);
+            }
         }
 
         boolean hasPlayer = playerEntity != null && playerEntity.isValid();

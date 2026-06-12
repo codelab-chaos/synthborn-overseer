@@ -12,7 +12,7 @@ If a capability is not confirmed as implemented, keep it in `Needed Capabilities
 
 ## Capability Guardrail
 
-Any tool that writes to the world (place blocks, run commands, modify state) must be **default-deny** in the tool registry and audit-logged on every call. Tools that read player-sensitive state (position, inventory, chat history) must not exfiltrate that data to a remote LLM without operator opt-in.
+Tools default on so the Overseer can use the full implemented surface unless an operator opts out per tool. Worldgen remains disabled until that workflow is stable. Destructive tools should still require explicit confirmation in their own arguments, and world-write tools should be audit-logged where practical.
 
 Do not write broad capability names such as "the Overseer can interact with the world" when the real capability is "the Overseer can place a `Rock_Stone` wall via `place_blocks`." Name the specific tool, command, surface, or observable outcome.
 

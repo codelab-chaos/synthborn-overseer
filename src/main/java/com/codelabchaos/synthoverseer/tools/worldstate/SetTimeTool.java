@@ -21,8 +21,8 @@ import java.util.logging.Logger;
  * integer hour 0..23, or a raw day-progress 0..1. Whichever is supplied wins; the others are
  * ignored.
  *
- * <p>Write tool — default-deny via {@link Tool#enabled} override. Flip with
- * {@code overseer.tool.set_time.enabled=true}. The actual mutation runs on the world thread
+ * <p>Write tool. Enabled by default; disable with
+ * {@code overseer.tool.set_time.enabled=false}. The actual mutation runs on the world thread
  * via {@link WorldTimeResource#setDayTime(double, com.hypixel.hytale.server.core.universe.world.World, com.hypixel.hytale.component.ComponentAccessor)}.
  */
 public final class SetTimeTool implements Tool {
@@ -35,7 +35,7 @@ public final class SetTimeTool implements Tool {
             "Set the world clock. Supply ONE of: phase ('midnight'|'sunrise'|'morning'|"
                     + "'noon'|'afternoon'|'sunset'|'evening'|'night'|'dawn'|'dusk'|'midday'), "
                     + "hour (integer 0-23), or day_progress (float 0.0-1.0). Write tool: "
-                    + "default-disabled, enable with overseer.tool.set_time.enabled=true.";
+                    + "enabled by default; disable with overseer.tool.set_time.enabled=false.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\","
@@ -49,10 +49,10 @@ public final class SetTimeTool implements Tool {
     @Override @Nonnull public String description() { return DESCRIPTION; }
     @Override @Nonnull public String parameterSchemaJson() { return SCHEMA; }
 
-    /** Write tool — explicit opt-in required. */
+    /** Write tool — enabled by default unless the operator opts out. */
     @Override
     public boolean enabled(@Nonnull OverseerConfig config) {
-        return config.isToolEnabled(name(), false);
+        return config.isToolEnabled(name(), true);
     }
 
     @Override

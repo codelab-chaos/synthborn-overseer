@@ -34,6 +34,7 @@ final class BusyParticleIndicator implements AutoCloseable {
 
     private static final Logger LOG = Logger.getLogger(BusyParticleIndicator.class.getName());
 
+    private static final boolean ENABLED = false;
     private static final long PULSE_INTERVAL_MS = 360L;
     private static final String PARTICLE_ID = "Dust_Sparkles_Fine";
     private static final float ACTIVE_PARTICLE_SCALE = 0.45f;
@@ -77,6 +78,7 @@ final class BusyParticleIndicator implements AutoCloseable {
                                        @Nonnull Store<EntityStore> store,
                                        @Nonnull World world,
                                        long callId) {
+        if (!ENABLED) return null;
         if (playerEntity == null || !playerEntity.isValid()) return null;
         BusyParticleIndicator indicator = new BusyParticleIndicator(plugin, playerEntity, store, world, callId);
         indicator.thread.start();

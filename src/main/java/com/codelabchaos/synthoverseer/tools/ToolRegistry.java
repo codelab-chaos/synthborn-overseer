@@ -14,10 +14,9 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Allowlist-driven registry of {@link Tool}s the LLM can call. Default-deny: a tool is
- * advertised to the LLM only if its {@link Tool#enabled(OverseerConfig)} returns true. The
- * empty default config means a brand-new install ships zero callable tools — operator must
- * explicitly turn each one on.
+ * Registry of {@link Tool}s the LLM can call. Tools are advertised only when their
+ * {@link Tool#enabled(OverseerConfig)} returns true. The default posture is opt-out:
+ * registered tools ship enabled unless an operator disables a specific surface.
  *
  * <h2>Wire contract</h2>
  *

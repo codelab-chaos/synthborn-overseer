@@ -68,6 +68,7 @@ Starting inventory only. This is not enforcement yet.
 - `lookup_loot`
 - `list_voxel_tags`
 - `list_highlights`
+- `get_spawn_point`
 - `get_time`
 - `get_weather`
 - `lookup_recipe`

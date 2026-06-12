@@ -21,7 +21,10 @@ import javax.annotation.Nonnull;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -59,6 +62,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     private static final int MIN_UI_FONT_SIZE = 11;
     private static final int MAX_UI_FONT_SIZE = 18;
     private static final int BUBBLE_WIDTH = 640;
+    private static final Map<UUID, CopyOnWriteArrayList<OverseerPromptPage>> ACTIVE = new ConcurrentHashMap<>();
 
     /** Mirrors {@code OsCommand.SYSTEM_PROMPT}; kept distinct so the UI surface can evolve its tone. */
     private static final String SYSTEM_PROMPT =
@@ -81,7 +85,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
                     + "undo_last_placement, remove_placement <id>, or describe it — never deny "
                     + "having placed it.";
 
-    private enum Role { USER, ASSISTANT, SYSTEM, STATUS }
+    private enum Role { USER, YOLO, ASSISTANT, SYSTEM, STATUS }
 
     private record ChatMsg(Role role, String text, List<String> tools) {
         ChatMsg {
@@ -119,6 +123,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         super(playerRef, CustomPageLifetime.CanDismissOrCloseThroughInteraction, OverseerPromptData.CODEC);
         this.plugin = plugin;
         this.playerRef = playerRef;
+        registerActive(playerRef.getUuid());
         synchronized (lock) {
             String mode = plugin.config().isStubMode() ? " (stub mode — set OVERSEER_LLM_BASE_URL/MODEL for real replies)" : "";
         }
@@ -293,6 +298,40 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
         close();
     }
 
+    public static void appendYoloPrompt(@Nonnull UUID playerUuid, @Nonnull String text) {
+        appendExternal(playerUuid, new ChatMsg(Role.YOLO, text));
+    }
+
+    public static void appendYoloProgress(@Nonnull UUID playerUuid, @Nonnull String text) {
+        appendExternal(playerUuid, new ChatMsg(Role.STATUS, "[YOLO] " + text));
+    }
+
+    public static void appendYoloAssistant(@Nonnull UUID playerUuid,
+                                           @Nonnull String text,
+                                           @Nonnull List<String> tools) {
+        appendExternal(playerUuid, new ChatMsg(Role.ASSISTANT, text, tools));
+    }
+
+    private static void appendExternal(@Nonnull UUID playerUuid, @Nonnull ChatMsg msg) {
+        List<OverseerPromptPage> pages = ACTIVE.get(playerUuid);
+        if (pages == null || pages.isEmpty()) return;
+        for (OverseerPromptPage page : pages) {
+            page.appendExternal(msg);
+        }
+    }
+
+    private void appendExternal(@Nonnull ChatMsg msg) {
+        if (disposed) return;
+        synchronized (lock) {
+            appendLocked(msg);
+        }
+        try {
+            rebuild();
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "[overseer-ui] external append rebuild failed", t);
+        }
+    }
+
     private void appendLocked(ChatMsg msg) {
         history.add(msg);
         while (history.size() > MAX_HISTORY) {
@@ -320,6 +359,7 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
     @Override
     public void onDismiss(@Nonnull Ref<EntityStore> ref, @Nonnull Store<EntityStore> store) {
         disposed = true;
+        unregisterActive();
         synchronized (lock) {
             history.clear();
             thinking = false;
@@ -345,18 +385,21 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
         String author = switch (msg.role()) {
             case USER -> "You";
+            case YOLO -> "YOLO";
             case ASSISTANT -> "Overseer";
             case SYSTEM -> "System";
             case STATUS -> "Overseer";
         };
         String authorColor = switch (msg.role()) {
             case USER -> "#80deea";
+            case YOLO -> "#ffb347";
             case ASSISTANT -> "#4dd0e1";
             case SYSTEM -> "#888888";
             case STATUS -> "#4dd0e1";
         };
         String bubbleBg = switch (msg.role()) {
             case USER -> "#1e3a5a";       // warm blue — the player's voice
+            case YOLO -> "#3a2714";       // warm amber — autonomous prompt
             case ASSISTANT -> "#152a3a";  // cool slate — the Overseer's voice
             case SYSTEM -> "#0a0a14";     // panel-matching, low-key
             case STATUS -> "#101f2c";     // transient progress while the model/tool loop runs
@@ -472,7 +515,9 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
             if (e.role() == ConversationStore.Role.SYSTEM) continue;
             Role role = switch (e.role()) {
                 case USER -> Role.USER;
+                case YOLO -> Role.YOLO;
                 case ASSISTANT -> Role.ASSISTANT;
+                case STATUS -> Role.STATUS;
                 case SYSTEM -> Role.SYSTEM;
             };
             loaded.add(new ChatMsg(role, e.text(), e.tools()));
@@ -510,6 +555,21 @@ public final class OverseerPromptPage extends InteractiveCustomUIPage<OverseerPr
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private void registerActive(UUID uuid) {
+        if (uuid == null) return;
+        playerUuid = uuid;
+        ACTIVE.computeIfAbsent(uuid, ignored -> new CopyOnWriteArrayList<>()).addIfAbsent(this);
+    }
+
+    private void unregisterActive() {
+        UUID uuid = playerUuid;
+        if (uuid == null) return;
+        CopyOnWriteArrayList<OverseerPromptPage> pages = ACTIVE.get(uuid);
+        if (pages == null) return;
+        pages.remove(this);
+        if (pages.isEmpty()) ACTIVE.remove(uuid, pages);
     }
 
     private static String escape(String s) {

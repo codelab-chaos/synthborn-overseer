@@ -29,7 +29,7 @@ public final class ConversationStore {
     private static final int MAX_ENTRIES = 80;
     private static final int PROMPT_TURNS = 8;
 
-    public enum Role { USER, ASSISTANT, SYSTEM }
+    public enum Role { USER, YOLO, ASSISTANT, STATUS, SYSTEM }
 
     public record Entry(@Nonnull Role role,
                         @Nonnull String text,
@@ -56,10 +56,18 @@ public final class ConversationStore {
         append(playerUuid, new Entry(Role.USER, text, List.of(), System.currentTimeMillis()));
     }
 
+    public synchronized void appendYolo(@Nonnull UUID playerUuid, @Nonnull String text) {
+        append(playerUuid, new Entry(Role.YOLO, text, List.of(), System.currentTimeMillis()));
+    }
+
     public synchronized void appendAssistant(@Nonnull UUID playerUuid,
                                              @Nonnull String text,
                                              @Nonnull List<String> tools) {
         append(playerUuid, new Entry(Role.ASSISTANT, text, tools, System.currentTimeMillis()));
+    }
+
+    public synchronized void appendStatus(@Nonnull UUID playerUuid, @Nonnull String text) {
+        append(playerUuid, new Entry(Role.STATUS, text, List.of(), System.currentTimeMillis()));
     }
 
     public synchronized void appendSystem(@Nonnull UUID playerUuid, @Nonnull String text) {
@@ -82,7 +90,14 @@ public final class ConversationStore {
         b.append("Recent prior exchanges with this player. Use for follow-ups; live world context still wins.\n");
         for (Entry e : entries) {
             if (e.role() == Role.SYSTEM) continue;
-            String role = e.role() == Role.USER ? "player" : "overseer";
+            String role = switch (e.role()) {
+                case USER -> "player";
+                case YOLO -> "yolo";
+                case ASSISTANT -> "overseer";
+                case STATUS -> "status";
+                case SYSTEM -> "system";
+            };
+            if (e.role() == Role.STATUS) continue;
             b.append(role).append(": ").append(compact(e.text(), 360)).append('\n');
             if (e.role() == Role.ASSISTANT && !e.tools().isEmpty()) {
                 b.append("tools used: ").append(String.join(", ", e.tools())).append('\n');

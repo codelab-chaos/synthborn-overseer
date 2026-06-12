@@ -41,6 +41,7 @@ public final class OsVillageCommand extends AbstractWorldCommand {
 
     public OsVillageCommand(@Nonnull SynthOverseerPlugin plugin) {
         super(NAME, "Plan or undo a village marker net at your look target");
+        this.setAllowsExtraArguments(true);
         this.plugin = plugin;
         this.argsArg = withOptionalArg("args", "plan args", ArgTypes.GREEDY_STRING)
                 .suggest(this::suggestArgs);
@@ -191,10 +192,14 @@ public final class OsVillageCommand extends AbstractWorldCommand {
     }
 
     @Nonnull
-    private String[] commandArgs(@Nonnull CommandContext context) {
-        String raw = context.get(argsArg);
-        if (raw == null || raw.isBlank()) return new String[0];
-        return raw.trim().split("\\s+");
+    private static String[] commandArgs(@Nonnull CommandContext context) {
+        String input = context.getInputString() == null ? "" : context.getInputString().trim();
+        if (input.isEmpty()) return new String[0];
+        String[] split = input.split("\\s+");
+        if (split.length <= 1) return new String[0];
+        String[] out = new String[split.length - 1];
+        System.arraycopy(split, 1, out, 0, out.length);
+        return out;
     }
 
     private static int intArg(@Nonnull String raw, @Nonnull String name) throws BadArgs {

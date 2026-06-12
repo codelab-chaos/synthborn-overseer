@@ -40,7 +40,7 @@ public class OsCommand extends AbstractWorldCommand {
      * Static surface-specific system prompt. The pipeline appends context segments from
      * {@code plugin.contextRegistry()} after this header.
      */
-    private static final String SYSTEM_PROMPT =
+    public static final String SYSTEM_PROMPT =
             "You are the Overseer, an in-game assistant for a Hytale player. "
                     + "Be helpful and terse. Replies appear in the player's chat, so keep them "
                     + "short (a sentence or two unless the player explicitly asks for more). "

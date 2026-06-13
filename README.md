@@ -1,5 +1,9 @@
 # SynthOverseer
 
+## Shared Reference Docs
+
+Shared Synthborn/Hytale reference material lives in [`../synthborn-basecamp/docs/`](../synthborn-basecamp/docs/README.md). For generated lookup data, start at [`../synthborn-basecamp/docs/refs/`](../synthborn-basecamp/docs/refs/README.md): SDK signatures, labels, recipes/loot, prefab indexes, and asset notes.
+
 ## Dev Deploy
 
 Working rule: after a meaningful code change, build, deploy to the remote `overseer-test`
@@ -8,19 +12,43 @@ server, restart it, run the health check, and smoke-test the changed path when p
 Use one command from this repo for the normal Mac test loop:
 
 ```sh
-node tools/overseer-dev.js
+node tools/deploy.js restart
 ```
 
 That command builds SynthRCON and SynthOverseer, stops `overseer-test`, deploys the jars/config to
 `macbook-server`, starts the server, waits for RCON, and verifies the SynthOverseer setup log.
+The older `node tools/overseer-dev.js` command remains as a compatibility wrapper over this
+repo-local deploy script.
 
 Useful variants:
 
 ```sh
-node tools/overseer-dev.js status
-node tools/overseer-dev.js stop
-node tools/overseer-dev.js start
-node tools/overseer-dev.js --max-ram 8
+node tools/deploy.js targets
+node tools/deploy.js status
+node tools/deploy.js stop --force
+node tools/deploy.js start --wait
+node tools/deploy.js logs -n 120
+node tools/deploy.js grep "SynthOverseer setup complete|yolo|ERROR" -n 80
+node tools/deploy.js restart --max-ram 8
+```
+
+Combined integration target:
+
+```sh
+# Remote Mac integration save with SynthRCON + SynthUnits + SynthOverseer + SynthTerrascape
+node tools/deploy.js --target combined restart
+
+# Local integration save; set HYTALE_LOCAL_SAVES/HYTALE_LOCAL_INSTALL if platform defaults do not apply
+node tools/deploy.js --target combined --local restart
+```
+
+`combined` uses save `synthborn-combined`, game port `5522`, RCON port `25579`, and
+Terrascape HTTP port `5961`.
+
+Remote configuration is repo-local:
+
+```sh
+cp remote-host.env.example remote-host.env
 ```
 
 Expected connection targets:
@@ -28,6 +56,8 @@ Expected connection targets:
 ```text
 Game: macbook-server.org:5550
 RCON: macbook-server.org:25577
+Combined game: macbook-server.org:5522
+Combined RCON: macbook-server.org:25579
 ```
 
 

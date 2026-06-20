@@ -4,7 +4,6 @@ import com.codelabchaos.lua.LuaSandbox;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -17,7 +16,7 @@ import java.util.Map;
  * the compile error is returned so the model can fix and retry. The description embeds a compact
  * authoring spec so the LLM can write valid sandboxed Lua without a separate reference fetch.
  */
-public final class SaveScriptTool implements Tool {
+public final class SaveScriptTool implements SceneTool {
 
     public static final String NAME = "save_script";
 

@@ -47,4 +47,5 @@ bin/
 
 ### Synth Overseer ###
 overseer-config.json
+/.env
 remote-host.env

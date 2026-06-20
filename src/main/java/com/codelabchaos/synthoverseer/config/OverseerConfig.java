@@ -52,6 +52,11 @@ public final class OverseerConfig {
      * commands like {@code op}, {@code stop}, {@code kick}.
      */
     public static final String PROP_EXEC_DENYLIST = "overseer.exec.denylist";
+    public static final String PROP_EXEC_PROTECTED_HEADS = "overseer.exec.protected-heads";
+    public static final String ENV_EXEC_DENYLIST = "OVERSEER_EXEC_DENYLIST";
+    public static final String ENV_EXEC_PROTECTED_HEADS = "OVERSEER_EXEC_PROTECTED_HEADS";
+    public static final java.util.List<String> DEFAULT_EXEC_PROTECTED_HEADS =
+            java.util.List.of("os", "os-*", "osu", "undo");
     /**
      * Whether the Lua Scene DSL ({@code /os-script}, {@link com.codelabchaos.lua.LuaSandbox}) is
      * enabled. Default-ON so Lua scripting is available unless an operator opts out.
@@ -82,6 +87,7 @@ public final class OverseerConfig {
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
     private final java.util.Set<String> execDenylist;
+    private final java.util.List<String> execProtectedHeads;
     private final boolean luaScriptEnabled;
 
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
@@ -90,6 +96,7 @@ public final class OverseerConfig {
                            Map<String, Boolean> contextOverrides,
                            Map<String, Boolean> toolOverrides,
                            java.util.Set<String> execDenylist,
+                           java.util.List<String> execProtectedHeads,
                            boolean luaScriptEnabled) {
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
@@ -101,6 +108,7 @@ public final class OverseerConfig {
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
         this.execDenylist = java.util.Set.copyOf(execDenylist);
+        this.execProtectedHeads = java.util.List.copyOf(execProtectedHeads);
         this.luaScriptEnabled = luaScriptEnabled;
     }
 
@@ -180,13 +188,23 @@ public final class OverseerConfig {
             if (!t.isEmpty()) execDenylist.add(t);
         }
         String execRaw = reader.getProperty(PROP_EXEC_DENYLIST);
-        if (execRaw == null || execRaw.isBlank()) execRaw = reader.getEnv("OVERSEER_EXEC_DENYLIST");
+        if (execRaw == null || execRaw.isBlank()) execRaw = reader.getEnv(ENV_EXEC_DENYLIST);
         if (execRaw != null && !execRaw.isBlank()) {
             for (String s : execRaw.split(",")) {
                 String t = s.trim().toLowerCase();
                 if (!t.isEmpty()) execDenylist.add(t);
             }
         }
+
+        // exec_command protected heads: commands hidden from list_commands / prompt primers
+        // and refused at execution time. Unlike denylist, this has a safe default because it
+        // prevents recursive SynthOverseer command dispatch through the raw bridge.
+        java.util.List<String> execProtectedHeads = new java.util.ArrayList<>(DEFAULT_EXEC_PROTECTED_HEADS);
+        java.util.List<String> protectedFromFile = normalizedList(file.getStringList("exec.protected-heads"));
+        if (!protectedFromFile.isEmpty()) execProtectedHeads = protectedFromFile;
+        String protectedRaw = reader.getProperty(PROP_EXEC_PROTECTED_HEADS);
+        if (isBlank(protectedRaw)) protectedRaw = reader.getEnv(ENV_EXEC_PROTECTED_HEADS);
+        if (!isBlank(protectedRaw)) execProtectedHeads = splitCsv(protectedRaw);
 
         // Lua Scene DSL toggle. Default-ON (DEFAULT_LUASCRIPT_ENABLED). property → env → file.
         Boolean luaEnabled = parseBooleanOrNull(reader.getProperty(PROP_LUASCRIPT_ENABLED));
@@ -196,7 +214,7 @@ public final class OverseerConfig {
 
         return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, providerOrder, allowFallbacks,
                 activeProfile,
-                overrides, toolOverrides, execDenylist, luaScriptEnabled);
+                overrides, toolOverrides, execDenylist, execProtectedHeads, luaScriptEnabled);
     }
 
     /** Backwards-compatible overload; equivalent to {@code load(reader, ConfigFileSource.EMPTY)}. */
@@ -233,6 +251,9 @@ public final class OverseerConfig {
 
     /** Head-words of console commands the exec_command tool will refuse. Empty = no restriction. */
     public java.util.Set<String> execDenylist() { return execDenylist; }
+
+    /** Head-word patterns hidden/refused by the raw exec bridge, e.g. {@code os-*}. */
+    public java.util.List<String> execProtectedHeads() { return execProtectedHeads; }
 
     /** Whether the Lua Scene DSL ({@code /os-script}) is enabled. Default-ON. */
     public boolean isLuaScriptEnabled() { return luaScriptEnabled; }
@@ -297,9 +318,14 @@ public final class OverseerConfig {
 
     /** Split a comma-separated list into trimmed, non-empty entries. */
     private static java.util.List<String> splitCsv(String raw) {
+        if (raw == null) return java.util.List.of();
+        return normalizedList(java.util.Arrays.asList(raw.split(",")));
+    }
+
+    private static java.util.List<String> normalizedList(java.util.List<String> raw) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (raw == null) return out;
-        for (String s : raw.split(",")) {
+        for (String s : raw) {
             String t = s.trim();
             if (!t.isEmpty()) out.add(t);
         }

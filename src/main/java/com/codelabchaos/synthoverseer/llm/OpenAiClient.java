@@ -137,8 +137,6 @@ public final class OpenAiClient implements LlmClient {
                 + " auth=" + (apiKey.isBlank() ? "none" : "Bearer(" + apiKey.length() + " chars)"));
         if (LOG.isLoggable(Level.FINE)) {
             LOG.fine("[llm #" + callId + "/" + attempt + "] request body: " + summarize(body));
-        } else {
-            LOG.info("[llm #" + callId + "/" + attempt + "] request body: " + summarize(body));
         }
 
         HttpResponse<String> response;
@@ -161,7 +159,9 @@ public final class OpenAiClient implements LlmClient {
         LOG.info("[llm #" + callId + "/" + attempt + "] <- HTTP " + response.statusCode()
                 + " in " + elapsed + "ms"
                 + " resp-bytes=" + (respBody == null ? 0 : respBody.length()));
-        LOG.info("[llm #" + callId + "/" + attempt + "] response body: " + summarize(respBody));
+        if (LOG.isLoggable(Level.FINE)) {
+            LOG.fine("[llm #" + callId + "/" + attempt + "] response body: " + summarize(respBody));
+        }
 
         try {
             ChatResponse decoded = decodeResponse(response);

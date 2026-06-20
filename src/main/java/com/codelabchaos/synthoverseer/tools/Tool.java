@@ -58,6 +58,15 @@ public interface Tool {
     String parameterSchemaJson();
 
     /**
+     * Cost charged against the per-turn tool budget. Most tools cost {@code 1.0}; grouped
+     * script-skill tools can lower this to make reusable scripted workflows cheaper than
+     * equivalent one-off tool probing.
+     */
+    default double budgetCost() {
+        return 1.0D;
+    }
+
+    /**
      * Default: opt-out. Every tool ships enabled; operators turn specific tools off in
      * config when they have a reason. Single-player dev saves don't need default-off
      * speed bumps, and "I added a new tool and forgot to enable it" was the dominant

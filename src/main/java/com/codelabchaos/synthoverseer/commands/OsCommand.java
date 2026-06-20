@@ -3,6 +3,8 @@ package com.codelabchaos.synthoverseer.commands;
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.format.MarkdownRenderer;
+import com.codelabchaos.synthoverseer.llm.ChatMessage;
+import com.codelabchaos.synthoverseer.llm.ChatRequest;
 import com.codelabchaos.synthoverseer.llm.ChatResponse;
 import com.codelabchaos.synthoverseer.llm.LlmClient;
 import com.codelabchaos.synthoverseer.llm.LlmClientException;
@@ -20,6 +22,7 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
 import java.awt.Color;
+import java.util.List;
 
 /**
  * {@code /os <prompt>} — sends the player's prompt to the configured LLM and replies in
@@ -97,12 +100,17 @@ public class OsCommand extends AbstractWorldCommand {
         }
 
         if (userPrompt.isEmpty()) {
-            context.sendMessage(Message.raw("Usage: /os <prompt>  |  /os status  |  /os ui  |  /os commands").color(Color.YELLOW));
+            context.sendMessage(Message.raw("Usage: /os <prompt>  |  /os status  |  /os health  |  /os ui  |  /os commands").color(Color.YELLOW));
             return;
         }
 
         if (userPrompt.equalsIgnoreCase("status")) {
             sendStatus(context);
+            return;
+        }
+
+        if (userPrompt.equalsIgnoreCase("health")) {
+            sendHealth(context);
             return;
         }
 
@@ -257,5 +265,53 @@ public class OsCommand extends AbstractWorldCommand {
             config.contextOverrides().forEach((name, enabled) -> context.sendMessage(
                     Message.raw("    " + name + " = " + enabled).color(Color.WHITE)));
         }
+    }
+
+    private void sendHealth(@Nonnull CommandContext context) {
+        OverseerConfig config = plugin.config();
+        String mode = config.isStubMode() ? "stub" : "live";
+        String model = config.model() == null ? "<unset>" : config.model();
+        String baseUrl = config.baseUrl() == null ? "<unset>" : config.baseUrl();
+
+        context.sendMessage(Message.raw("=== SynthOverseer LLM health ===").color(Color.CYAN));
+        context.sendMessage(Message.raw("  mode     : " + mode).color(Color.WHITE));
+        context.sendMessage(Message.raw("  base-url : " + baseUrl).color(Color.WHITE));
+        context.sendMessage(Message.raw("  model    : " + model).color(Color.WHITE));
+
+        if (config.isStubMode()) {
+            context.sendMessage(Message.raw("  health   : stub (no live LLM configured)").color(Color.YELLOW));
+            return;
+        }
+
+        long t0 = System.currentTimeMillis();
+        try {
+            ChatResponse response = plugin.llmClient().chat(new ChatRequest(
+                    model,
+                    List.of(ChatMessage.system("This is a machine health check. Reply with exactly the two letters OK and nothing else."),
+                            ChatMessage.user("health")),
+                    0.0,
+                    32));
+            long elapsed = System.currentTimeMillis() - t0;
+            String content = response.content().replace('\n', ' ').trim();
+            if (content.length() > 80) content = content.substring(0, 77) + "...";
+            boolean contractOk = response.content().trim().equalsIgnoreCase("OK");
+            context.sendMessage(Message.raw("  health   : " + (contractOk ? "ok" : "degraded"))
+                    .color(contractOk ? Color.GREEN : Color.YELLOW));
+            context.sendMessage(Message.raw("  latency  : " + elapsed + "ms").color(Color.WHITE));
+            context.sendMessage(Message.raw("  finish   : " + nullToUnset(response.finishReason())).color(Color.WHITE));
+            context.sendMessage(Message.raw("  contract : " + (contractOk ? "ok" : "warning (expected exactly OK)"))
+                    .color(contractOk ? Color.GREEN : Color.YELLOW));
+            context.sendMessage(Message.raw("  reply    : " + (content.isBlank() ? "<empty>" : content)).color(Color.WHITE));
+        } catch (Throwable t) {
+            long elapsed = System.currentTimeMillis() - t0;
+            context.sendMessage(Message.raw("  health   : failed").color(Color.RED));
+            context.sendMessage(Message.raw("  latency  : " + elapsed + "ms").color(Color.WHITE));
+            context.sendMessage(Message.raw("  error    : " + LlmClientException.userMessage(t)).color(Color.RED));
+        }
+    }
+
+    @Nonnull
+    private static String nullToUnset(String value) {
+        return value == null || value.isBlank() ? "<unset>" : value;
     }
 }

@@ -5,7 +5,6 @@ import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.llm.Json;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -16,7 +15,7 @@ import java.util.Map;
  * running and verifies the sandbox can bind the advertised host API names. It intentionally does
  * not execute the script, so it cannot prove world coordinates, block ids, or prefab ids are valid.
  */
-public final class CheckScriptTool implements Tool {
+public final class CheckScriptTool implements SceneTool {
 
     public static final String NAME = "check_script";
 

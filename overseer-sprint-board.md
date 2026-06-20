@@ -45,6 +45,7 @@ Open items from earlier milestones we are *intentionally not blocking M4 on*. Th
 - **2.X.1 / 2.X.2 HyUI drawer-tab + Ability2 keybind** — UX polish for `/os` invocation; the existing `/os` and `/os ui` are enough to validate the Creator loop.
 - **Spike 3.10 Item icons in chat** — pure presentation polish, no Creator dependency.
 - **Spike 3.13 (informally raised) RCON sender masquerade** — would let headless RCON drive Creator tools, but the in-game `/os` loop is the primary path to validate first.
+- **Cross-mod Basecamp shared config library** — parked as the next epic because it touches Overseer, Kyn, and Terrascape. Design note: [`overseer-docs/basecamp-shared-config-epic.md`](overseer-docs/basecamp-shared-config-epic.md).
 
 We'll re-open these after M4's first vertical slice (Phase 1–4 of `overseer-the-creator.md`) lands.
 

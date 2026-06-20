@@ -10,6 +10,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -50,8 +51,22 @@ public final class ContextRegistry {
     public List<ContextSegment> gather(@Nonnull OverseerConfig config,
                                        @Nullable Ref<EntityStore> playerEntity,
                                        @Nonnull Store<EntityStore> store) {
+        return gather(config, playerEntity, store, null);
+    }
+
+    /**
+     * Same as {@link #gather(OverseerConfig, Ref, Store)}, but limited to a caller-supplied
+     * provider allowlist. Used by the LLM pipeline to keep casual turns cheap while still
+     * enabling richer Creator/Village context when intent calls for it.
+     */
+    @Nonnull
+    public List<ContextSegment> gather(@Nonnull OverseerConfig config,
+                                       @Nullable Ref<EntityStore> playerEntity,
+                                       @Nonnull Store<EntityStore> store,
+                                       @Nullable Set<String> allowedProviderNames) {
         List<ContextSegment> out = new ArrayList<>(providers.size());
         for (ContextProvider provider : providers) {
+            if (allowedProviderNames != null && !allowedProviderNames.contains(provider.name())) continue;
             if (!provider.enabled(config)) continue;
             try {
                 ContextSegment segment = provider.gather(playerEntity, store);

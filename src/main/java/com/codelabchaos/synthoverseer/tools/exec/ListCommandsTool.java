@@ -56,8 +56,10 @@ public final class ListCommandsTool implements Tool {
     private static final long WORLD_HOP_TIMEOUT_MS = 5_000L;
 
     private static final String DESCRIPTION =
-            "List the in-game console commands the current in-game Overseer caller can run. Use this when the "
-                    + "user asks 'what can I do?', 'what commands are available?', or before "
+            "List the in-game console commands the current in-game Overseer caller can run via exec_command. "
+                    + "SynthOverseer-owned commands and native undo are intentionally omitted because "
+                    + "direct tools cover those flows. Use this when the user asks 'what can I do?', "
+                    + "'what commands are available?', or before "
                     + "calling exec_command for a command you're not sure about. Optionally "
                     + "filter by a substring (matches anywhere in the command name). The prompt "
                     + "already includes the full console-commands-primer; this tool is for live checks.";
@@ -72,7 +74,14 @@ public final class ListCommandsTool implements Tool {
                     + "},"
                     + "\"required\":[]}";
 
+    private final ExecCommandPolicy policy;
+
     public ListCommandsTool() {
+        this(ExecCommandPolicy.DEFAULT);
+    }
+
+    public ListCommandsTool(@Nonnull ExecCommandPolicy policy) {
+        this.policy = policy;
     }
 
     @Override @Nonnull public String name() { return NAME; }
@@ -145,6 +154,7 @@ public final class ListCommandsTool implements Tool {
             String name = entry.getKey();
             AbstractCommand cmd = entry.getValue();
             if (cmd == null || name == null || name.isBlank()) continue;
+            if (policy.isProtectedCommand(name)) continue;
 
             // Filter by player permission first; if they can't run it, hide it.
             boolean canSee;

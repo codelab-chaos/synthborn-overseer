@@ -4,6 +4,7 @@ import com.codelabchaos.synthoverseer.commands.CustomCommandUsage;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextSegment;
+import com.codelabchaos.synthoverseer.tools.exec.ExecCommandPolicy;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
@@ -33,7 +34,16 @@ public final class ConsoleCommandsPrimerProvider implements ContextProvider {
     private static final int MAX_USAGE_CHARS = 120;
     private static final int MAX_SUBCOMMANDS = 14;
 
+    private final ExecCommandPolicy policy;
     private volatile String cached;
+
+    public ConsoleCommandsPrimerProvider() {
+        this(ExecCommandPolicy.DEFAULT);
+    }
+
+    public ConsoleCommandsPrimerProvider(@Nonnull ExecCommandPolicy policy) {
+        this.policy = policy;
+    }
 
     @Override
     @Nonnull
@@ -60,7 +70,7 @@ public final class ConsoleCommandsPrimerProvider implements ContextProvider {
     }
 
     @Nullable
-    private static String buildCatalog() {
+    private String buildCatalog() {
         Map<String, AbstractCommand> registry;
         try {
             registry = CommandManager.get().getCommandRegistration();
@@ -74,8 +84,10 @@ public final class ConsoleCommandsPrimerProvider implements ContextProvider {
 
         TreeMap<String, AbstractCommand> sorted = new TreeMap<>(registry);
         StringBuilder b = new StringBuilder(16384);
-        b.append("All registered Hytale console commands. Use exec_command without a leading slash. ");
-        b.append("Use typed tools first when they fit. Permission groups are shown as perms.\n");
+        b.append("Registered Hytale console commands visible to exec_command. ");
+        b.append("SynthOverseer-owned commands and native undo are omitted; use typed tools for those flows. ");
+        b.append("Use exec_command without a leading slash. Use typed tools first when they fit. ");
+        b.append("Permission groups are shown as perms.\n");
         b.append("Format: /command — purpose | usage | perms | aliases | subcommands.\n\n");
 
         int count = 0;
@@ -83,6 +95,7 @@ public final class ConsoleCommandsPrimerProvider implements ContextProvider {
             String name = entry.getKey();
             AbstractCommand cmd = entry.getValue();
             if (name == null || name.isBlank() || cmd == null) continue;
+            if (policy.isProtectedCommand(name)) continue;
             count++;
             appendCommand(b, name, cmd);
         }

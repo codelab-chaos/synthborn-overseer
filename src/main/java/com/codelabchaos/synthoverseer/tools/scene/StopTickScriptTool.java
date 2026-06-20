@@ -2,14 +2,13 @@ package com.codelabchaos.synthoverseer.tools.scene;
 
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.ScriptTickScheduler;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
 import java.util.Map;
 
 /** Stop one or all active managed {@code on_tick(event)} subscriptions. */
-public final class StopTickScriptTool implements Tool {
+public final class StopTickScriptTool implements SceneTool {
 
     public static final String NAME = "stop_tick_script";
 

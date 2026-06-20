@@ -44,6 +44,17 @@ class OverseerConfigTest {
     }
 
     @Test
+    void execProtectedHeadsDefaultAndPropertyOverride() {
+        OverseerConfig defaults = OverseerConfig.load(MapPropertyReader.empty());
+        assertEquals(OverseerConfig.DEFAULT_EXEC_PROTECTED_HEADS, defaults.execProtectedHeads());
+
+        OverseerConfig custom = OverseerConfig.load(new MapPropertyReader(
+                Map.of(OverseerConfig.PROP_EXEC_PROTECTED_HEADS, " foo , bar-* "),
+                Map.of()));
+        assertEquals(java.util.List.of("foo", "bar-*"), custom.execProtectedHeads());
+    }
+
+    @Test
     void systemPropertyTakesPrecedenceOverEnvVar() {
         OverseerConfig cfg = OverseerConfig.load(new MapPropertyReader(
                 Map.of(OverseerConfig.PROP_BASE_URL, "http://prop:1234/v1"),

@@ -9,6 +9,7 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Single entry point for building an LLM request. Composes:
@@ -53,7 +54,22 @@ public final class PromptBuilder {
                              @Nonnull OverseerConfig config,
                              @Nullable Ref<EntityStore> playerEntity,
                              @Nonnull Store<EntityStore> store) {
-        List<ContextSegment> segments = registry.gather(config, playerEntity, store);
+        return build(model, systemPrompt, userPrompt, config, playerEntity, store, null);
+    }
+
+    /**
+     * Build a request with only selected context provider names. A {@code null} allowlist keeps
+     * the historical behaviour: every enabled provider can contribute.
+     */
+    @Nonnull
+    public ChatRequest build(@Nonnull String model,
+                             @Nonnull String systemPrompt,
+                             @Nonnull String userPrompt,
+                             @Nonnull OverseerConfig config,
+                             @Nullable Ref<EntityStore> playerEntity,
+                             @Nonnull Store<EntityStore> store,
+                             @Nullable Set<String> allowedProviderNames) {
+        List<ContextSegment> segments = registry.gather(config, playerEntity, store, allowedProviderNames);
         String composedSystem = composeSystem(systemPrompt, segments);
         return ChatRequest.singleTurn(model, composedSystem, userPrompt);
     }

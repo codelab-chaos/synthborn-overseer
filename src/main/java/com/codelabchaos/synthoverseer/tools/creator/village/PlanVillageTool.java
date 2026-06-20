@@ -51,7 +51,8 @@ public final class PlanVillageTool implements Tool {
     private static final String DESCRIPTION =
             "Plan a village marker net at the player's look target. Use before placing "
                     + "village prefabs/blocks. layout=tree or rect; density=close/normal/spread. "
-                    + "Places undoable glowing markers and returns marker positions/types.";
+                    + "Places undoable glowing markers and returns marker positions/types plus exact "
+                    + "next-step tool guidance for materializing buildings at those markers.";
 
     private static final String SCHEMA =
             "{\"type\":\"object\",\"properties\":{"
@@ -157,7 +158,20 @@ public final class PlanVillageTool implements Tool {
                     .append("\"footprint\":").append(m.footprint()).append(',')
                     .append("\"journal_id\":").append(m.journalId()).append('}');
         }
-        b.append("],\"undo\":\"undo_village_plan\"}");
+        b.append("],\"next_tools\":[")
+                .append("\"search_prefabs\",")
+                .append("\"prefab_placement_sonar\",")
+                .append("\"place_prefab\",")
+                .append("\"propose_building\",")
+                .append("\"materialize_building\",")
+                .append("\"place_blocks\",")
+                .append("\"undo_village_plan\"")
+                .append("],\"materialization_guide\":\"Use markers as target coordinates. ")
+                .append("Do not invent prefab ids. For prefab placement, call search_prefabs first, ")
+                .append("then prefab_placement_sonar if clearance matters, then place_prefab with an actual id. ")
+                .append("For authored structures, call propose_building and materialize_building at the marker coordinates. ")
+                .append("If prefab search fails, say so before falling back to simple place_blocks placeholders.\",")
+                .append("\"undo\":\"undo_village_plan\"}");
         return b.toString();
     }
 

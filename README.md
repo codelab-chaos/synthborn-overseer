@@ -4,10 +4,24 @@
 
 Shared Synthborn/Hytale reference material lives in [`../synthborn-basecamp/docs/`](../synthborn-basecamp/docs/README.md). For generated lookup data, start at [`../synthborn-basecamp/docs/refs/`](../synthborn-basecamp/docs/refs/README.md): SDK signatures, labels, recipes/loot, prefab indexes, and asset notes.
 
+Overseer-specific design notes live in [`overseer-docs/`](overseer-docs/). Current spikes include [`physics-ability-spikes.md`](overseer-docs/physics-ability-spikes.md), which tracks the Hytale 0.5.4 force/velocity ability feature and the proposed spike-field MVP.
+
 ## Dev Deploy
 
 Working rule: after a meaningful code change, build, deploy to the remote `overseer-test`
 server, restart it, run the health check, and smoke-test the changed path when practical.
+
+In-game deterministic smoke test:
+
+```text
+/os-smoke run [interval_seconds] [count]
+/os-smoke step
+/os-smoke status
+/os-smoke stop
+```
+
+`/os-smoke` is the repeatable version of the YOLO loop: fixed diagnostic prompts, no random
+selection, and a read-only system guard so model/provider changes can be compared across runs.
 
 Use one command from this repo for the normal Mac test loop:
 

@@ -3,7 +3,6 @@ package com.codelabchaos.synthoverseer.tools.scene;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.llm.Json;
 import com.codelabchaos.synthoverseer.scene.LuaApiCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -16,7 +15,7 @@ import java.util.Map;
  * available to scripts authored via {@code save_script} / {@code run_script}. Backed by
  * {@link LuaApiCatalog} (single source of truth, drift-tested against the real bindings).
  */
-public final class LuaApiTool implements Tool {
+public final class LuaApiTool implements SceneTool {
 
     public static final String NAME = "lua_api";
 

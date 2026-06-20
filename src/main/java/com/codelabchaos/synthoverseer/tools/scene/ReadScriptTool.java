@@ -3,7 +3,6 @@ package com.codelabchaos.synthoverseer.tools.scene;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -13,7 +12,7 @@ import java.util.Map;
  * {@code read_script} — fetch one script's full source + metadata so the Overseer can review or
  * edit it (then call {@code save_script} to write the revised version back).
  */
-public final class ReadScriptTool implements Tool {
+public final class ReadScriptTool implements SceneTool {
 
     public static final String NAME = "read_script";
 

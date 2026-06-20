@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -59,8 +60,14 @@ public final class ToolRegistry {
 
     @Nonnull
     public List<Tool> enabled(@Nonnull OverseerConfig config) {
+        return enabled(config, null);
+    }
+
+    @Nonnull
+    public List<Tool> enabled(@Nonnull OverseerConfig config, @Nullable Set<String> allowedNames) {
         List<Tool> out = new ArrayList<>(byName.size());
         for (Tool t : byName.values()) {
+            if (allowedNames != null && !allowedNames.contains(t.name())) continue;
             if (t.enabled(config)) out.add(t);
         }
         return out;
@@ -79,7 +86,12 @@ public final class ToolRegistry {
      */
     @Nonnull
     public String toolsJsonForRequest(@Nonnull OverseerConfig config) {
-        List<Tool> enabled = enabled(config);
+        return toolsJsonForRequest(config, null);
+    }
+
+    @Nonnull
+    public String toolsJsonForRequest(@Nonnull OverseerConfig config, @Nullable Set<String> allowedNames) {
+        List<Tool> enabled = enabled(config, allowedNames);
         if (enabled.isEmpty()) return "[]";
         StringBuilder out = new StringBuilder();
         out.append('[');
@@ -88,7 +100,7 @@ public final class ToolRegistry {
             Tool t = enabled.get(i);
             out.append("{\"type\":\"function\",\"function\":{")
                     .append("\"name\":\"").append(Json.escape(t.name())).append("\",")
-                    .append("\"description\":\"").append(Json.escape(t.description())).append("\",")
+                    .append("\"description\":\"").append(Json.escape(descriptionForModel(t))).append("\",")
                     .append("\"parameters\":").append(t.parameterSchemaJson())
                     .append("}}");
         }
@@ -97,10 +109,32 @@ public final class ToolRegistry {
     }
 
     public boolean hasEnabledTools(@Nonnull OverseerConfig config) {
+        return hasEnabledTools(config, null);
+    }
+
+    public boolean hasEnabledTools(@Nonnull OverseerConfig config, @Nullable Set<String> allowedNames) {
         for (Tool t : byName.values()) {
+            if (allowedNames != null && !allowedNames.contains(t.name())) continue;
             if (t.enabled(config)) return true;
         }
         return false;
+    }
+
+    @Nonnull
+    private static String descriptionForModel(@Nonnull Tool tool) {
+        double cost = tool.budgetCost();
+        if (Math.abs(cost - 1.0D) < 0.0001D) return tool.description();
+        return tool.description() + " Tool budget cost: " + formatCost(cost)
+                + " (script-skill tool; lower cost than standard tools).";
+    }
+
+    @Nonnull
+    private static String formatCost(double cost) {
+        if (Math.abs(cost - Math.rint(cost)) < 0.0001D) {
+            return Long.toString(Math.round(cost));
+        }
+        String s = Double.toString(cost);
+        return s.endsWith(".0") ? s.substring(0, s.length() - 2) : s;
     }
 
     /**

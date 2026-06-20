@@ -67,6 +67,9 @@ function runCli(config, argv) {
       if (!opts.rconCommand) throw new Error("rcon requires a command after --");
       console.log(rconCommand(ctx, opts.rconCommand));
       break;
+    case "llm-health":
+      console.log(rconCommand(ctx, "os health"));
+      break;
     default:
       usage(config, target);
       throw new Error(`Unknown command: ${command}`);
@@ -87,6 +90,7 @@ function usage(config, target) {
   node tools/deploy.js [--target ${target.id}] [--remote|--local] grep <pattern> [-n N]
   node tools/deploy.js [--target ${target.id}] [--remote|--local] newest
   node tools/deploy.js [--target ${target.id}] [--remote|--local] rcon -- <command>
+  node tools/deploy.js [--target ${target.id}] [--remote|--local] llm-health
   node tools/deploy.js targets
 
 Targets: ${targetNames.join(", ")}
@@ -104,7 +108,7 @@ Config:
 }
 
 function parseArgs(argv) {
-  const commands = new Set(["build", "deploy", "restart", "start", "stop", "status", "list", "targets", "verify", "logs", "tail", "grep", "newest", "rcon"]);
+  const commands = new Set(["build", "deploy", "restart", "start", "stop", "status", "list", "targets", "verify", "logs", "tail", "grep", "newest", "rcon", "llm-health"]);
   const opts = {
     command: null,
     target: null,

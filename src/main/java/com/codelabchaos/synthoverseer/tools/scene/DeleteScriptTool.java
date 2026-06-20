@@ -3,7 +3,6 @@ package com.codelabchaos.synthoverseer.tools.scene;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.llm.Json;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -12,7 +11,7 @@ import java.util.Map;
 /**
  * {@code delete_script} — remove a saved script from the catalog (and its file on disk).
  */
-public final class DeleteScriptTool implements Tool {
+public final class DeleteScriptTool implements SceneTool {
 
     public static final String NAME = "delete_script";
 

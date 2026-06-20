@@ -3,7 +3,6 @@ package com.codelabchaos.synthoverseer.tools.scene;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -14,7 +13,7 @@ import java.util.Map;
  * {@code list_scripts} — browse the Overseer's reusable Lua scene scripts (name + description +
  * params). The catalog-first move: check what already exists before authoring a new one.
  */
-public final class ListScriptsTool implements Tool {
+public final class ListScriptsTool implements SceneTool {
 
     public static final String NAME = "list_scripts";
 

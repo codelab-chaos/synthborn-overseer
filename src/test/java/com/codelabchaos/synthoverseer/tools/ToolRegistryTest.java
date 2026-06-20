@@ -145,6 +145,20 @@ class ToolRegistryTest {
     }
 
     @Test
+    void allowlistFiltersAdvertisedToolsWithoutChangingConfigDefaults() {
+        StubTool a = new StubTool("alpha");
+        StubTool b = new StubTool("bravo");
+        ToolRegistry reg = new ToolRegistry(List.of(a, b));
+        OverseerConfig cfg = configWith(Map.of());
+
+        String wire = reg.toolsJsonForRequest(cfg, java.util.Set.of("bravo"));
+        assertFalse(wire.contains("\"name\":\"alpha\""), "alpha should be hidden by the request allowlist: " + wire);
+        assertTrue(wire.contains("\"name\":\"bravo\""), "bravo should remain advertised: " + wire);
+        assertTrue(reg.hasEnabledTools(cfg, java.util.Set.of("bravo")));
+        assertFalse(reg.hasEnabledTools(cfg, java.util.Set.of("charlie")));
+    }
+
+    @Test
     void findReturnsRegisteredOrNull() {
         StubTool t = new StubTool("named");
         ToolRegistry reg = new ToolRegistry(List.of(t));

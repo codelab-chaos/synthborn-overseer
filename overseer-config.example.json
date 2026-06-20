@@ -1,8 +1,9 @@
 {
-  "_note": "Copy this file to overseer-config.json in the same directory (drop the .example) and edit. The real config file is gitignored. `gradlew deploy` ships both files to <save>/mods/synthoverseer/ alongside the jar at <save>/mods/. The plugin only reads overseer-config.json — system properties and environment variables still override these values, so anything you set in the shell wins.",
-  "_security": "Prefer setting api-key via the OVERSEER_LLM_API_KEY environment variable. Anyone with disk access to the save can read this file.",
+  "_note": "Copy this file to overseer-config.json in the same directory (drop the .example) and edit. The real config file is gitignored. `gradlew deploy` ships both files to <save>/mods/synthoverseer/ alongside the jar at <save>/mods/. The plugin only reads overseer-config.json — system properties, process environment, and <save>/mods/synthoverseer/.env still override these values.",
+  "_security": "Do not put provider secrets in this JSON file. Put OVERSEER_LLM_API_KEY in .env instead. Anyone with disk access to the save can read either file, but .env keeps secrets out of normal config diffs.",
   "active-profile": "",
   "llm": {
+    "_note": "Canonical LLM config namespace. There is no provider.model key; use llm.model or OVERSEER_LLM_MODEL.",
     "base-url": "http://localhost:1234/v1",
     "model": "your-model-id",
     "api-key": "",
@@ -72,8 +73,9 @@
     "exec_command":  { "enabled": true }
   },
   "exec": {
-    "_note": "Head-words the exec_command tool will REFUSE. Empty list = default-allow (LLM can run anything the calling player's permissions allow). _suggested_denylist below is the recommended starter for tighter envs — paste into denylist to enable.",
+    "_note": "denylist is for dangerous command heads the exec_command tool will refuse. protected-heads is the command-head pattern list hidden from Overseer discovery and refused at exec time; '*' suffix means prefix match. Defaults protect Overseer-owned slash commands and native undo so the LLM uses dedicated tools instead of recursive command dispatch.",
     "_suggested_denylist": ["op", "deop", "stop", "kick", "ban", "unban", "save-stop"],
-    "denylist": []
+    "denylist": [],
+    "protected-heads": ["os", "os-*", "osu", "undo"]
   }
 }

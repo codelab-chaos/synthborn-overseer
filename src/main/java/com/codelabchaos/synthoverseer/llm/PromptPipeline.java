@@ -3,6 +3,7 @@ package com.codelabchaos.synthoverseer.llm;
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.ui.ConversationStore;
+import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCall;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.ToolRegistry;
@@ -15,9 +16,14 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -80,16 +86,195 @@ public final class PromptPipeline {
     private static final AtomicLong CALL_COUNTER = new AtomicLong();
     /**
      * Bound on tool-call rounds per send to prevent a runaway model from looping forever.
-     * Keep this conservative. When the model starts using Lua as an exploratory REPL over large
-     * assets, long loops create huge transcripts and the final no-tools shot can fail upstream.
+     * Intent profiles choose the exact cap. General build/village turns are intentionally low;
+     * script turns can use more rounds because script calls carry lower budget cost.
      */
-    private static final int MAX_TOOL_ROUNDS = 35;
-    private static final int MAX_TOTAL_TOOL_CALLS = 35;
-    private static final int MAX_RUN_SCRIPT_CALLS = 3;
+    private static final int MAX_CASUAL_TOOL_ROUNDS = 0;
+    private static final int MAX_WORLD_TOOL_ROUNDS = 3;
+    private static final int MAX_BUILD_TOOL_ROUNDS = 5;
+    private static final int MAX_SCRIPT_TOOL_ROUNDS = 20;
+    private static final int MAX_ADMIN_TOOL_ROUNDS = 4;
+    private static final double MAX_TOTAL_TOOL_COST = 35.0D;
     private static final int FINAL_TOOL_RESULTS_TO_SUMMARIZE = 8;
     private static final int FINAL_TOOL_RESULT_CHARS = 700;
     /** Watchdog log cadence — emits "[pipeline #N] alive: phase=…, elapsed=…ms" while active. */
     private static final long WATCHDOG_INTERVAL_MS = 5_000L;
+
+    private static final Set<String> BASE_CONTEXT = set(
+            "world-info",
+            "player-info",
+            "memory-index",
+            "recent-placements",
+            "overseer-avatar");
+
+    private static final Set<String> BUILD_CONTEXT = set(
+            "world-info",
+            "player-info",
+            "memory-index",
+            "recent-placements",
+            "overseer-avatar",
+            "creator-primer",
+            "construction-blocks-primer",
+            "saved-prefabs",
+            "lidar");
+
+    private static final Set<String> VILLAGE_CONTEXT = set(
+            "world-info",
+            "player-info",
+            "memory-index",
+            "recent-placements",
+            "overseer-avatar",
+            "creator-primer",
+            "saved-prefabs",
+            "lidar");
+
+    private static final Set<String> SCRIPT_CONTEXT = set(
+            "world-info",
+            "player-info",
+            "memory-index",
+            "recent-placements",
+            "overseer-avatar",
+            "runtime-context",
+            "creator-primer");
+
+    private static final Set<String> ADMIN_CONTEXT = set(
+            "world-info",
+            "player-info",
+            "memory-index",
+            "recent-placements",
+            "overseer-avatar",
+            "admin-primer",
+            "console-commands-primer",
+            "runtime-context");
+
+    private static final Set<String> WORLD_TOOLS = set(
+            "query_surroundings",
+            "prospect_blocks",
+            "scan_terrain",
+            "route_path",
+            "search_npc",
+            "npc_details",
+            "lookup_loot",
+            "list_mobs",
+            "inspect_mob",
+            "lookup_recipe",
+            "bench_recipes",
+            "craftable_from_inventory",
+            "get_spawn_point",
+            "get_time",
+            "get_weather",
+            "search_catalog",
+            "recall",
+            "list_memories");
+
+    private static final Set<String> BUILD_TOOLS = set(
+            "query_surroundings",
+            "scan_terrain",
+            "prospect_blocks",
+            "place_blocks",
+            "place_marker_stack",
+            "prefab_placement_sonar",
+            "preview_prefab",
+            "nudge_prefab_preview",
+            "confirm_prefab_preview",
+            "cancel_prefab_preview",
+            "place_prefab",
+            "search_prefabs",
+            "prefab_details",
+            "list_placements",
+            "undo_last_placement",
+            "undo_last_n_placements",
+            "remove_placement",
+            "highlight_volume",
+            "list_highlights",
+            "clear_highlight",
+            "set_voxel_tag",
+            "list_voxel_tags",
+            "remove_voxel_tag",
+            "list_block_roles",
+            "propose_building",
+            "revise_spec",
+            "materialize_building",
+            "plan_village",
+            "undo_village_plan",
+            "save_prefab",
+            "list_saved_prefabs",
+            "rate_prefab",
+            "run_builder_command",
+            "list_builder_commands",
+            "search_catalog");
+
+    private static final Set<String> VILLAGE_TOOLS = set(
+            "query_surroundings",
+            "scan_terrain",
+            "prospect_blocks",
+            "place_blocks",
+            "place_marker_stack",
+            "prefab_placement_sonar",
+            "place_prefab",
+            "search_prefabs",
+            "prefab_details",
+            "list_placements",
+            "undo_last_placement",
+            "undo_last_n_placements",
+            "remove_placement",
+            "highlight_volume",
+            "list_block_roles",
+            "plan_village",
+            "undo_village_plan",
+            "propose_building",
+            "materialize_building",
+            "search_catalog");
+
+    private static final Set<String> SCRIPT_TOOLS = set(
+            "lua_api",
+            "list_scripts",
+            "read_script",
+            "save_script",
+            "check_script",
+            "run_script",
+            "start_tick_script",
+            "list_tick_scripts",
+            "stop_tick_script",
+            "delete_script",
+            "query_surroundings",
+            "scan_terrain",
+            "place_blocks",
+            "list_placements",
+            "undo_last_placement",
+            "get_time",
+            "get_weather");
+
+    private static final Set<String> ADMIN_TOOLS = set(
+            "overseer_status",
+            "set_overseer_visibility",
+            "move_overseer",
+            "set_yolo_next_prompt",
+            "list_commands",
+            "exec_command",
+            "read_server_log",
+            "get_time",
+            "get_weather");
+
+    private static final IntentProfile CASUAL_PROFILE =
+            new IntentProfile("casual", BASE_CONTEXT, Set.of(), MAX_CASUAL_TOOL_ROUNDS);
+    private static final IntentProfile WORLD_PROFILE =
+            new IntentProfile("world", BASE_CONTEXT, WORLD_TOOLS, MAX_WORLD_TOOL_ROUNDS);
+    private static final IntentProfile BUILD_PROFILE =
+            new IntentProfile("build", BUILD_CONTEXT, BUILD_TOOLS, MAX_BUILD_TOOL_ROUNDS);
+    private static final IntentProfile VILLAGE_PROFILE =
+            new IntentProfile("village", VILLAGE_CONTEXT, VILLAGE_TOOLS, MAX_BUILD_TOOL_ROUNDS);
+    private static final IntentProfile SCRIPT_PROFILE =
+            new IntentProfile("script", SCRIPT_CONTEXT, SCRIPT_TOOLS, MAX_SCRIPT_TOOL_ROUNDS);
+    private static final IntentProfile ADMIN_PROFILE =
+            new IntentProfile("admin", ADMIN_CONTEXT, ADMIN_TOOLS, MAX_ADMIN_TOOL_ROUNDS);
+
+    private record IntentProfile(String name,
+                                 Set<String> contextProviders,
+                                 Set<String> toolNames,
+                                 int maxToolRounds) {}
+
+    private record PreparedRequest(ChatRequest request, IntentProfile profile) {}
 
     /**
      * Callback fired on the world thread when {@link #send} resolves. Exactly one of
@@ -193,7 +378,9 @@ public final class PromptPipeline {
         long callId = CALL_COUNTER.incrementAndGet();
 
         UUID playerUuid = resolvePlayerUuid(playerEntity, store);
-        ChatRequest request = buildRequest(systemPrompt, userPrompt, playerEntity, store, playerUuid);
+        PreparedRequest prepared = buildRequest(systemPrompt, userPrompt, playerEntity, store, playerUuid);
+        ChatRequest request = prepared.request();
+        IntentProfile profile = prepared.profile();
         if (playerUuid != null) {
             String displayText = conversationUserText == null ? userPrompt : conversationUserText;
             if (conversationRole == ConversationStore.Role.YOLO) {
@@ -206,7 +393,10 @@ public final class PromptPipeline {
         boolean hasPlayer = playerEntity != null && playerEntity.isValid();
         LOG.info("[pipeline #" + callId + "] submit"
                 + " (prompt-len=" + userPrompt.length()
-                + ", ctx-providers=" + plugin.contextRegistry().providers().size()
+                + ", intent=" + profile.name()
+                + ", ctx-allowed=" + profile.contextProviders().size()
+                + ", tools-allowed=" + profile.toolNames().size()
+                + ", tool-round-cap=" + profile.maxToolRounds()
                 + ", player=" + hasPlayer + ")");
 
         // Wrap the caller's listener so each fire hops back to the world thread. The
@@ -231,7 +421,8 @@ public final class PromptPipeline {
             Thread watchdog = startWatchdog(callId, t0, phase);
             try {
                 phase.set("running-tool-loop");
-                ChatResponse response = runWithToolLoop(callId, request, playerEntity, store, world, worldThreaded, phase);
+                ChatResponse response = runWithToolLoop(callId, request, profile, playerEntity, store, world,
+                        worldThreaded, phase);
                 // Substitute Hytale ids → localized display names BEFORE the caller sees the
                 // text. Raw response is still in the [llm #N] response body: log line, so we
                 // retain full auditability of what the model actually emitted.
@@ -306,7 +497,7 @@ public final class PromptPipeline {
      * Run the request through the LLM. If the response carries {@code tool_calls}, dispatch
      * each via {@link ToolRegistry}, append the assistant message + tool results to the
      * conversation, and re-send. Loop until the model returns a tool-call-free response or we
-     * hit {@link #MAX_TOOL_ROUNDS}.
+     * hit the intent profile's max tool rounds.
      *
      * <p>Runs entirely on the executor thread. Tool implementations that need world-thread
      * access hop themselves via {@code ToolCallContext.world().execute(...)}.
@@ -314,6 +505,7 @@ public final class PromptPipeline {
     @Nonnull
     private ChatResponse runWithToolLoop(long callId,
                                          @Nonnull ChatRequest initial,
+                                         @Nonnull IntentProfile profile,
                                          @Nullable Ref<EntityStore> playerEntity,
                                          @Nonnull Store<EntityStore> store,
                                          @Nonnull World world,
@@ -330,11 +522,11 @@ public final class PromptPipeline {
         // id it already fetched). When a hit fires, we skip execution and feed back the
         // prior result wrapped in a brief instruction so the model stops repeating.
         Map<String, String> seenToolResults = new HashMap<>();
-        Map<String, Integer> toolUseCounts = new HashMap<>();
         List<ToolCall> usedToolCalls = new ArrayList<>();
-        int totalToolCalls = 0;
+        double totalToolCost = 0.0D;
+        int maxToolRounds = Math.max(0, profile.maxToolRounds());
 
-        for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        for (int round = 0; round <= maxToolRounds; round++) {
             phase.set("round-" + (round + 1) + "-llm");
             // Note: deliberately do NOT emit a "thinking… (round X/N)" progress line per
             // round. Those lines doubled as QUIC keepalives but also flooded the in-game
@@ -354,6 +546,15 @@ public final class PromptPipeline {
                         ? response
                         : new ChatResponse(response.content(), response.model(), response.finishReason(),
                                 response.stub(), usedToolCalls);
+            }
+
+            if (round >= maxToolRounds) {
+                LOG.warning("[pipeline #" + callId + "] intent tool round cap=" + maxToolRounds
+                        + " reached before executing more tools (intent=" + profile.name()
+                        + ") — forcing final text answer.");
+                progress.onProgress("tool budget reached, finalising answer…");
+                phase.set("final-shot-round-cap");
+                return finalToolBudgetAnswer(callId, initial, conversation, usedToolCalls);
             }
 
             // Model wants tools. Run them (or replay dedup'd results) and feed results back.
@@ -378,16 +579,15 @@ public final class PromptPipeline {
                             + "in this conversation. Do not call it again with the same arguments. "
                             + "Reusing prior result:) " + prior;
                 } else {
-                    int nextTotal = totalToolCalls + 1;
-                    int nextForTool = toolUseCounts.getOrDefault(call.name(), 0) + 1;
-                    String capReason = toolCapReason(call.name(), nextForTool, nextTotal);
+                    double callCost = toolCost(tools, call.name());
+                    double nextTotalCost = totalToolCost + callCost;
+                    String capReason = toolCapReason(nextTotalCost);
                     if (capReason != null) {
                         result = capReason;
                         forceFinal = true;
                         LOG.warning("[pipeline #" + callId + "] " + capReason);
                     } else {
-                        totalToolCalls = nextTotal;
-                        toolUseCounts.put(call.name(), nextForTool);
+                        totalToolCost = nextTotalCost;
                         result = tools.execute(config, call.name(), call.argumentsJson(), toolCtx);
                         seenToolResults.put(dedupKey, result);
                     }
@@ -400,7 +600,7 @@ public final class PromptPipeline {
             progress.onProgress(progressDesc.toString());
             if (forceFinal) {
                 LOG.warning("[pipeline #" + callId + "] tool cap reached — forcing final text answer.");
-                progress.onProgress("script tool budget reached, finalising answer…");
+                progress.onProgress("tool budget reached, finalising answer…");
                 phase.set("final-shot-tool-cap");
                 return finalToolBudgetAnswer(callId, initial, conversation, usedToolCalls);
             }
@@ -411,24 +611,37 @@ public final class PromptPipeline {
         // shot. The model can only emit content from there, so the player at least gets a
         // summary based on what we collected. (Prior behaviour: model would issue yet more
         // tool_calls and the player saw an empty reply.)
-        LOG.warning("[pipeline #" + callId + "] hit MAX_TOOL_ROUNDS=" + MAX_TOOL_ROUNDS
-                + " — forcing final text answer with tools disabled.");
+        LOG.warning("[pipeline #" + callId + "] hit intent tool round cap=" + maxToolRounds
+                + " (intent=" + profile.name() + ") — forcing final text answer with tools disabled.");
         progress.onProgress("tool budget reached, finalising answer…");
         phase.set("final-shot-no-tools");
         return finalToolBudgetAnswer(callId, initial, conversation, usedToolCalls);
     }
 
     @Nullable
-    private static String toolCapReason(@Nonnull String toolName, int nextForTool, int nextTotal) {
-        if ("run_script".equals(toolName) && nextForTool > MAX_RUN_SCRIPT_CALLS) {
-            return "Tool budget reached: run_script is limited to " + MAX_RUN_SCRIPT_CALLS
-                    + " executions per turn. Stop probing scripts/assets and summarize what is known.";
-        }
-        if (nextTotal > MAX_TOTAL_TOOL_CALLS) {
-            return "Tool budget reached: total tool calls are limited to " + MAX_TOTAL_TOOL_CALLS
-                    + " per turn. Stop calling tools and summarize what is known.";
+    private static String toolCapReason(double nextTotalCost) {
+        if (nextTotalCost > MAX_TOTAL_TOOL_COST) {
+            return "Tool budget reached: total tool cost is limited to " + formatToolCost(MAX_TOTAL_TOOL_COST)
+                    + " per turn. Script-skill tools cost 0.5; standard tools cost 1.0. "
+                    + "Stop calling tools and summarize what is known.";
         }
         return null;
+    }
+
+    private static double toolCost(@Nonnull ToolRegistry registry, @Nonnull String toolName) {
+        Tool tool = registry.find(toolName);
+        if (tool == null) return 1.0D;
+        double cost = tool.budgetCost();
+        return cost > 0.0D ? cost : 1.0D;
+    }
+
+    @Nonnull
+    private static String formatToolCost(double cost) {
+        if (Math.abs(cost - Math.rint(cost)) < 0.0001D) {
+            return Long.toString(Math.round(cost));
+        }
+        String s = Double.toString(cost);
+        return s.endsWith(".0") ? s.substring(0, s.length() - 2) : s;
     }
 
     @Nonnull
@@ -499,13 +712,18 @@ public final class PromptPipeline {
     }
 
     @Nonnull
-    private ChatRequest buildRequest(@Nonnull String systemPrompt,
-                                     @Nonnull String userPrompt,
-                                     @Nullable Ref<EntityStore> playerEntity,
-                                     @Nonnull Store<EntityStore> store,
-                                     @Nullable UUID playerUuid) {
+    private PreparedRequest buildRequest(@Nonnull String systemPrompt,
+                                         @Nonnull String userPrompt,
+                                         @Nullable Ref<EntityStore> playerEntity,
+                                         @Nonnull Store<EntityStore> store,
+                                         @Nullable UUID playerUuid) {
         OverseerConfig config = plugin.config();
         String model = config.model() != null ? config.model() : "stub";
+        String history = "";
+        if (playerUuid != null) {
+            history = plugin.conversationStore().renderForPrompt(playerUuid);
+        }
+        IntentProfile profile = inferIntent(userPrompt, history);
 
         // Always route through PromptBuilder, even when playerEntity is null. Static providers
         // (HytaleLoreProvider, future WorldStateProvider) fire regardless; player-specific
@@ -513,9 +731,9 @@ public final class PromptPipeline {
         // contract — earlier code shortcut to singleTurn whenever there was no player, which
         // dropped lore/world-state segments from RCON-driven calls.
         Ref<EntityStore> safePlayer = (playerEntity != null && playerEntity.isValid()) ? playerEntity : null;
-        ChatRequest base = plugin.promptBuilder().build(model, systemPrompt, userPrompt, config, safePlayer, store);
+        ChatRequest base = plugin.promptBuilder().build(model, systemPrompt, userPrompt, config, safePlayer, store,
+                profile.contextProviders());
         if (playerUuid != null) {
-            String history = plugin.conversationStore().renderForPrompt(playerUuid);
             if (!history.isBlank()) {
                 List<ChatMessage> messages = new ArrayList<>(base.messages());
                 ChatMessage first = messages.get(0);
@@ -527,12 +745,89 @@ public final class PromptPipeline {
         // Advertise enabled tools to the model. Empty array → field omitted entirely by
         // ChatRequest encoder, which keeps requests cheap on providers that don't support tools.
         ToolRegistry tools = plugin.toolRegistry();
-        if (tools.hasEnabledTools(config)) {
-            String toolsJson = tools.toolsJsonForRequest(config);
+        if (tools.hasEnabledTools(config, profile.toolNames())) {
+            String toolsJson = tools.toolsJsonForRequest(config, profile.toolNames());
             base = new ChatRequest(base.model(), base.messages(),
                     base.temperature(), base.maxTokens(), toolsJson);
         }
-        return base;
+        return new PreparedRequest(base, profile);
+    }
+
+    @Nonnull
+    private static IntentProfile inferIntent(@Nonnull String userPrompt, @Nonnull String history) {
+        String current = normalize(userPrompt);
+        if (isCasualOnly(current)) return CASUAL_PROFILE;
+
+        IntentProfile direct = inferFromText(current);
+        if (direct != null) return direct;
+
+        if (isAmbiguousFollowUp(current)) {
+            IntentProfile inherited = inferFromText(current + "\n" + normalize(history));
+            if (inherited != null) return inherited;
+        }
+        return CASUAL_PROFILE;
+    }
+
+    @Nullable
+    private static IntentProfile inferFromText(@Nonnull String text) {
+        if (hasAny(text, "lua", "script", "tick script", "run script", "save script", "check script",
+                "butterfl", "spawn script", "on_update", "on activated", "on_activated")) {
+            return SCRIPT_PROFILE;
+        }
+        if (hasAny(text, "server log", "logs", "rcon", "console", "command", "overseer status",
+                "health", "yolo", "visibility", "move overseer")) {
+            return ADMIN_PROFILE;
+        }
+        if (hasAny(text, "village", "settlement", "town", "hamlet", "district", "marker net",
+                "plan village", "materialize village", "place them", "build them")) {
+            return VILLAGE_PROFILE;
+        }
+        if (hasAny(text, "build", "place", "prefab", "block", "blocks", "house", "structure",
+                "materialize", "undo", "highlight", "voxel tag", "builder", "wall", "roof")) {
+            return BUILD_PROFILE;
+        }
+        if (hasAny(text, "where", "what is around", "nearby", "scan", "terrain", "path", "route",
+                "recipe", "craft", "mob", "npc", "loot", "weather", "time", "spawn point",
+                "catalog", "remember", "recall")) {
+            return WORLD_PROFILE;
+        }
+        return null;
+    }
+
+    private static boolean isCasualOnly(@Nonnull String text) {
+        String stripped = text.replaceAll("[\\p{Punct}\\s]+", " ").trim();
+        return stripped.equals("hi")
+                || stripped.equals("hello")
+                || stripped.equals("hey")
+                || stripped.equals("yo")
+                || stripped.equals("thanks")
+                || stripped.equals("thank you")
+                || stripped.equals("ok")
+                || stripped.equals("okay")
+                || stripped.equals("cool");
+    }
+
+    private static boolean isAmbiguousFollowUp(@Nonnull String text) {
+        return hasAny(text, "do it", "yes", "yep", "sure", "go ahead", "continue", "finish",
+                "place them", "build them", "make them", "that", "those", "it", "now");
+    }
+
+    private static boolean hasAny(@Nonnull String text, @Nonnull String... needles) {
+        for (String needle : needles) {
+            if (text.contains(needle)) return true;
+        }
+        return false;
+    }
+
+    @Nonnull
+    private static String normalize(@Nonnull String text) {
+        return text.toLowerCase(Locale.ROOT);
+    }
+
+    @Nonnull
+    private static Set<String> set(@Nonnull String... values) {
+        LinkedHashSet<String> out = new LinkedHashSet<>(Arrays.asList(values));
+        return Collections.unmodifiableSet(out);
     }
 
     @Nullable

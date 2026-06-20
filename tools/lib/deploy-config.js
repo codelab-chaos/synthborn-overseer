@@ -12,6 +12,7 @@ const overseer = {
   extraFiles: [
     { local: "overseer-config.example.json", remote: "synthoverseer/overseer-config.example.json" },
     { local: "overseer-config.json", remote: "synthoverseer/overseer-config.json", optional: true },
+    { local: ".env", remote: "synthoverseer/.env", optional: true },
   ],
 };
 const terrascape = artifact("synthborn-terrascape", "SynthTerrascape");

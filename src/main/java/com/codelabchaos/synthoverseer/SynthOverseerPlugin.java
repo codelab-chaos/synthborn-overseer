@@ -7,11 +7,14 @@ import com.codelabchaos.synthoverseer.commands.OsMarkCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabPlaceCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabPreviewCommand;
 import com.codelabchaos.synthoverseer.commands.OsPrefabSonarCommand;
+import com.codelabchaos.synthoverseer.commands.OsSmokeCommand;
 import com.codelabchaos.synthoverseer.commands.OsVillageCommand;
 import com.codelabchaos.synthoverseer.commands.OsuCommand;
 import com.codelabchaos.synthoverseer.config.ConfigFileSource;
+import com.codelabchaos.synthoverseer.config.EnvFilePropertyReader;
 import com.codelabchaos.synthoverseer.config.JsonConfigFileSource;
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
+import com.codelabchaos.synthoverseer.config.PropertyReader;
 import com.codelabchaos.synthoverseer.config.SystemPropertyReader;
 import com.codelabchaos.synthoverseer.context.ContextProvider;
 import com.codelabchaos.synthoverseer.context.ContextRegistry;
@@ -34,6 +37,7 @@ import com.codelabchaos.synthoverseer.lang.LabelResource;
 import com.codelabchaos.synthoverseer.lang.LabelResolver;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
 import com.codelabchaos.synthoverseer.scene.ScriptTickScheduler;
+import com.codelabchaos.synthoverseer.smoke.SmokeTestController;
 import com.codelabchaos.synthoverseer.tools.scene.CheckScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.DeleteScriptTool;
 import com.codelabchaos.synthoverseer.tools.scene.ListTickScriptsTool;
@@ -100,6 +104,7 @@ import com.codelabchaos.synthoverseer.tools.npc.NpcDetailsTool;
 import com.codelabchaos.synthoverseer.tools.npc.NpcSearchIndex;
 import com.codelabchaos.synthoverseer.tools.npc.SearchNpcTool;
 import com.codelabchaos.synthoverseer.tools.exec.CommandDenylist;
+import com.codelabchaos.synthoverseer.tools.exec.ExecCommandPolicy;
 import com.codelabchaos.synthoverseer.tools.exec.ExecCommandTool;
 import com.codelabchaos.synthoverseer.tools.exec.ListCommandsTool;
 import com.codelabchaos.synthoverseer.tools.logs.ReadServerLogTool;
@@ -191,6 +196,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
     private ScriptCatalog scriptCatalog;
     private ScriptTickScheduler scriptTickScheduler;
     private YoloModeController yoloModeController;
+    private SmokeTestController smokeTestController;
 
     public SynthOverseerPlugin(@Nonnull JavaPluginInit init) {
         super(init);
@@ -292,6 +298,11 @@ public class SynthOverseerPlugin extends JavaPlugin {
         return yoloModeController;
     }
 
+    @Nonnull
+    public SmokeTestController smokeTestController() {
+        return smokeTestController;
+    }
+
     /** Exposed for direct preview hotkeys that should use the same client camera cache. */
     @Nonnull
     public PlayerLookTracker playerLookTracker() {
@@ -313,10 +324,13 @@ public class SynthOverseerPlugin extends JavaPlugin {
         instance = this;
 
         Path configPath = getFile().getParent().resolve("synthoverseer/overseer-config.json");
+        Path envPath = getFile().getParent().resolve("synthoverseer/.env");
         ConfigFileSource fileSource = JsonConfigFileSource.fromPath(configPath);
         boolean fileLoaded = Files.isRegularFile(configPath);
+        boolean envFileLoaded = Files.isRegularFile(envPath);
 
-        config = OverseerConfig.load(SystemPropertyReader.INSTANCE, fileSource);
+        PropertyReader propertyReader = EnvFilePropertyReader.overlay(SystemPropertyReader.INSTANCE, envPath);
+        config = OverseerConfig.load(propertyReader, fileSource);
         llmClient = OpenAiClient.fromConfig(config).orElseGet(StubLlmClient::new);
         executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "Overseer-LLM");
@@ -343,6 +357,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         // is the curated v1 subset (~17 commands) covering selection / volume writes /
         // clipboard / transform / undo / shape builders — the "make me a thing" loop.
         BuilderCommandsCatalog builderCatalog = BuilderCommandsCatalog.load();
+        ExecCommandPolicy execCommandPolicy = ExecCommandPolicy.fromConfig(config);
 
         // Context plugin harness — register every provider here. Order = order they land in
         // the system prompt. New providers: implement ContextProvider, add to this list.
@@ -377,7 +392,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new CreatorPrimerProvider(),
                 new ConstructionBlocksPrimerProvider(),
                 new AdminPrimerProvider(),
-                new ConsoleCommandsPrimerProvider(),
+                new ConsoleCommandsPrimerProvider(execCommandPolicy),
                 // Operator-authored files under <save>/mods/synthoverseer/context/.
                 // Hot-read every prompt turn so prefab/style/placement guidance can evolve
                 // while the server is running.
@@ -451,6 +466,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         scriptTickScheduler = new ScriptTickScheduler(placementJournal);
         yoloModeController = new YoloModeController(this,
                 YoloPromptDeck.load(synthoverseerDir().resolve("yolo-prompts.json")));
+        smokeTestController = new SmokeTestController(this);
         SurroundingsTool surroundingsTool = new SurroundingsTool(playerLookTracker, overseerAvatarState);
 
         List<Tool> tools = List.of(
@@ -551,8 +567,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 new ListBuilderCommandsTool(builderCatalog),
                 // Fulladmin console bridge. Default-on, still bounded by the calling player's
                 // Hytale permissions and the configured exec head-word denylist.
-                new ListCommandsTool(),
-                new ExecCommandTool(execDenylist),
+                new ListCommandsTool(execCommandPolicy),
+                new ExecCommandTool(execDenylist, execCommandPolicy),
                 new ReadServerLogTool(getFile().toAbsolutePath().getParent().getParent().resolve("Logs"))
         );
         toolRegistry = new ToolRegistry(tools);
@@ -568,6 +584,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
 
         getCommandRegistry().registerCommand(new OsCommand(this));
         getCommandRegistry().registerCommand(new OsYoloCommand(this));
+        getCommandRegistry().registerCommand(new OsSmokeCommand(this));
         getCommandRegistry().registerCommand(new OsVillageCommand(this));
         getCommandRegistry().registerCommand(new OsuCommand(this));
         getCommandRegistry().registerCommand(new OsListCommand(this));
@@ -583,6 +600,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
         String mode = config.isStubMode() ? "stub" : "live";
         String model = config.model() == null ? "<unset>" : config.model();
         String fileNote = fileLoaded ? "config-file=" + configPath.getFileName() : "config-file=<absent>";
+        String envNote = envFileLoaded ? "env-file=" + envPath.getFileName() : "env-file=<absent>";
         String providerNames = contextRegistry.providers().stream()
                 .map(ContextProvider::name)
                 .reduce((a, b) -> a + "," + b)
@@ -593,7 +611,7 @@ public class SynthOverseerPlugin extends JavaPlugin {
                 .orElse("<none>");
         getLogger().at(Level.INFO).log(
                 "SynthOverseer setup complete (mode=" + mode + ", model=" + model
-                        + ", " + fileNote + ", context-providers=[" + providerNames
+                        + ", " + fileNote + ", " + envNote + ", context-providers=[" + providerNames
                         + "], tools=[" + toolNames + "]). /os command registered.");
     }
 
@@ -646,6 +664,10 @@ public class SynthOverseerPlugin extends JavaPlugin {
         if (yoloModeController != null) {
             yoloModeController.shutdown();
             yoloModeController = null;
+        }
+        if (smokeTestController != null) {
+            smokeTestController.shutdown();
+            smokeTestController = null;
         }
         if (executor != null) {
             executor.shutdownNow();

@@ -2,7 +2,6 @@ package com.codelabchaos.synthoverseer.tools.scene;
 
 import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.ScriptTickScheduler;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -10,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /** List active managed {@code on_tick(event)} subscriptions. */
-public final class ListTickScriptsTool implements Tool {
+public final class ListTickScriptsTool implements SceneTool {
 
     public static final String NAME = "list_tick_scripts";
 

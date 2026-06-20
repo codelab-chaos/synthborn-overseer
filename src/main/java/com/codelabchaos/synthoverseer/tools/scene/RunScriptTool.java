@@ -7,7 +7,6 @@ import com.codelabchaos.synthoverseer.llm.Json;
 import com.codelabchaos.synthoverseer.scene.HytaleLuaHost;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 import com.codelabchaos.synthoverseer.tools.place.PlacementJournal;
 
@@ -23,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * inline Lua. Runs on a dedicated daemon scene thread, joins under the wall-clock cap, and
  * returns the script's {@code say()} output plus final status so the model can report back.
  */
-public final class RunScriptTool implements Tool {
+public final class RunScriptTool implements SceneTool {
 
     public static final String NAME = "run_script";
 

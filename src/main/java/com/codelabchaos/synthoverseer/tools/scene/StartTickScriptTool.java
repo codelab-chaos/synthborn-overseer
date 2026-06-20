@@ -4,7 +4,6 @@ import com.codelabchaos.synthoverseer.config.OverseerConfig;
 import com.codelabchaos.synthoverseer.scene.OverseerScript;
 import com.codelabchaos.synthoverseer.scene.ScriptCatalog;
 import com.codelabchaos.synthoverseer.scene.ScriptTickScheduler;
-import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCallContext;
 
 import javax.annotation.Nonnull;
@@ -12,7 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Start a managed saved Lua script that defines {@code on_tick(event)}. */
-public final class StartTickScriptTool implements Tool {
+public final class StartTickScriptTool implements SceneTool {
 
     public static final String NAME = "start_tick_script";
 

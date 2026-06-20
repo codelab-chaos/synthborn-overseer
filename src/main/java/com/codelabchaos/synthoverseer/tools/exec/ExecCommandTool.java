@@ -58,7 +58,6 @@ public final class ExecCommandTool implements Tool {
     // commands. Bumped to 30s so write-ish commands resolve before we give up.
     private static final long DISPATCH_TIMEOUT_MS = 30_000L;
     private static final long WORLD_HOP_TIMEOUT_MS = 32_000L;
-
     private static final String DESCRIPTION =
             "Execute an in-game console command through the current in-game Overseer caller's "
                     + "PlayerRef. Current implementation is player-bound; headless/RCON autonomy "
@@ -66,6 +65,8 @@ public final class ExecCommandTool implements Tool {
                     + "Use this only when no dedicated tool covers the action; "
                     + "prefer place_blocks, query_surroundings, npc_details, etc. when they "
                     + "fit. Call list_commands first if you're unsure what's available. "
+                    + "Commands matching exec.protected-heads are hidden/refused because they "
+                    + "have direct tools or can recurse/stall when run through this bridge. "
                     + "Command should be the bare command line (e.g. \"synth list\" or "
                     + "\"weather rain\"), not prefixed with /.";
 
@@ -78,9 +79,15 @@ public final class ExecCommandTool implements Tool {
                     + "\"required\":[\"command\"]}";
 
     private final CommandDenylist denylist;
+    private final ExecCommandPolicy policy;
 
     public ExecCommandTool(@Nonnull CommandDenylist denylist) {
+        this(denylist, ExecCommandPolicy.DEFAULT);
+    }
+
+    public ExecCommandTool(@Nonnull CommandDenylist denylist, @Nonnull ExecCommandPolicy policy) {
         this.denylist = denylist;
+        this.policy = policy;
     }
 
     @Override @Nonnull public String name() { return NAME; }
@@ -97,11 +104,6 @@ public final class ExecCommandTool implements Tool {
     @Override
     @Nonnull
     public String execute(@Nonnull ToolCallContext context, @Nonnull Map<String, Object> args) throws Exception {
-        Ref<EntityStore> playerEntity = context.playerEntity();
-        if (playerEntity == null) {
-            return "{\"error\":\"no player context — exec_command requires an in-game caller\"}";
-        }
-
         Object rawCmd = args.get("command");
         if (!(rawCmd instanceof String) || ((String) rawCmd).isBlank()) {
             return "{\"error\":\"missing or empty 'command' argument\"}";
@@ -113,11 +115,24 @@ public final class ExecCommandTool implements Tool {
             return "{\"error\":\"command line is empty after normalising\"}";
         }
 
+        if (policy.isProtectedCommand(normalized)) {
+            String head = CommandDenylist.headOf(normalized);
+            LOG.warning("[exec_command] protected head=" + head + " cmd=" + normalized
+                    + " policy=" + policy.protectedHeadPatterns());
+            return "{\"ok\":false,\"command\":\"" + escape(normalized)
+                    + "\",\"error\":\"protected command: use the dedicated SynthOverseer/placement tool instead of exec_command\"}";
+        }
+
         if (denylist.isDenied(normalized)) {
             String head = CommandDenylist.headOf(normalized);
             LOG.warning("[exec_command] denied head=" + head + " cmd=" + normalized);
             return "{\"ok\":false,\"command\":\"" + escape(normalized)
                     + "\",\"error\":\"denied by denylist (head='" + escape(head) + "')\"}";
+        }
+
+        Ref<EntityStore> playerEntity = context.playerEntity();
+        if (playerEntity == null) {
+            return "{\"error\":\"no player context — exec_command requires an in-game caller\"}";
         }
 
         CompletableFuture<String> result = new CompletableFuture<>();
@@ -170,6 +185,10 @@ public final class ExecCommandTool implements Tool {
         }
         LOG.info("[exec_command] by=" + who + " cmd=" + commandLine + " result=ok");
         return "{\"ok\":true,\"command\":\"" + escape(commandLine) + "\"}";
+    }
+
+    public static boolean isProtectedCommand(@Nonnull String commandLine) {
+        return ExecCommandPolicy.DEFAULT.isProtectedCommand(commandLine);
     }
 
     @Nonnull

@@ -43,6 +43,7 @@ public final class OverseerConfig {
     public static final String PROP_CONTEXT_PREFIX = "overseer.context.";
     public static final String PROP_CONTEXT_SUFFIX = ".enabled";
     public static final String PROP_ACTIVE_PROFILE = "overseer.profile";
+    public static final String PROP_TOOL_DEFAULT_ENABLED = "overseer.tool.default-enabled";
     public static final String PROP_TOOL_PREFIX = "overseer.tool.";
     public static final String PROP_TOOL_SUFFIX = ".enabled";
     /**
@@ -73,9 +74,12 @@ public final class OverseerConfig {
     public static final String ENV_PROVIDER_ORDER = "OVERSEER_LLM_PROVIDER_ORDER";
     public static final String ENV_ALLOW_FALLBACKS = "OVERSEER_LLM_ALLOW_FALLBACKS";
     public static final String ENV_ACTIVE_PROFILE = "OVERSEER_PROFILE";
+    public static final String ENV_TOOL_DEFAULT_ENABLED = "OVERSEER_TOOL_DEFAULT_ENABLED";
 
     /** OpenRouter's own default when no provider routing is configured. */
     public static final boolean DEFAULT_ALLOW_FALLBACKS = true;
+    /** Default posture for registered tools when no explicit per-tool override is present. */
+    public static final boolean DEFAULT_TOOL_DEFAULT_ENABLED = true;
 
     private final String baseUrl;
     private final String apiKey;
@@ -84,6 +88,7 @@ public final class OverseerConfig {
     private final java.util.List<String> providerOrder;
     private final boolean allowFallbacks;
     private final String activeProfile;
+    private final boolean toolDefaultEnabled;
     private final Map<String, Boolean> contextOverrides;
     private final Map<String, Boolean> toolOverrides;
     private final java.util.Set<String> execDenylist;
@@ -93,6 +98,7 @@ public final class OverseerConfig {
     private OverseerConfig(String baseUrl, String apiKey, String model, long timeoutMs,
                            java.util.List<String> providerOrder, boolean allowFallbacks,
                            String activeProfile,
+                           boolean toolDefaultEnabled,
                            Map<String, Boolean> contextOverrides,
                            Map<String, Boolean> toolOverrides,
                            java.util.Set<String> execDenylist,
@@ -105,6 +111,7 @@ public final class OverseerConfig {
         this.providerOrder = java.util.List.copyOf(providerOrder);
         this.allowFallbacks = allowFallbacks;
         this.activeProfile = activeProfile == null ? "" : activeProfile;
+        this.toolDefaultEnabled = toolDefaultEnabled;
         this.contextOverrides = Collections.unmodifiableMap(new HashMap<>(contextOverrides));
         this.toolOverrides = Collections.unmodifiableMap(new HashMap<>(toolOverrides));
         this.execDenylist = java.util.Set.copyOf(execDenylist);
@@ -163,6 +170,12 @@ public final class OverseerConfig {
         String activeProfile = firstNonBlank(reader, file, PROP_ACTIVE_PROFILE, ENV_ACTIVE_PROFILE,
                 "active-profile", "");
 
+        Boolean toolDefault = parseBooleanOrNull(reader.getProperty(PROP_TOOL_DEFAULT_ENABLED));
+        if (toolDefault == null) toolDefault = parseBooleanOrNull(reader.getEnv(ENV_TOOL_DEFAULT_ENABLED));
+        if (toolDefault == null) toolDefault = file.getBoolean("tools.default-enabled");
+        if (toolDefault == null) toolDefault = file.getBoolean("tool-default-enabled");
+        boolean toolDefaultEnabled = toolDefault != null ? toolDefault : DEFAULT_TOOL_DEFAULT_ENABLED;
+
         Map<String, Boolean> toolOverrides = new HashMap<>();
         if (!isBlank(activeProfile)) {
             toolOverrides.putAll(file.profileToolOverrides(activeProfile));
@@ -213,7 +226,7 @@ public final class OverseerConfig {
         boolean luaScriptEnabled = luaEnabled != null ? luaEnabled : DEFAULT_LUASCRIPT_ENABLED;
 
         return new OverseerConfig(baseUrl, apiKey, model, timeoutMs, providerOrder, allowFallbacks,
-                activeProfile,
+                activeProfile, toolDefaultEnabled,
                 overrides, toolOverrides, execDenylist, execProtectedHeads, luaScriptEnabled);
     }
 
@@ -242,6 +255,12 @@ public final class OverseerConfig {
 
     /** Selected config profile, e.g. {@code creator}; blank means no profile bundle. */
     public String activeProfile() { return activeProfile; }
+
+    /**
+     * Global fallback for registered tools with no explicit per-tool override. Set false for
+     * one-tool-at-a-time training saves, then enable only the tool under test.
+     */
+    public boolean toolDefaultEnabled() { return toolDefaultEnabled; }
 
     /** Provider-name → explicit-toggle map. Absent means "use the provider's own default". */
     public Map<String, Boolean> contextOverrides() { return contextOverrides; }
@@ -278,7 +297,9 @@ public final class OverseerConfig {
      * implementations to honor that contract.
      */
     public boolean isToolEnabled(String toolName, boolean defaultValue) {
-        return toolOverrides.getOrDefault(toolName, defaultValue);
+        Boolean override = toolOverrides.get(toolName);
+        if (override != null) return override;
+        return toolDefaultEnabled && defaultValue;
     }
 
     private static String firstNonBlank(PropertyReader r, ConfigFileSource file,

@@ -12,6 +12,10 @@
     "provider-order": [],
     "allow-fallbacks": true
   },
+  "tools": {
+    "_note": "Normal dev-save posture is default-on. Set default-enabled=false for one-tool-at-a-time training, then explicitly enable only the tool under test.",
+    "default-enabled": true
+  },
   "context": {
     "player-location": { "enabled": true },
     "world-time":      { "enabled": true },

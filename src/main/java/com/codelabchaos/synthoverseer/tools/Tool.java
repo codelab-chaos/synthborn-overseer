@@ -18,10 +18,12 @@ import java.util.Map;
  * <h2>Safety: configurable exposure</h2>
  *
  * The {@link ToolRegistry} advertises tools only when {@link #enabled} returns true. The
- * default behavior is opt-out: {@code config.isToolEnabled(name(), true)}. Operators can
- * disable any tool with {@code overseer.tool.<name>.enabled=false} or the matching
- * {@code overseer-config.json} entry. Individual high-risk tools can still override this
- * method when they need explicit opt-in.
+     * default behavior is opt-out: {@code config.isToolEnabled(name(), true)}. Operators can
+     * disable any tool with {@code overseer.tool.<name>.enabled=false} or the matching
+     * {@code overseer-config.json} entry. Developer saves can also set
+     * {@code overseer.tool.default-enabled=false} / {@code tools.default-enabled=false} and
+     * enable only one tool at a time for focused training. Individual high-risk tools can still
+     * override this method when they need explicit opt-in.
  *
  * <p>The OpenAI {@code tools[]} array advertises only the enabled tools — disabled tools are
  * invisible to the LLM, so it can't even attempt to call them.
@@ -68,9 +70,10 @@ public interface Tool {
 
     /**
      * Default: opt-out. Every tool ships enabled; operators turn specific tools off in
-     * config when they have a reason. Single-player dev saves don't need default-off
-     * speed bumps, and "I added a new tool and forgot to enable it" was the dominant
-     * failure mode under the old default-deny posture.
+     * config when they have a reason. Training saves can flip the global tool default off
+     * and opt one tool back in. Single-player dev saves don't need default-off speed bumps,
+     * and "I added a new tool and forgot to enable it" was the dominant failure mode under
+     * the old default-deny posture.
      *
      * <p>Worldgen is currently handled by leaving those tools unregistered until the workflow is
      * stable.

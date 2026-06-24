@@ -1,0 +1,41 @@
+{
+  "_note": "Copy this to overseer-config.json for one-tool-at-a-time training. Supply LLM credentials through .env or add an llm block matching overseer-config.example.json.",
+  "active-profile": "eyesight-sonar-training",
+  "tools": {
+    "default-enabled": false
+  },
+  "context": {
+    "_note": "Sonar-eyesight training starts with no standing context. This intentionally disables the raycast/lidar gaze path until the pointing pass gets its own test.",
+    "hytale-lore": { "enabled": false },
+    "world-info": { "enabled": false },
+    "player-info": {
+      "enabled": false,
+      "_note": "Contains look_target from GazeRaycast; leave off while sonar sight is the only vision surface."
+    },
+    "creator-primer": { "enabled": false },
+    "construction-blocks-primer": { "enabled": false },
+    "admin-primer": { "enabled": false },
+    "console-commands-primer": { "enabled": false },
+    "runtime-context": { "enabled": false },
+    "saved-prefabs": { "enabled": false },
+    "memory-index": { "enabled": false },
+    "overseer-avatar": { "enabled": false },
+    "recent-placements": { "enabled": false },
+    "lidar": {
+      "enabled": false,
+      "_note": "Sparse full-sphere ray scan; train separately from sonar sight."
+    }
+  },
+  "profiles": {
+    "eyesight-sonar-training": {
+      "_note": "First focused eyesight case. Only sonar sight is advertised; raycast/lidar, pointing, highlighting, status, and every other tool stay off.",
+      "tool": {
+        "query_surroundings": { "enabled": true }
+      }
+    }
+  },
+  "tool": {
+    "list_commands": { "enabled": false },
+    "exec_command": { "enabled": false }
+  }
+}

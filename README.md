@@ -16,12 +16,15 @@ In-game deterministic smoke test:
 ```text
 /os-smoke run [interval_seconds] [count]
 /os-smoke step
+/os-smoke tool <tool_name>
 /os-smoke status
 /os-smoke stop
 ```
 
 `/os-smoke` is the repeatable version of the YOLO loop: fixed diagnostic prompts, no random
 selection, and a read-only system guard so model/provider changes can be compared across runs.
+Use `/os-smoke tool query_surroundings` with `overseer-config.tool-training.example.json` to run
+the first one-tool sonar eyesight case.
 
 Use one command from this repo for the normal Mac test loop:
 

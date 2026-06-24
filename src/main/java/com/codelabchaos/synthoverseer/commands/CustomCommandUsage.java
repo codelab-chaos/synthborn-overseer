@@ -20,6 +20,7 @@ public final class CustomCommandUsage {
                     + " | /os-yolo mode <guided|random>";
             case OsSmokeCommand.NAME -> "/os-smoke run [interval_seconds] [count]"
                     + " | /os-smoke step"
+                    + " | /os-smoke tool <tool_name>"
                     + " | /os-smoke stop"
                     + " | /os-smoke status"
                     + " | /os-smoke reset"

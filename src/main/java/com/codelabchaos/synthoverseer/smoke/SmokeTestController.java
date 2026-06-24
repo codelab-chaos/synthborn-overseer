@@ -5,6 +5,7 @@ import com.codelabchaos.synthoverseer.commands.OsCommand;
 import com.codelabchaos.synthoverseer.format.MarkdownRenderer;
 import com.codelabchaos.synthoverseer.llm.ChatResponse;
 import com.codelabchaos.synthoverseer.llm.LlmClientException;
+import com.codelabchaos.synthoverseer.tools.Tool;
 import com.codelabchaos.synthoverseer.tools.ToolCall;
 import com.codelabchaos.synthoverseer.ui.ConversationStore;
 import com.hypixel.hytale.component.Ref;
@@ -49,6 +50,13 @@ public final class SmokeTestController {
             + "run scripts, start tick scripts, execute console commands, use YOLO mode, or persist memories. "
             + "Use read-only tools only when useful. Every final reply must start with SMOKE_OK "
             + "or SMOKE_WARN, then one concise diagnostic sentence.";
+    private static final String TOOL_TRAINING_SYSTEM_PROMPT = OsCommand.SYSTEM_PROMPT + "\n\n"
+            + "TOOL TRAINING MODE: exactly one Overseer tool is under evaluation. "
+            + "Use the named tool once when the case asks for it. Do not use any tool not named "
+            + "in the case. Every final reply must start with TOOL_OK if the expected tool call "
+            + "succeeded and the tool result was sufficient, or TOOL_WARN if the tool was "
+            + "unavailable, disabled, failed, or insufficient. Keep the final reply to one "
+            + "concise diagnostic sentence after the prefix.";
 
     private final SynthOverseerPlugin plugin;
     private final ScheduledExecutorService scheduler;
@@ -125,6 +133,52 @@ public final class SmokeTestController {
         Session session = new Session(uuid, playerEntity, world, DEFAULT_INTERVAL_SECONDS, DEFAULT_COUNT, false);
         sessions.put(uuid, session);
         return session.snapshot();
+    }
+
+    public void runToolCase(@Nonnull Ref<EntityStore> playerEntity,
+                            @Nonnull Store<EntityStore> store,
+                            @Nonnull World world,
+                            @Nonnull String toolName) {
+        PlayerRef player = requirePlayer(playerEntity, store);
+        ToolTrainingCaseDeck.Entry entry = ToolTrainingCaseDeck.forTool(toolName);
+        if (entry == null) {
+            throw new IllegalArgumentException("No tool training case for '" + toolName + "'.");
+        }
+
+        Tool tool = plugin.toolRegistry().find(entry.toolName());
+        boolean registered = tool != null;
+        boolean enabled = registered && tool.enabled(plugin.config());
+        String prompt = "Focused Overseer tool training case [" + entry.id() + "]:\n"
+                + "Tool under test: " + entry.toolName() + "\n"
+                + "Task: " + entry.prompt() + "\n\n"
+                + "This is a runtime training case. Use only the tool under test if a tool is needed.";
+
+        broadcast(world, "[tool-training] " + entry.id()
+                + " registered=" + registered
+                + " enabled=" + enabled
+                + " tool_default=" + plugin.config().toolDefaultEnabled(), SMOKE_COLOR);
+        if (!enabled) {
+            broadcast(world, "[tool-training] expected tool is not enabled; this case should WARN.", Color.YELLOW);
+        }
+        broadcast(world, "[tool-training] thinking...", Color.GRAY);
+        LOG.info("[tool-training] start player=" + player.getUuid()
+                + " case=" + entry.id()
+                + " expected=" + entry.toolName()
+                + " registered=" + registered
+                + " enabled=" + enabled
+                + " tool-default=" + plugin.config().toolDefaultEnabled()
+                + " prompt=\"" + entry.prompt() + "\"");
+
+        plugin.pipeline().sendWithConversationText(TOOL_TRAINING_SYSTEM_PROMPT, prompt,
+                "[tool-training] " + entry.id() + ": " + entry.prompt(), ConversationStore.Role.USER,
+                playerEntity, store, world,
+                msg -> {
+                    Color color = msg.startsWith("looked up:") || msg.startsWith("using tools:")
+                            ? TOOL_CALL_COLOR
+                            : Color.GRAY;
+                    broadcast(world, "[tool-training] " + msg, color);
+                },
+                (response, error) -> onToolCaseComplete(world, entry, response, error));
     }
 
     public void shutdown() {
@@ -221,6 +275,43 @@ public final class SmokeTestController {
                 schedule(session, session.intervalSeconds);
             }
         }
+    }
+
+    private void onToolCaseComplete(@Nonnull World world,
+                                    @Nonnull ToolTrainingCaseDeck.Entry entry,
+                                    @Nullable ChatResponse response,
+                                    @Nullable Throwable error) {
+        if (error != null) {
+            String message = LlmClientException.userMessage(error);
+            broadcast(world, "[tool-training error] " + message, Color.RED);
+            LOG.log(Level.WARNING, "[tool-training] failed case=" + entry.id(), error);
+            return;
+        }
+        if (response == null) {
+            broadcast(world, "[tool-training] WARN expected=" + entry.toolName()
+                    + " observed=none reply=(no response)", Color.YELLOW);
+            LOG.warning("[tool-training] null response case=" + entry.id());
+            return;
+        }
+
+        List<String> observed = toolNames(response);
+        boolean expectedUsed = observed.contains(entry.toolName());
+        boolean unexpectedUsed = observed.stream().anyMatch(name -> !entry.toolName().equals(name));
+        String verdict = expectedUsed && !unexpectedUsed ? "PASS" : "WARN";
+        Color color = "PASS".equals(verdict) ? Color.CYAN : Color.YELLOW;
+        String raw = response.content().isBlank() ? "(empty reply)" : response.content();
+        String stripped = MarkdownRenderer.strip(raw);
+        String observedText = observed.isEmpty() ? "none" : String.join(",", observed);
+
+        broadcast(world, "[tool-training] " + verdict
+                + " expected=" + entry.toolName()
+                + " observed=" + observedText, color);
+        broadcast(world, "[tool-training] reply: " + trim(stripped, 320), color);
+        LOG.info("[tool-training] complete case=" + entry.id()
+                + " verdict=" + verdict
+                + " expected=" + entry.toolName()
+                + " observed=" + observedText
+                + " reply=\"" + trim(stripped, 700) + "\"");
     }
 
     private synchronized void disableQuietly(@Nonnull Session session, @Nonnull String reason) {

@@ -99,6 +99,21 @@ class JsonConfigFileSourceTest {
     }
 
     @Test
+    void toolDefaultEnabledCanBeReadFromToolsNamespace(@TempDir Path tmp) throws IOException {
+        Path file = tmp.resolve("c.json");
+        Files.writeString(file, """
+                {
+                  "tools": {
+                    "default-enabled": false
+                  }
+                }
+                """);
+        ConfigFileSource src = JsonConfigFileSource.fromPath(file);
+
+        assertEquals(Boolean.FALSE, src.getBoolean("tools.default-enabled"));
+    }
+
+    @Test
     void malformedJsonYieldsEmptySourceRatherThanCrash(@TempDir Path tmp) throws IOException {
         Path file = tmp.resolve("c.json");
         Files.writeString(file, "{ this is : not json");

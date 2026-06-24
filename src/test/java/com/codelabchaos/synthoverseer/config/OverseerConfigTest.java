@@ -21,6 +21,7 @@ class OverseerConfigTest {
         assertNull(cfg.model());
         assertEquals(OverseerConfig.DEFAULT_TIMEOUT_MS, cfg.timeoutMs());
         assertEquals("", cfg.activeProfile());
+        assertTrue(cfg.toolDefaultEnabled());
         assertTrue(cfg.contextOverrides().isEmpty());
     }
 
@@ -179,6 +180,32 @@ class OverseerConfigTest {
         assertTrue(cfg.isToolEnabled("highlight_volume", false));
         assertFalse(cfg.isToolEnabled("clear_highlight", true),
                 "explicit top-level tool override beats the profile bundle");
+    }
+
+    @Test
+    void toolDefaultEnabledCanDisableUnspecifiedTools() {
+        OverseerConfig cfg = OverseerConfig.load(new MapPropertyReader(
+                Map.of(OverseerConfig.PROP_TOOL_DEFAULT_ENABLED, "false"),
+                Map.of()));
+
+        assertFalse(cfg.toolDefaultEnabled());
+        assertFalse(cfg.isToolEnabled("query_surroundings", true),
+                "global tool default false turns default-on tools into explicit opt-in");
+        assertFalse(cfg.isToolEnabled("high_risk_default_off", false));
+    }
+
+    @Test
+    void explicitToolOverrideBeatsGlobalToolDefault() {
+        OverseerConfig cfg = OverseerConfig.load(new MapPropertyReader(
+                Map.of(
+                        OverseerConfig.PROP_TOOL_DEFAULT_ENABLED, "false",
+                        "overseer.tool.query_surroundings.enabled", "true"),
+                Map.of()));
+
+        assertFalse(cfg.toolDefaultEnabled());
+        assertTrue(cfg.isToolEnabled("query_surroundings", true),
+                "explicit per-tool true re-enables only that tool in training mode");
+        assertFalse(cfg.isToolEnabled("scan_terrain", true));
     }
 
     @Test

@@ -34,7 +34,7 @@ Alphabetical list of registered LLM tools and their purpose.
 - `preview_prefab` - Create a prefab placement preview.
 - `propose_building` - Store a typed `BuildingSpec`.
 - `prospect_blocks` - Inspect nearby block and material makeup.
-- `query_surroundings` - Read nearby reachable world context.
+- `query_surroundings` - Sonar sight for nearby reachable world context.
 - `rate_prefab` - Rate or comment on a saved prefab.
 - `read_server_log` - Tail or grep the current server log.
 - `recall` - Search and read persistent memory.

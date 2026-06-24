@@ -90,6 +90,34 @@ class ToolRegistryTest {
     }
 
     @Test
+    void globalDefaultOffHidesUnspecifiedTools() {
+        StubTool t = new StubTool("training_subject");
+        ToolRegistry reg = new ToolRegistry(List.of(t));
+        OverseerConfig cfg = configWith(Map.of("overseer.tool.default-enabled", "false"));
+
+        assertFalse(reg.hasEnabledTools(cfg));
+        assertEquals("[]", reg.toolsJsonForRequest(cfg));
+
+        String result = reg.execute(cfg, "training_subject", "{}", null);
+        assertTrue(result.toLowerCase().contains("disabled"), result);
+        assertEquals(0, t.calls);
+    }
+
+    @Test
+    void explicitEnableWorksWhenGlobalDefaultIsOff() {
+        StubTool t = new StubTool("training_subject");
+        ToolRegistry reg = new ToolRegistry(List.of(t));
+        OverseerConfig cfg = configWith(Map.of(
+                "overseer.tool.default-enabled", "false",
+                "overseer.tool.training_subject.enabled", "true"));
+
+        assertTrue(reg.hasEnabledTools(cfg));
+        assertTrue(reg.toolsJsonForRequest(cfg).contains("\"name\":\"training_subject\""));
+        assertEquals("ok training_subject", reg.execute(cfg, "training_subject", "{}", null));
+        assertEquals(1, t.calls);
+    }
+
+    @Test
     void enabledTool_advertised_andCallable() {
         StubTool t = new StubTool("my_tool");
         ToolRegistry reg = new ToolRegistry(List.of(t));

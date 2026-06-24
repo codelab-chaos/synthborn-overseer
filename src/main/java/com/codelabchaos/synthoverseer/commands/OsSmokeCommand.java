@@ -3,6 +3,7 @@ package com.codelabchaos.synthoverseer.commands;
 import com.codelabchaos.synthoverseer.SynthOverseerPlugin;
 import com.codelabchaos.synthoverseer.smoke.SmokePromptDeck;
 import com.codelabchaos.synthoverseer.smoke.SmokeTestController;
+import com.codelabchaos.synthoverseer.smoke.ToolTrainingCaseDeck;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.Message;
@@ -26,7 +27,7 @@ public final class OsSmokeCommand extends AbstractWorldCommand {
 
     public static final String NAME = "os-smoke";
 
-    private static final String[] COMMANDS = {"run", "step", "stop", "status", "reset", "cases", "help"};
+    private static final String[] COMMANDS = {"run", "step", "tool", "stop", "status", "reset", "cases", "help"};
     private static final String[] INTERVALS = {"5", "10", "20", "30", "60"};
     private static final String[] COUNTS = {"1", "3", "5", "10"};
 
@@ -74,6 +75,12 @@ public final class OsSmokeCommand extends AbstractWorldCommand {
                 }
                 case "step" -> sendSnapshot(context, "single step queued",
                         plugin.smokeTestController().step(playerEntity, store, world));
+                case "tool" -> {
+                    if (args.length < 2) throw new BadArgs("Expected tool name, e.g. /os-smoke tool query_surroundings.");
+                    String toolName = args[1].toLowerCase(Locale.ROOT);
+                    plugin.smokeTestController().runToolCase(playerEntity, store, world, toolName);
+                    context.sendMessage(Message.raw("[os-smoke] tool case queued: " + toolName).color(Color.CYAN));
+                }
                 case "stop", "off" -> {
                     SmokeTestController.Snapshot snap = plugin.smokeTestController().stop(uuid);
                     context.sendMessage(Message.raw(snap == null
@@ -122,6 +129,10 @@ public final class OsSmokeCommand extends AbstractWorldCommand {
         for (SmokePromptDeck.Entry entry : SmokePromptDeck.entries()) {
             context.sendMessage(Message.raw("  " + i++ + ". " + entry.id()).color(Color.GRAY));
         }
+        context.sendMessage(Message.raw("Tool training cases:").color(Color.GRAY));
+        for (ToolTrainingCaseDeck.Entry entry : ToolTrainingCaseDeck.entries()) {
+            context.sendMessage(Message.raw("  " + entry.toolName() + " -> " + entry.id()).color(Color.GRAY));
+        }
     }
 
     private void suggestArgs(@Nonnull CommandSender sender,
@@ -138,6 +149,8 @@ public final class OsSmokeCommand extends AbstractWorldCommand {
         else if (first.equals("run") || first.equals("on")) {
             if (pos == 1) suggestMatching(result, prefix, INTERVALS);
             else if (pos == 2) suggestMatching(result, prefix, COUNTS);
+        } else if (first.equals("tool") && pos == 1) {
+            suggestMatching(result, prefix, ToolTrainingCaseDeck.toolNames());
         }
     }
 
@@ -172,6 +185,7 @@ public final class OsSmokeCommand extends AbstractWorldCommand {
         context.sendMessage(Message.raw("Usage:").color(Color.GRAY));
         context.sendMessage(Message.raw("  /os-smoke run [interval_seconds] [count]").color(Color.GRAY));
         context.sendMessage(Message.raw("  /os-smoke step").color(Color.GRAY));
+        context.sendMessage(Message.raw("  /os-smoke tool <tool_name>").color(Color.GRAY));
         context.sendMessage(Message.raw("  /os-smoke stop").color(Color.GRAY));
         context.sendMessage(Message.raw("  /os-smoke status").color(Color.GRAY));
         context.sendMessage(Message.raw("  /os-smoke reset").color(Color.GRAY));

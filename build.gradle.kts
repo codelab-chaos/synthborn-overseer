@@ -13,7 +13,7 @@ repositories {
 dependencies {
     // Pin to the server build you run (game boot banner: "Booting up HytaleServer - Version: ...").
     // Keep this in sync with the "ServerVersion" range in src/main/resources/manifest.json.
-    compileOnly("com.hypixel.hytale:Server:0.5.4")
+    compileOnly("com.hypixel.hytale:Server:0.5.6")
 
     // Embedded Lua engine for the Overseer Scene DSL (overseer-docs/dsl-research.md §12.5-12.6).
     // Pure Java, ~500KB, zero transitive deps. Bundled into the plugin jar by the fatJar task
@@ -23,7 +23,7 @@ dependencies {
 
     testImplementation(platform("org.junit:junit-bom:5.10.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    testImplementation("com.hypixel.hytale:Server:0.5.4")
+    testImplementation("com.hypixel.hytale:Server:0.5.6")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Test-only JSON Schema validator. Used to pin BuildingSpec v1's contract — valid samples

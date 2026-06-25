@@ -16,7 +16,7 @@ const overseer = {
     { local: ".env", remote: "synthoverseer/.env", optional: true },
   ],
 };
-const terrascape = artifact("synthborn-terrascape", "SynthTerrascape");
+const terrascape = artifact("synthborn-terrascape", "Terrascape");
 
 function artifact(repoName, jarBaseName) {
   return {
@@ -50,7 +50,7 @@ module.exports = {
       verifyPattern: [
         "SynthUnits setup complete",
         "SynthOverseer setup complete",
-        "SynthTerrascape started",
+        "Terrascape started",
       ],
       artifacts: [rcon, kyn, overseer, terrascape],
     },

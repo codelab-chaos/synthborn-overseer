@@ -10,7 +10,7 @@ Mirrors `mods/SynthUnits/mod-dev-discoveries.md` in spirit — see that file for
 
 ## `PrefabStore.getAssetPrefab(id)` needs the `.prefab.json` suffix and throws on miss
 
-**Symptom**: `place_prefab` returned `{"error":"prefab '<id>' not found in asset store or server-saved catalog"}` for every catalog id the LLM tried — including ids confirmed to exist in `hytale-prefabs-index.json`. No further detail in the server log.
+**Symptom**: `place_prefab` returned `{"error":"prefab '<id>' not found in asset store or server-saved catalog"}` for every catalog id the LLM tried — including ids confirmed to exist in the packaged prefab index. No further detail in the server log.
 
 **Root cause**: Two things compounding —
 

@@ -283,7 +283,7 @@ Use improved prefab lookup:
 - filter by footprint max
 - keep 3-8 candidates per role
 
-For v1, the LLM can still provide required roles and the tool can use `search_prefabs`/`prefab_details` style logic internally. Longer term, enrich `hytale-prefabs-index.json` with tags.
+For v1, the LLM can still provide required roles and the tool can use `search_prefabs`/`prefab_details` style logic internally. Longer term, enrich the Basecamp-generated prefab index with tags before packaging it into Overseer tool data.
 
 ### Phase 3: Generate Candidate Building Seeds
 
@@ -439,7 +439,7 @@ No placement yet.
 
 ### Story B: Internal Prefab Role Index
 
-Extend `hytale-prefabs-index.json` generation with derived tags:
+Extend `prefabs-index.json` generation with derived tags:
 
 - safety
 - role

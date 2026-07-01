@@ -6,6 +6,12 @@ Shared Synthborn/Hytale reference material lives in [`../synthborn-basecamp/docs
 
 Overseer-specific design notes live in [`overseer-docs/`](overseer-docs/). Current spikes include [`physics-ability-spikes.md`](overseer-docs/physics-ability-spikes.md), which tracks the Hytale 0.5.4 force/velocity ability feature and the proposed spike-field MVP.
 
+Runtime lookup data consumed by Overseer tools lives under `src/main/resources/synthoverseer/tool-data/`. Basecamp remains the canonical generator/source for shared Hytale reference data; refresh the packaged prefab catalog with:
+
+```sh
+node ../synthborn-basecamp/tools/refs/prefabs/index-hytale-prefabs.js --plugin-json-out src/main/resources/synthoverseer/tool-data/prefabs/prefabs-index.json
+```
+
 ## Dev Deploy
 
 Working rule: after a meaningful code change, build, deploy to the remote `overseer-test`

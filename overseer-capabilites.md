@@ -212,7 +212,7 @@ Prompt guidance for these commands lives in `construction-blocks-primer.md` via 
 
 ### [X] Overseer Tool: Searches The Bundled Hytale Prefab Catalog
 
-`search_prefabs({category?, name_substring?, contains_block?, limit?})` filters the in-memory `PrefabCatalog` (loaded from `synthoverseer/prefabs/hytale-prefabs-index.json`, ~7,800 entries) by AND-combined filters. Lets the LLM pick a real id to feed into `place_prefab` rather than guessing. See `SearchPrefabsTool`.
+`search_prefabs({category?, name_substring?, contains_block?, limit?})` filters the in-memory `PrefabCatalog` (loaded from `synthoverseer/tool-data/prefabs/prefabs-index.json`, ~7,800 entries) by AND-combined filters. Lets the LLM pick a real id to feed into `place_prefab` rather than guessing. See `SearchPrefabsTool`.
 
 ### [X] Overseer Tool: Returns Full Catalog Entry For A Specific Prefab Id
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_note": "Hand-seeded block role catalog for Story 4.2 (Block Role Catalog). Every id below was sampled from the live `docs/hytale-prefabs-index.json` top_blocks or crafting indexes, so each one is verified to appear in Hytale-shipped data — i.e. BlockType.fromString accepts it. Story 4.10 will replace this with an auto-harvest from BlockType.getAssetMap() merged with operator overrides; the file shape stays stable. The role keys here are what the LLM sees via list_block_roles and what BuildingSpec compiler expects to be members of.",
+  "_note": "Hand-seeded block role catalog for Story 4.2 (Block Role Catalog). Every id below was sampled from the packaged prefab tool data at `synthoverseer/tool-data/prefabs/prefabs-index.json` top_blocks or crafting indexes, so each one is verified to appear in Hytale-shipped data — i.e. BlockType.fromString accepts it. Story 4.10 will replace this with an auto-harvest from BlockType.getAssetMap() merged with operator overrides; the file shape stays stable. The role keys here are what the LLM sees via list_block_roles and what BuildingSpec compiler expects to be members of.",
   "wall_blocks": [
     "Rock_Stone",
     "Rock_Basalt",

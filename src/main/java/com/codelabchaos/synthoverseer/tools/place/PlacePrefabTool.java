@@ -27,8 +27,8 @@ import java.util.logging.Logger;
 /**
  * Place a Hytale-shipped or user-saved prefab in the world at (or near) the player. The
  * first M4 / Epic A primitive that lets the LLM choose from the 7,825 built-in prefabs
- * (catalog indexed at {@code docs/hytale-prefabs-index.json} and grouped at
- * {@code docs/hytale-prefabs.md}) and materialise one as a unit.
+ * (catalog indexed at {@code synthoverseer/tool-data/prefabs/prefabs-index.json} and
+ * generated from Basecamp's {@code docs/refs/prefabs/} source) and materialise one as a unit.
  *
  * <h2>Lookup order</h2>
  *

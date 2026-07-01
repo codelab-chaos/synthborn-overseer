@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class BlockRoleHarvesterTest {
 
-    /** Real ids harvested from docs/hytale-prefabs-index.json — see the survey in 4.2. */
+    /** Real ids harvested from packaged prefab tool data — see the survey in 4.2. */
     private static final Set<String> REAL_IDS = Set.of(
             // Walls — rock
             "Rock_Stone", "Rock_Basalt", "Rock_Sandstone", "Rock_Marble",

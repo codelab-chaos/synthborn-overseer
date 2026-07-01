@@ -241,7 +241,7 @@ Implementation notes:
 
 Delivered:
 
-- Seed file at `src/main/resources/synthoverseer/block_roles.json` — 51 block ids across 6 structural roles. Every id was sampled from `docs/hytale-prefabs-index.json` `top_blocks`, so each is verified to appear in at least one Hytale-shipped prefab (i.e. `BlockType.fromString` accepts it). No more pseudo-ids like `Wood_Plank_Oak`.
+- Seed file at `src/main/resources/synthoverseer/block_roles.json` — 51 block ids across 6 structural roles. Every id was sampled from the packaged prefab tool data at `src/main/resources/synthoverseer/tool-data/prefabs/prefabs-index.json` `top_blocks`, so each is verified to appear in at least one Hytale-shipped prefab (i.e. `BlockType.fromString` accepts it). No more pseudo-ids like `Wood_Plank_Oak`.
 - `BlockRoleCatalog` loader: classpath-resource read, pins known roles first in declared order so prompt ordering is deterministic across re-deploys; metadata keys (`_note`, `version`) are filtered from the role surface. Loading failures degrade to an empty catalog with a WARN log — never crash plugin setup.
 - `ListBlockRolesTool` (`name="list_block_roles"`): optional `role?` arg, case-insensitive. No args → full dump with per-role purpose hints baked into the tool (kept out of the JSON file so phrasing tweaks don't churn the seed data). Unknown role → structured `{"error":"unknown role","available":[…]}`.
 - Wired into `SynthOverseerPlugin.setup()`. Boot log now reports `[block-roles] loaded v1 catalog with 6 roles, 51 block ids` and `list_block_roles+` in the tool roster.
@@ -495,7 +495,7 @@ Implementation notes:
 
 Why deferred:
 
-- The bundled Hytale catalog of 7,825 prefabs is **already searchable and placeable** via Story 4.8's adjacent tools — `PrefabCatalog` (the in-memory index from `hytale-prefabs-index.json`) plus `search_prefabs`, `prefab_details`, and `place_prefab`. The LLM can already filter by category, name substring, contains_block, footprint caps, and instantiate any of them.
+- The bundled Hytale catalog of 7,825 prefabs is **already searchable and placeable** via Story 4.8's adjacent tools — `PrefabCatalog` (the in-memory index from `tool-data/prefabs/prefabs-index.json`) plus `search_prefabs`, `prefab_details`, and `place_prefab`. The LLM can already filter by category, name substring, contains_block, footprint caps, and instantiate any of them.
 - What 4.11 specifically would have added on top: (a) ambient awareness of the bundle in every prompt without a tool call, and (b) baked LLM-authored style interpretations so the bundled entries appear alongside user saves in `SavedPrefabContextProvider`.
 - (a) is the load-bearing value; (b) is enrichment. We get (a) for ~50 tokens/turn by augmenting `SavedPrefabContextProvider` with a one-paragraph nudge about the bundle pool — done in this same session, see Story 4.9 delivered notes for the updated render. (b) would have cost ~7,825 LLM calls ($8–80 in OpenRouter + hours of script work) and the LLM can re-derive style interpretation from each prefab's path + top_blocks on demand via `prefab_details`.
 

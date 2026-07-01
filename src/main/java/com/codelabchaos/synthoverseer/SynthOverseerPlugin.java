@@ -429,8 +429,8 @@ public class SynthOverseerPlugin extends JavaPlugin {
         CommandDenylist execDenylist = CommandDenylist.fromConfig(config);
 
         // Hytale prefab catalog — single in-memory index loaded from the bundled JSON resource.
-        // Shared by search_prefabs + prefab_details. Regenerate via tools/overseer/index-hytale-prefabs.js
-        // when new prefabs ship.
+        // Shared by search_prefabs + prefab_details. Basecamp owns generation; refresh this
+        // packaged tool-data copy via tools/refs/prefabs/index-hytale-prefabs.js --plugin-json-out.
         prefabCatalog = PrefabCatalog.load();
 
         // (placementJournal is created earlier, just before the context-provider list, because

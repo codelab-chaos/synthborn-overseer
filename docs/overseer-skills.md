@@ -2,7 +2,7 @@
 
 This is the starting skill list. Keep it simple: skills are only meant to limit prompt context and normal tool access. Innate skills are always available and cannot be disabled.
 
-For focused one-tool training, do not use this file as enforcement. Use `tools.default-enabled=false` in config and follow `overseer-tool-training.md`.
+For the focused one-tool interactive-core pass, do not use this file as enforcement. Use `tools.default-enabled=false` in config and follow `overseer-tool-review.md`.
 
 ## Innate Skills
 
@@ -126,7 +126,7 @@ a `PlayerRef`.
 
 Reference:
 
-- `overseer-docs/hytale-console-commands.md`
+- `hytale-console-commands.md`
 
 ### `script_runner`
 

@@ -224,7 +224,6 @@ function normalizeTarget(target, config) {
   return {
     ...target,
     repoRoot: target.repoRoot || config.repoRoot,
-    rconDir: target.rconDir || config.rconDir,
     minRamGB: target.minRamGB || config.minRamGB || 2,
     maxRamGB: target.maxRamGB || config.maxRamGB || 6,
     localSavesRoot: target.localSavesRoot || config.localSavesRoot,
@@ -346,10 +345,7 @@ function buildGradleProject(projectDir, label) {
 
 function artifactsFor(target) {
   if (Array.isArray(target.artifacts)) return target.artifacts;
-  return [
-    { projectDir: target.rconDir, moduleName: "SynthRCON", jarBaseName: "SynthRCON" },
-    { projectDir: target.repoRoot, moduleName: target.moduleName, jarBaseName: target.jarBaseName, extraFiles: target.extraFiles || [] },
-  ];
+  throw new Error(`Target "${target.id || target.saveName}" defines no artifacts[]`);
 }
 
 function buildAll(ctx) {

@@ -20,21 +20,25 @@ Use `overseer-discoveries.md` only for reusable Hytale SDK/modding lessons: SDK 
 
 ## Current Focus
 
-Current sprint focus: **Milestone 4: Overseer The Creator** (priority 0).
+**Active sprint: the Interactive-Core Tool-Impact pass** (priority 0, heading into release). This is a deliberate sidequest to maximize the *impact* of the Overseer's tools and the *desired outcome* of each player interaction before we resume the Creator build-out. Thesis: a small, sharp set of player-interactive primitives — ones the model reliably reaches for and that visibly respond in-world — beats a broad toolbox the model uses unevenly.
 
-M0–M2 closed; the read-side context layer, tool registry, sonar/lidar/prospect scans, console-command access, log read, and the write-side `place_blocks` primitive are all live. The Overseer can read the world and dispatch commands fluently.
+Posture: `tools.default-enabled=false` with a curated `interactive-core` profile, hardening one primitive at a time through **hands-on player review** (see `overseer-tool-review.md`) — review the tool/instructions/context, play it in-world, back it with metrics and cached world data, and document what works and what doesn't before moving on. Automated runtime tests are shelved until we have a fresh-seed reset harness. The player-interactive core, in queue order:
 
-**M4 is the active vision** — see `overseer-the-creator.md` for the full plan. The Overseer designs buildings to a player-specified style, materializes them, accepts feedback, iterates, saves them as native Hytale prefabs, and eventually composes villages. The architectural commitments are locked in (see `overseer-the-creator.md` for full reasoning):
+1. **Vision — `query_surroundings`** (active). Cached/stitched wide-area sonar → Story **M5.2**. Today: intra-call stitching works; no cross-call cache yet.
+2. **Pointing — gaze/raycast referent** (next). Ambient `look_target` deixis via `PlayerInfoProvider` + `GazeRaycast`; this primitive already works — harden the "this/that/there" resolution, don't rebuild.
+3. **Highlighting — `highlight_volume` trio** (later) → Story **M5.1** "point at what you mean." Fold the three bespoke box renderers (highlight particles, tag hologram, preview cylinders) onto one per-player `WorldMarker` primitive.
+4. **Selecting — persistent player-driven selection** (later, NEW capability). Capture-at-gaze keybind + `SelectionStore` + context/tool exposure so the player can pick a target the Overseer remembers across turns → feeds Story **M6.4b** `save_area_as_prefab`. (Revives the orphaned `previewGhostAtGaze` keybind template.)
+5. **Thinking / tool-use feedback** (later). Human `Tool.label()` verbs narrated live in the UI status bubble + a non-spammy busy indicator (`BusyParticleIndicator` is currently hard-disabled) → relates to Story **3.6** streaming.
 
-- **LLM authors a typed `BuildingSpec`, never block coordinates.** Plugin compiles spec → blocks deterministically.
-- **Hytale's native `.prefab.json` format is the storage layer.** No custom serialisation; `/prefab paste` and `/editprefab` work on our outputs.
-- **Style is LLM-interpreted, not pre-authored.** "Victorian", "Tudor", "Brutalist" — the LLM's training does the aesthetic work; we constrain it to real placeable blocks bucketed by structural role.
-- **Iteration via patches, not full rewrites.** The current spec lives in conversation memory; the LLM emits diff ops.
-- **Same pattern repeats at village scope** — `VillagePlan` authored by the LLM, compiled to placements by terrain-aware spatial solver.
+The review method, the living findings log, and the current tool inventory live in [`overseer-tool-review.md`](overseer-tool-review.md). Enabling stories already on this board are now pulled under this pass: **M5.1** (highlighting), **M5.2** (sonar stitching/cache), **M6.4b** (selection→prefab), **3.6** (streaming feedback).
+
+**Milestone 4 (Overseer The Creator) remains the north star** and its architectural commitments still hold — LLM authors a typed `BuildingSpec` (never coordinates); native `.prefab.json` storage; LLM-interpreted style; patch-based iteration; the same pattern at village scope (see `overseer-the-creator.md`). M4 is *parked beneath this pass*: a Creator that stands on a reliable interactive core lands better than one racing ahead of it. We resume M4's vertical slice (Phase 1–4 of `overseer-the-creator.md`) once the interactive core is release-solid.
+
+The read-side foundation this pass builds on is already live: context layer, tool registry, sonar/lidar/prospect scans, console-command access, log read, and the write-side `place_blocks` primitive. The Overseer can read the world and dispatch commands fluently — this pass makes the *interactive* surface reliable and legible.
 
 Build/deploy uses **`overseer-test/mods/`**. Server runs on **port 5550** (game) and **25577** (SynthRCON).
 
-### Currently deferred while M4 ships
+### Currently deferred
 
 Open items from earlier milestones we are *intentionally not blocking M4 on*. They stay in the board; they're not in the active sprint:
 
@@ -45,7 +49,7 @@ Open items from earlier milestones we are *intentionally not blocking M4 on*. Th
 - **2.X.1 / 2.X.2 HyUI drawer-tab + Ability2 keybind** — UX polish for `/os` invocation; the existing `/os` and `/os ui` are enough to validate the Creator loop.
 - **Spike 3.10 Item icons in chat** — pure presentation polish, no Creator dependency.
 - **Spike 3.13 (informally raised) RCON sender masquerade** — would let headless RCON drive Creator tools, but the in-game `/os` loop is the primary path to validate first.
-- **Cross-mod Basecamp shared config library** — parked as the next epic because it touches Overseer, Kyn, and Terrascape. Design note: [`overseer-docs/basecamp-shared-config-epic.md`](overseer-docs/basecamp-shared-config-epic.md).
+- **Cross-mod Basecamp shared config library** — parked as the next epic because it touches Overseer, Kyn, and Terrascape. Design note: [`basecamp-shared-config-epic.md`](basecamp-shared-config-epic.md).
 
 We'll re-open these after M4's first vertical slice (Phase 1–4 of `overseer-the-creator.md`) lands.
 

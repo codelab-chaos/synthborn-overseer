@@ -5,7 +5,6 @@ const path = require("node:path");
 const repoRoot = path.resolve(__dirname, "..", "..");
 const workspaceRoot = path.resolve(repoRoot, "..");
 
-const rcon = artifact("synthborn-rcon", "SynthRCON");
 const kyn = artifact("synthborn-kyn", "SynthUnits");
 const overseer = {
   ...artifact("synthborn-overseer", "SynthOverseer"),
@@ -28,7 +27,6 @@ function artifact(repoName, jarBaseName) {
 
 module.exports = {
   repoRoot,
-  rconDir: rcon.projectDir,
   defaultTarget: "default",
   targets: {
     default: {
@@ -38,7 +36,10 @@ module.exports = {
       minRamGB: 2,
       maxRamGB: 6,
       verifyPattern: "SynthOverseer setup complete",
-      artifacts: [rcon, overseer],
+      // rconPort below is the runtime control endpoint (stop/status/llm-health) served by the
+      // already-deployed SynthRCON plugin. The synthborn-rcon repo is retired and no longer
+      // built/shipped, so it is not listed as a build artifact here.
+      artifacts: [overseer],
     },
     combined: {
       saveName: "synthborn-combined",
@@ -52,7 +53,7 @@ module.exports = {
         "SynthOverseer setup complete",
         "Terrascape started",
       ],
-      artifacts: [rcon, kyn, overseer, terrascape],
+      artifacts: [kyn, overseer, terrascape],
     },
   },
 };
